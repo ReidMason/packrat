@@ -1,6 +1,7 @@
 use dioxus::prelude::*;
 
 use super::add_photos::AddPhotos;
+use super::confirm_discard::ConfirmDiscard;
 use super::photo_image::PhotoImage;
 use super::recent_store::{remember_recent, RecentBrief};
 use super::tag_picker::{find, NewBadge};
@@ -410,8 +411,9 @@ fn DraftRow(
                     p { class: "text-sm text-ui-text-muted", "Already handled" }
                 } else {
                     StateBadge {
-                        state: if draft.model_problem.is_some() { DraftState::Waiting } else { draft.state },
-                        retrying: draft.retrying && draft.model_problem.is_none(),
+                        state: draft.state,
+                        retrying: draft.retrying,
+                        model_problem: draft.model_problem,
                     }
                 }
             }
@@ -496,27 +498,19 @@ fn GroupPhotoRow(photo: GroupPhotoDto, on_changed: EventHandler<()>) -> Element 
             div {
                 class: "flex shrink-0 flex-wrap items-center gap-3 sm:justify-end",
                 if confirming() {
-                    button {
-                        r#type: "button",
-                        class: "text-sm font-medium text-ui-text-muted hover:underline disabled:opacity-50",
-                        disabled: busy(),
-                        onclick: move |_| {
+                    ConfirmDiscard {
+                        busy: busy(),
+                        on_cancel: move |_| {
                             confirming.set(false);
                             error.set(None);
                         },
-                        "Cancel"
-                    }
-                    button {
-                        r#type: "button",
-                        class: "rounded-lg bg-ui-error text-ui-bg px-4 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-50",
-                        disabled: busy(),
-                        onclick: discard,
-                        if busy() { "Discarding…" } else { "Discard permanently" }
+                        on_discard: discard,
                     }
                 } else {
                     StateBadge {
-                        state: if photo.model_problem.is_some() { DraftState::Waiting } else { photo.state },
-                        retrying: photo.retrying && photo.model_problem.is_none(),
+                        state: photo.state,
+                        retrying: photo.retrying,
+                        model_problem: photo.model_problem,
                     }
                     if photo.state == DraftState::Failed {
                         button {
@@ -577,10 +571,12 @@ fn DraftTags(
 }
 
 #[component]
-fn StateBadge(state: DraftState, retrying: bool) -> Element {
+fn StateBadge(state: DraftState, retrying: bool, model_problem: Option<ModelProblem>) -> Element {
+    const MUTED: &str = "border-ui-text-dim text-ui-text-muted";
     let (label, tone) = match state {
-        DraftState::Waiting if retrying => ("Will retry", "border-ui-text-dim text-ui-text-muted"),
-        DraftState::Waiting => ("Waiting", "border-ui-text-dim text-ui-text-muted"),
+        _ if model_problem.is_some() => ("Waiting", MUTED),
+        DraftState::Waiting if retrying => ("Will retry", MUTED),
+        DraftState::Waiting => ("Waiting", MUTED),
         DraftState::Processing => ("Processing", "border-ui-secondary text-ui-secondary"),
         DraftState::Ready => ("Ready", "border-ui-success text-ui-success"),
         DraftState::Failed => ("Failed", "border-ui-error text-ui-error"),

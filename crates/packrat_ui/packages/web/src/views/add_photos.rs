@@ -1,5 +1,6 @@
 use dioxus::prelude::*;
 
+use crate::features::use_has_model;
 use crate::uploads::{ChosenPhoto, NewLocation, Uploads};
 use crate::{api_client, Route};
 
@@ -31,12 +32,8 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
     });
 
     let mut several = use_signal(|| false);
-    let can_split = use_resource(move || async move {
-        api_client::fetch_features(&api_base(), auth_token().as_deref())
-            .await
-            .is_ok_and(|features| features.suggest_details)
-    });
-    let can_split = move || can_split() == Some(true);
+    let has_model = use_has_model();
+    let can_split = move || has_model() == Some(true);
 
     // A draft added while nobody was looking at the inbox should not open later.
     use_hook(move || uploads.to_open.set(None));

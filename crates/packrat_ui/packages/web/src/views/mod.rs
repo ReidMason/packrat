@@ -3,6 +3,7 @@ mod add_photos;
 mod asset_browse;
 mod asset_detail;
 mod asset_row;
+mod confirm_discard;
 mod dashboard;
 mod debug;
 mod draft_detail;

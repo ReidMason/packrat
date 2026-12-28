@@ -5,6 +5,7 @@ use super::tag_picker::{contains, find, NewBadge};
 use crate::api_client::{
     self, AssetDto, AssetImprovementsDto, ExpectedAsset, SearchTagsRequest, UpdateAssetRequest,
 };
+use crate::features::use_has_model;
 
 /// The suggestions a person wants to keep. `location` is `None` until they pick one.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -31,11 +32,7 @@ pub fn ImproveAsset(asset: ReadSignal<AssetDto>, on_change: EventHandler<()>) ->
 
     let tenant_id = use_memo(move || asset.read().tenant_id);
     let asset_id = use_memo(move || asset.read().id);
-    let has_model = use_resource(move || async move {
-        api_client::fetch_features(&api_base(), auth_token().as_deref())
-            .await
-            .is_ok_and(|features| features.suggest_details)
-    });
+    let has_model = use_has_model();
 
     let left = use_memo(move || match &*suggested.read() {
         Some(Ok(suggested)) => not_yet_applied(suggested, &asset.read()),

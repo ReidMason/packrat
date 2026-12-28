@@ -35,14 +35,12 @@ fn pace_in(state: DraftState, retrying: bool, problem: Option<ModelProblem>) -> 
 }
 
 pub fn inbox_pace(inbox: &InboxContents) -> Option<Pace> {
-    let unhandled = || inbox.rows.iter().filter(|row| !row.handled);
-    let photos = || inbox.group_photos.iter();
-    let drafts = unhandled().filter_map(|row| pace(&row.draft));
-    let photo_paces = photos().filter_map(|p| pace_in(p.state, p.retrying, p.model_problem));
-    let soonest = drafts.chain(photo_paces).min();
-    let model_down = unhandled().any(|row| row.draft.model_problem.is_some())
-        || photos().any(|photo| photo.model_problem.is_some());
-    soonest.map(|pace| if model_down { Pace::Slow } else { pace })
+    let drafts = inbox.unhandled(&[]).filter_map(pace);
+    let photos = inbox.group_photos.iter();
+    let photos = photos.filter_map(|p| pace_in(p.state, p.retrying, p.model_problem));
+    let soonest = drafts.chain(photos).min()?;
+    let model_down = inbox.model_problem(&[]).is_some();
+    Some(if model_down { Pace::Slow } else { soonest })
 }
 
 /// What the inbox shows.

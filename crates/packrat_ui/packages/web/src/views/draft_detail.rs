@@ -1,5 +1,6 @@
 use dioxus::prelude::*;
 
+use super::confirm_discard::ConfirmDiscard;
 use super::location_picker::{LocationChoice, LocationPicker};
 use super::photo_image::PhotoImage;
 use super::recent_store::{remember_recent, RecentBrief};
@@ -494,25 +495,13 @@ fn DiscardDraft(tenant_id: i64, id: i64, handling: Signal<Option<i64>>) -> Eleme
                 p { class: "text-sm text-ui-text",
                     "Discard this draft? Its photo will be permanently deleted."
                 }
-                div {
-                    class: "flex flex-wrap gap-3",
-                    button {
-                        r#type: "button",
-                        class: "rounded-lg border border-ui-bg-dim px-4 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-dim",
-                        disabled: busy(),
-                        onclick: move |_| {
-                            confirming.set(false);
-                            error.set(None);
-                        },
-                        "Cancel"
-                    }
-                    button {
-                        r#type: "button",
-                        class: "rounded-lg bg-ui-error text-ui-bg px-4 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-50",
-                        disabled: busy(),
-                        onclick: discard,
-                        if busy() { "Discarding…" } else { "Discard permanently" }
-                    }
+                ConfirmDiscard {
+                    busy: busy(),
+                    on_cancel: move |_| {
+                        confirming.set(false);
+                        error.set(None);
+                    },
+                    on_discard: discard,
                 }
             } else {
                 button {
