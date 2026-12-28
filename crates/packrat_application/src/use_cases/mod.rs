@@ -1,6 +1,7 @@
 pub mod asset;
 pub mod draft;
 pub mod health;
+pub mod suggestion;
 pub mod tag;
 pub mod tenant;
 pub mod user;
@@ -13,6 +14,7 @@ pub use draft::{
     GetDraftPhotoError, add_draft, discard_draft, get_draft, get_draft_photo, list_drafts,
 };
 pub use health::check_readiness;
+pub use suggestion::{SuggestDetailsError, suggest_details};
 pub use tag::{ensure_tag, list_tags, set_asset_tags};
 pub use tenant::{create_tenant, list_tenants_for_user};
 pub use user::{

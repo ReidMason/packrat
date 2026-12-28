@@ -9,5 +9,5 @@ mod state;
 mod static_ui;
 
 pub use app::build_app;
-pub use config::{parse_flag, parse_origins};
+pub use config::{ModelVars, parse_flag, parse_model, parse_origins};
 pub use state::AppState;

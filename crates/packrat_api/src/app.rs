@@ -17,14 +17,18 @@ use crate::handlers::drafts::{
     add_draft_handler, discard_draft_handler, get_draft_handler, get_draft_photo_handler,
     list_drafts_handler,
 };
+use crate::handlers::features::features_handler;
 use crate::handlers::health::health_handler;
 use crate::handlers::ready::ready_handler;
+use crate::handlers::suggestions::suggest_details_handler;
 use crate::handlers::tags::{ensure_tag_handler, search_tags_handler, set_asset_tags_handler};
 use crate::handlers::tenants::{create_tenant_handler, list_my_tenants_handler};
 use crate::handlers::users::create_user_handler;
 use crate::middleware::require_session;
 use crate::state::AppState;
 use crate::static_ui;
+
+const MAX_TYPED_BODY: usize = 64 * 1024;
 
 fn api_router(state: AppState) -> Router {
     let public = Router::new()
@@ -78,6 +82,11 @@ fn api_router(state: AppState) -> Router {
         .route(
             "/tenants/{tenant_id}/drafts/{id}/photo",
             get(get_draft_photo_handler),
+        )
+        .route("/features", get(features_handler))
+        .route(
+            "/tenants/{tenant_id}/suggestions",
+            post(suggest_details_handler).layer(DefaultBodyLimit::max(MAX_TYPED_BODY)),
         )
         .layer(from_fn_with_state(state.clone(), require_session))
         .with_state(state.clone());

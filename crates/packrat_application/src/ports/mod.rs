@@ -2,6 +2,7 @@ mod asset_command_port;
 mod asset_query_port;
 mod asset_search_query;
 mod authorization_query_port;
+mod detail_suggestion_port;
 mod draft_command_port;
 mod draft_query_port;
 mod password_hasher_port;
@@ -20,6 +21,10 @@ pub use asset_command_port::{AssetCommandError, AssetCommandPort};
 pub use asset_query_port::{AssetQueryError, AssetQueryPort};
 pub use asset_search_query::AssetSearchQuery;
 pub use authorization_query_port::AuthorizationQueryPort;
+pub use detail_suggestion_port::{
+    DetailSuggestionError, DetailSuggestionPort, SuggestedDetails, SuggestionSource, TypedDetails,
+    TypedDetailsError,
+};
 pub use draft_command_port::{DraftCommandError, DraftCommandPort};
 pub use draft_query_port::{DraftQueryError, DraftQueryPort};
 pub use password_hasher_port::PasswordHasherPort;
