@@ -3,6 +3,9 @@ name: Check
 on:
   workflow_call:
   pull_request:
+  # PRs can only restore caches from their base branch, so keep its caches warm.
+  push:
+    branches: [kitchen]
 
 permissions:
   contents: read

@@ -3,6 +3,9 @@ name: SQLx
 on:
   workflow_call:
   pull_request:
+  # PRs can only restore caches from their base branch, so keep its caches warm.
+  push:
+    branches: [kitchen]
 
 permissions:
   contents: read
@@ -33,9 +36,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: sqlx-cli@0.8.6
+      # No prebuilt binary exists. Unlike install-action, cargo skips this when rust-cache restored it.
+      - name: Install sqlx-cli
+        run: cargo install sqlx-cli --version 0.8.6 --locked --no-default-features --features rustls,postgres
 
       - name: Apply migrations
         run: sqlx migrate run --source crates/packrat_infrastructure/migrations

@@ -3,6 +3,9 @@ name: Coverage
 on:
   workflow_call:
   pull_request:
+  # PRs can only restore caches from their base branch, so keep its caches warm.
+  push:
+    branches: [kitchen]
 
 permissions:
   contents: read
@@ -37,18 +40,21 @@ jobs:
         with:
           tool: cargo-tarpaulin
 
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: sqlx-cli@0.8.6
-
-      - name: Apply migrations
-        run: sqlx migrate run --source crates/packrat_infrastructure/migrations
+      - name: Skip disk flushes in the throwaway database
+        run: >-
+          psql "$DATABASE_URL"
+          -c "ALTER SYSTEM SET fsync = off"
+          -c "ALTER SYSTEM SET synchronous_commit = off"
+          -c "ALTER SYSTEM SET full_page_writes = off"
+          -c "SELECT pg_reload_conf()"
 
       - name: Generate coverage
         env:
           SQLX_OFFLINE: "true"
         run: >-
           cargo tarpaulin
+          --engine llvm
+          --skip-clean
           --workspace
           --timeout 300
           --out Lcov
