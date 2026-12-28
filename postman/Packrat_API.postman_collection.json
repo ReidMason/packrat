@@ -68,6 +68,21 @@
           "response": []
         },
         {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/logout",
+            "description": "Requires `Authorization: Bearer <token>`. Revokes the session the token belongs to. 204 with no body; the token gets a 401 afterwards."
+          },
+          "response": []
+        },
+        {
           "name": "Register (create user)",
           "request": {
             "method": "POST",

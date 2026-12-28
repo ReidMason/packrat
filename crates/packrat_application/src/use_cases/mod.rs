@@ -11,4 +11,6 @@ pub use asset::{
 pub use health::check_readiness;
 pub use tag::{ensure_tag, list_tags, set_asset_tags};
 pub use tenant::{create_tenant, list_tenants_for_user};
-pub use user::{CreateUserError, CreateUserUseCase, LoginError, LoginResponse, LoginUseCase};
+pub use user::{
+    CreateUserError, CreateUserUseCase, LoginError, LoginResponse, LoginUseCase, logout,
+};
