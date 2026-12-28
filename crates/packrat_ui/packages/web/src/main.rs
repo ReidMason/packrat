@@ -65,6 +65,10 @@ fn App() -> Element {
     }
 }
 
+/// Whether the signed-in person can edit assets in the active workspace. False until known.
+#[derive(Clone, Copy)]
+struct CanEditAssets(Memo<bool>);
+
 #[component]
 fn AppShell() -> Element {
     let api_base = use_context::<Signal<String>>();
@@ -81,10 +85,11 @@ fn AppShell() -> Element {
         let token = auth_token()?;
         Some(api_client::inbox_size(&api_base(), active_tenant()?, Some(&token)).await)
     }));
+    let can_edit = use_memo(move || !matches!(inbox_size().flatten(), None | Some(Ok(None))));
+    use_context_provider(|| CanEditAssets(can_edit));
     let inbox_label = match inbox_size().flatten() {
-        None | Some(Ok(None)) => None,
-        Some(Ok(Some(size))) if size > 0 => Some(format!("Inbox ({size})")),
-        Some(_) => Some("Inbox".to_string()),
+        Some(Ok(Some(size))) if size > 0 => format!("Inbox ({size})"),
+        _ => "Inbox".to_string(),
     };
 
     let mut sign_out = move || {
@@ -151,17 +156,17 @@ fn AppShell() -> Element {
                                     to: Route::AssetBrowse { tenant_id: tid },
                                     "Browse"
                                 }
-                                if let Some(label) = inbox_label.as_ref() {
+                                if can_edit() {
                                     Link {
                                         class: "rounded-lg px-3 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-accent/60",
                                         to: Route::Inbox { tenant_id: tid },
-                                        "{label}"
+                                        "{inbox_label}"
                                     }
-                                }
-                                Link {
-                                    class: "rounded-lg px-3 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-accent/60",
-                                    to: Route::NewAsset { tenant_id: tid },
-                                    "New asset"
+                                    Link {
+                                        class: "rounded-lg px-3 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-accent/60",
+                                        to: Route::NewAsset { tenant_id: tid },
+                                        "New asset"
+                                    }
                                 }
                             },
                             None => rsx! {
@@ -207,17 +212,17 @@ fn AppShell() -> Element {
                                     to: Route::AssetBrowse { tenant_id: tid },
                                     "Browse"
                                 }
-                                if let Some(label) = inbox_label.as_ref() {
+                                if can_edit() {
                                     Link {
                                         class: "text-sm font-medium text-ui-text-muted",
                                         to: Route::Inbox { tenant_id: tid },
-                                        "{label}"
+                                        "{inbox_label}"
                                     }
-                                }
-                                Link {
-                                    class: "text-sm font-medium text-ui-text-muted",
-                                    to: Route::NewAsset { tenant_id: tid },
-                                    "New asset"
+                                    Link {
+                                        class: "text-sm font-medium text-ui-text-muted",
+                                        to: Route::NewAsset { tenant_id: tid },
+                                        "New asset"
+                                    }
                                 }
                             },
                             None => rsx! {

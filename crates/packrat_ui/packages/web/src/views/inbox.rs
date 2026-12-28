@@ -5,7 +5,7 @@ use super::photo_image::PhotoImage;
 use crate::api_client::{self, DraftDto};
 use crate::draft_edits::DraftEdits;
 use crate::uploads::Uploads;
-use crate::Route;
+use crate::{CanEditAssets, Route};
 
 #[component]
 pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
@@ -14,6 +14,7 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
 
     let uploads = use_context::<Uploads>();
     let edits = use_context::<DraftEdits>();
+    let CanEditAssets(can_edit) = use_context();
 
     let drafts = use_resource(move || async move {
         let _ = (uploads.batches_ended)();
@@ -33,7 +34,9 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                 }
             }
 
-            AddPhotos { tenant_id }
+            if can_edit() {
+                AddPhotos { tenant_id }
+            }
 
             match drafts() {
                 None => rsx! {
