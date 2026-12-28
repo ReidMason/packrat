@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use packrat_domain::asset::AssetId;
 use packrat_domain::draft::{DraftDetails, DraftEdits, DraftId};
 use packrat_domain::photo::Photo;
 use packrat_domain::tenant::TenantId;
@@ -70,11 +71,13 @@ pub trait DraftCommandPort: Send + Sync {
     ) -> Result<(), DraftCommandError>;
 
     /// Replaces the draft with an asset that has its details, new tags and photo, or changes
-    /// nothing. Only one approval of a draft can succeed.
+    /// nothing. Only one approval of a draft can succeed. A given `location` is used instead of the
+    /// draft's own; `Some(None)` is no location.
     async fn approve_draft(
         &self,
         tenant_id: TenantId,
         id: DraftId,
+        location: Option<Option<AssetId>>,
     ) -> Result<AssetWithTags, DraftCommandError>;
 
     /// Permanently deletes the draft, and its photo once no other draft or asset uses it.

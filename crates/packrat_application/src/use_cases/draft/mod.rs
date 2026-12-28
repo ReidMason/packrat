@@ -5,6 +5,7 @@ pub mod edit_draft;
 pub mod get_draft;
 pub mod get_draft_photo;
 pub mod list_drafts;
+pub mod locate_drafts;
 
 pub use add_draft::execute as add_draft;
 pub use approve_draft::execute as approve_draft;
@@ -13,3 +14,4 @@ pub use edit_draft::execute as edit_draft;
 pub use get_draft::execute as get_draft;
 pub use get_draft_photo::{GetDraftPhotoError, execute as get_draft_photo};
 pub use list_drafts::execute as list_drafts;
+pub use locate_drafts::{DraftLocation, LocateDraftsError, execute as locate_drafts};

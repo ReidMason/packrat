@@ -1,11 +1,12 @@
 use dioxus::prelude::*;
 
+use super::location_picker::{LocationChoice, LocationPicker};
 use super::photo_image::PhotoImage;
 use super::recent_store::{remember_recent, RecentBrief};
 use super::tag_picker::{unfinished_tag, TagPicker};
 use crate::api_client::{self, DraftChanges, DraftDto, DraftError};
 use crate::draft_edits::{DraftEdits, SaveState, SaveTo};
-use crate::Route;
+use crate::{review, Route};
 
 const FIELD: &str = "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-ui-text placeholder:text-ui-text-dim focus:outline-none focus:ring-2 focus:ring-ui-secondary disabled:opacity-50";
 
@@ -32,7 +33,11 @@ pub fn DraftDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
             }
 
             match draft() {
-                Some(Err(e)) => rsx! {
+                Some(Err(DraftError::AlreadyHandled(e))) => rsx! {
+                    p { class: "text-sm text-ui-error", "{e}" }
+                    NextDraft { tenant_id: tenant_id(), id: id() }
+                },
+                Some(Err(DraftError::Other(e))) => rsx! {
                     p { class: "text-sm text-ui-error", "{e}" }
                 },
                 Some(Ok(draft)) if draft.id == id() => rsx! {
@@ -65,86 +70,93 @@ pub fn DraftDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
 
 /// Edits show over `draft`, so passing a newer `draft` updates only the untouched fields.
 #[component]
-fn DraftEditor(draft: DraftDto) -> Element {
+fn DraftEditor(draft: ReadSignal<DraftDto>) -> Element {
     let api_base = use_context::<Signal<String>>();
     let auth_token = use_context::<Signal<Option<String>>>();
     let recent = use_context::<Signal<Vec<RecentBrief>>>();
     let edits = use_context::<DraftEdits>();
     let navigator = use_navigator();
 
-    let (tenant_id, id) = (draft.tenant_id, draft.id);
+    let (tenant_id, id) = (draft.peek().tenant_id, draft.peek().id);
     let mut local = use_signal(|| edits.unsaved(id));
     let tag_text = use_signal(String::new);
     let mut approving = use_signal(|| false);
     let mut error = use_signal(|| Option::<String>::None);
 
-    let mut containers = use_resource(move || async move {
-        let mut assets =
-            api_client::list_assets(&api_base(), tenant_id, auth_token().as_deref()).await?;
-        assets.retain(|asset| asset.is_container);
-        Ok::<_, String>(assets)
-    });
+    // Following a suggestion is not a choice, so it is never saved with the draft.
+    let mut suggested = use_signal(|| Option::<i64>::None);
+    let mut picker_version = use_signal(|| 0);
 
+    let save_to = move || SaveTo {
+        api_base: api_base(),
+        token: auth_token(),
+        tenant_id,
+        draft_id: id,
+    };
     let change = use_callback(move |changes: DraftChanges| {
         let earlier = local.take();
         local.set(earlier.then(changes.clone()));
-        let to = SaveTo {
-            api_base: api_base(),
-            token: auth_token(),
-            tenant_id,
-            draft_id: id,
-        };
-        edits.save(to, changes);
+        edits.save(save_to(), changes);
         error.set(None);
     });
 
-    let shown = draft.with(local());
-    let name = shown.name.unwrap_or_default();
-    let description = shown.description.unwrap_or_default();
-    let location_id = shown.location_id;
+    let shown = use_memo(move || draft().with(local()));
+    let name = use_memo(move || shown().name.unwrap_or_default());
+    let description = use_memo(move || shown().description.unwrap_or_default());
+    let tags = use_memo(move || shown().tags);
+    let location = use_memo(move || {
+        let chosen = local.read().location_id.is_some()
+            || draft.read().edited_fields.iter().any(|f| f == "location");
+        if chosen {
+            LocationChoice::Picked(shown().location_id)
+        } else {
+            LocationChoice::Suggested(suggested())
+        }
+    });
+
     let state = edits.state(id);
     let handled = matches!(state, SaveState::Failed(DraftError::AlreadyHandled(_)));
     let disabled = approving() || handled;
 
-    let approve = {
-        let unnamed = name.trim().is_empty();
-        move |_| {
-            if unnamed {
-                error.set(Some("Name is required.".into()));
-                return;
-            }
-            if let Some(message) = unfinished_tag(&tag_text()) {
-                error.set(Some(message));
-                return;
-            }
-            let base = api_base();
-            let token = auth_token();
-            approving.set(true);
-            error.set(None);
-            spawn(async move {
-                let approved = match edits.finish(id).await {
-                    Ok(()) => {
-                        api_client::approve_draft(&base, tenant_id, id, token.as_deref()).await
-                    }
-                    Err(e) => Err(e),
-                };
-                approving.set(false);
-                match approved {
-                    Ok(asset) => {
-                        remember_recent(recent, asset.tenant_id, asset.id, asset.name.clone());
-                        navigator.replace(Route::AssetDetail {
-                            tenant_id: asset.tenant_id,
-                            id: asset.id,
-                        });
-                    }
-                    Err(e) => {
-                        error.set(Some(e));
-                        // The location may be why it failed.
-                        containers.restart();
-                    }
-                }
-            });
+    let approve = move |_| {
+        if name().trim().is_empty() {
+            error.set(Some("Name is required.".into()));
+            return;
         }
+        if let Some(message) = unfinished_tag(&tag_text()) {
+            error.set(Some(message));
+            return;
+        }
+        let to = save_to();
+        let location_id = location().id();
+        approving.set(true);
+        error.set(None);
+        spawn(async move {
+            let (base, token) = (to.api_base.clone(), to.token.clone());
+            let approved = match edits.finish(id).await {
+                Ok(()) => {
+                    api_client::approve_draft(&base, tenant_id, id, location_id, token.as_deref())
+                        .await
+                }
+                Err(e) => Err(e),
+            };
+            match approved {
+                Ok(asset) => {
+                    remember_recent(recent, asset.tenant_id, asset.id, asset.name);
+                    navigator.replace(review::after(&base, tenant_id, id, token.as_deref()).await);
+                }
+                Err(DraftError::AlreadyHandled(message)) => {
+                    edits.already_handled(to, message);
+                    approving.set(false);
+                }
+                Err(DraftError::Other(message)) => {
+                    error.set(Some(message));
+                    approving.set(false);
+                    // The location may be why it failed.
+                    picker_version += 1;
+                }
+            }
+        });
     };
 
     rsx! {
@@ -192,7 +204,7 @@ fn DraftEditor(draft: DraftDto) -> Element {
                 span { "Tags (optional)" }
                 TagPicker {
                     tenant_id,
-                    tags: shown.tags,
+                    tags: tags(),
                     text: tag_text,
                     on_change: move |tags| {
                         change
@@ -205,57 +217,24 @@ fn DraftEditor(draft: DraftDto) -> Element {
                 }
             }
 
-            div {
-                class: "flex flex-col gap-2 text-sm text-ui-text-muted",
-                span { "Location (optional)" }
-                match containers() {
-                    None => rsx! {
-                        p { class: "text-sm text-ui-text-dim", "Loading containers…" }
-                    },
-                    Some(Err(e)) => rsx! {
-                        p { class: "text-sm text-ui-error", "{e}" }
-                    },
-                    Some(Ok(list)) => {
-                        let unusable = location_id
-                            .filter(|id| !list.iter().any(|container| container.id == *id));
-                        rsx! {
-                            select {
-                                aria_label: "Location",
-                                class: FIELD,
-                                disabled,
-                                onchange: move |e| {
-                                    change
-                                        .call(DraftChanges {
-                                            location_id: Some(e.value().parse().ok()),
-                                            ..Default::default()
-                                        })
-                                },
-                                option { value: "", selected: location_id.is_none(), "— None (top level) —" }
-                                if let Some(unusable) = unusable {
-                                    option {
-                                        value: "{unusable}",
-                                        disabled: true,
-                                        selected: true,
-                                        "— No longer available —"
-                                    }
-                                }
-                                for container in list {
-                                    option {
-                                        key: "{container.id}",
-                                        value: "{container.id}",
-                                        selected: location_id == Some(container.id),
-                                        "{container.name}"
-                                    }
-                                }
-                            }
-                            if unusable.is_some() {
-                                p { class: "text-sm text-ui-error",
-                                    "The chosen location was removed or is no longer a container. Choose another."
-                                }
-                            }
-                        }
+            LocationPicker {
+                tenant_id,
+                name,
+                description,
+                tags,
+                choice: location,
+                on_change: move |choice| match choice {
+                    LocationChoice::Suggested(best) => suggested.set(best),
+                    LocationChoice::Picked(picked) => {
+                        change
+                            .call(DraftChanges {
+                                location_id: Some(picked),
+                                ..Default::default()
+                            })
                     }
-                }
+                },
+                refresh: picker_version,
+                disabled,
             }
 
             label {
@@ -264,7 +243,7 @@ fn DraftEditor(draft: DraftDto) -> Element {
                     r#type: "checkbox",
                     class: "mt-1 accent-ui-primary",
                     disabled,
-                    checked: shown.is_container,
+                    checked: shown().is_container,
                     onchange: move |e| {
                         change
                             .call(DraftChanges {
@@ -297,6 +276,7 @@ fn DraftEditor(draft: DraftDto) -> Element {
                         SaveState::Saving => rsx! { "Saving…" },
                         SaveState::Failed(DraftError::AlreadyHandled(e)) => rsx! {
                             p { class: "text-ui-error", "{e}" }
+                            NextDraft { tenant_id, id }
                         },
                         SaveState::Failed(DraftError::Other(e)) => rsx! {
                             p { class: "text-ui-error", "Not saved. {e}" }
@@ -318,10 +298,31 @@ fn DraftEditor(draft: DraftDto) -> Element {
     }
 }
 
+/// Moves on from a draft that someone else has handled.
+#[component]
+fn NextDraft(tenant_id: i64, id: i64) -> Element {
+    let api_base = use_context::<Signal<String>>();
+    let auth_token = use_context::<Signal<Option<String>>>();
+    let navigator = use_navigator();
+
+    rsx! {
+        button {
+            r#type: "button",
+            class: "text-sm font-medium text-ui-primary hover:underline",
+            onclick: move |_| async move {
+                let next = review::after(&api_base(), tenant_id, id, auth_token().as_deref()).await;
+                navigator.replace(next);
+            },
+            "Next draft"
+        }
+    }
+}
+
 #[component]
 fn DiscardDraft(tenant_id: i64, id: i64) -> Element {
     let api_base = use_context::<Signal<String>>();
     let auth_token = use_context::<Signal<Option<String>>>();
+    let edits = use_context::<DraftEdits>();
     let navigator = use_navigator();
 
     let mut confirming = use_signal(|| false);
@@ -334,16 +335,34 @@ fn DiscardDraft(tenant_id: i64, id: i64) -> Element {
         busy.set(true);
         error.set(None);
         spawn(async move {
-            let discarded = api_client::discard_draft(&base, tenant_id, id, token.as_deref()).await;
-            busy.set(false);
-            match discarded {
+            match api_client::discard_draft(&base, tenant_id, id, token.as_deref()).await {
                 Ok(()) => {
-                    navigator.replace(Route::Inbox { tenant_id });
+                    edits.abandon(id);
+                    navigator.replace(review::after(&base, tenant_id, id, token.as_deref()).await);
                 }
-                Err(e) => error.set(Some(e)),
+                Err(DraftError::AlreadyHandled(message)) => {
+                    let to = SaveTo {
+                        api_base: base,
+                        token,
+                        tenant_id,
+                        draft_id: id,
+                    };
+                    edits.already_handled(to, message);
+                }
+                Err(DraftError::Other(message)) => {
+                    error.set(Some(message));
+                    busy.set(false);
+                }
             }
         });
     };
+
+    if matches!(
+        edits.state(id),
+        SaveState::Failed(DraftError::AlreadyHandled(_))
+    ) {
+        return rsx! {};
+    }
 
     rsx! {
         div {
