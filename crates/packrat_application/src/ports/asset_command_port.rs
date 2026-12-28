@@ -1,9 +1,11 @@
 use async_trait::async_trait;
 use packrat_domain::{
     aggregates::partial_asset::PartialAsset,
-    asset::{Asset, AssetId, NewAsset},
+    asset::{AssetId, NewAsset},
     tenant::TenantId,
 };
+
+use crate::asset_with_tags::AssetWithTags;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum AssetCommandError {
@@ -40,11 +42,12 @@ impl std::error::Error for AssetCommandError {}
 
 #[async_trait]
 pub trait AssetCommandPort: Send + Sync {
+    /// Creates the asset, and any of its tags the tenant does not have yet, or nothing at all.
     async fn create_asset(
         &self,
         tenant_id: TenantId,
         new_asset: NewAsset,
-    ) -> Result<Asset, AssetCommandError>;
+    ) -> Result<AssetWithTags, AssetCommandError>;
 
     async fn update_asset(
         &self,

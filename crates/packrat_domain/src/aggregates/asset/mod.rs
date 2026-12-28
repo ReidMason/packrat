@@ -6,6 +6,7 @@ pub use models::{
 };
 
 use crate::aggregates::partial_asset::PartialAsset;
+use crate::aggregates::tag::TagName;
 use crate::aggregates::tenant::TenantId;
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -20,13 +21,14 @@ pub struct Asset {
     pub deleted: Option<AssetTimestamp>,
 }
 
-/// Details of an asset that has not been created yet.
+/// Details of an asset that has not been created yet. Tags are names, as some may not exist yet.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct NewAsset {
     pub name: AssetName,
     pub description: Option<AssetDescription>,
     pub parent: Option<AssetId>,
     pub is_container: bool,
+    pub tags: Vec<TagName>,
 }
 
 impl NewAsset {

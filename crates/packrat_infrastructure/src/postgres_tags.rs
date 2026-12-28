@@ -5,7 +5,7 @@ use packrat_application::{TagCommandError, TagCommandPort, TagQueryError, TagQue
 use packrat_domain::asset::AssetId;
 use packrat_domain::tag::{Tag, TagId, TagName};
 use packrat_domain::tenant::TenantId;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 fn persist_error(err: sqlx::Error) -> TagCommandError {
     TagCommandError::Persist(err.to_string())
@@ -13,6 +13,68 @@ fn persist_error(err: sqlx::Error) -> TagCommandError {
 
 fn query_error(err: sqlx::Error) -> TagQueryError {
     TagQueryError::Infrastructure(err.to_string())
+}
+
+async fn find_or_create_tag(
+    conn: &mut PgConnection,
+    tenant_id: TenantId,
+    name: &TagName,
+) -> Result<Tag, sqlx::Error> {
+    let tid = i64::from(tenant_id);
+    let normalized = name.normalized();
+    let to_tag = |id, name: String| Tag::new(TagId::from(id), tenant_id, TagName::from(name));
+
+    let inserted = sqlx::query!(
+        "INSERT INTO tags (tenant_id, name, normalized)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (tenant_id, normalized) DO NOTHING
+         RETURNING id, name",
+        tid,
+        name.as_str(),
+        normalized,
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some(row) = inserted {
+        return Ok(to_tag(row.id, row.name));
+    }
+
+    let existing = sqlx::query!(
+        "SELECT id, name FROM tags WHERE tenant_id = $1 AND normalized = $2",
+        tid,
+        normalized,
+    )
+    .fetch_one(conn)
+    .await?;
+    Ok(to_tag(existing.id, existing.name))
+}
+
+/// Tags an asset created in the same transaction, creating the tags that do not exist yet.
+pub(crate) async fn tag_new_asset(
+    conn: &mut PgConnection,
+    tenant_id: TenantId,
+    asset_id: i64,
+    names: &[TagName],
+) -> Result<Vec<Tag>, sqlx::Error> {
+    // One fixed order, so two transactions creating the same tags can't deadlock.
+    let mut names: Vec<&TagName> = names.iter().collect();
+    names.sort_by_key(|name| name.normalized());
+    names.dedup_by_key(|name| name.normalized());
+
+    let mut tags = Vec::with_capacity(names.len());
+    for name in names {
+        tags.push(find_or_create_tag(conn, tenant_id, name).await?);
+    }
+
+    let tag_ids: Vec<i64> = tags.iter().map(|tag| i64::from(tag.id)).collect();
+    sqlx::query!(
+        "INSERT INTO asset_tags (asset_id, tag_id) SELECT $1, unnest($2::bigint[])",
+        asset_id,
+        &tag_ids,
+    )
+    .execute(conn)
+    .await?;
+    Ok(tags)
 }
 
 pub struct PostgresTags {
@@ -66,45 +128,10 @@ impl TagQueryPort for PostgresTags {
 #[async_trait]
 impl TagCommandPort for PostgresTags {
     async fn ensure_tag(&self, tenant_id: TenantId, name: TagName) -> Result<Tag, TagCommandError> {
-        let tid = i64::from(tenant_id);
-        let normalized = name.normalized();
-        let display = name.as_str().to_string();
-
-        let inserted = sqlx::query!(
-            r#"INSERT INTO tags (tenant_id, name, normalized)
-               VALUES ($1, $2, $3)
-               ON CONFLICT (tenant_id, normalized) DO NOTHING
-               RETURNING id, tenant_id, name"#,
-            tid,
-            display,
-            normalized,
-        )
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(persist_error)?;
-
-        if let Some(row) = inserted {
-            return Ok(Tag::new(
-                TagId::from(row.id),
-                TenantId::from(row.tenant_id),
-                TagName::from(row.name),
-            ));
-        }
-
-        let row = sqlx::query!(
-            "SELECT id, tenant_id, name FROM tags WHERE tenant_id = $1 AND normalized = $2",
-            tid,
-            normalized,
-        )
-        .fetch_one(&self.pool)
-        .await
-        .map_err(persist_error)?;
-
-        Ok(Tag::new(
-            TagId::from(row.id),
-            TenantId::from(row.tenant_id),
-            TagName::from(row.name),
-        ))
+        let mut conn = self.pool.acquire().await.map_err(persist_error)?;
+        find_or_create_tag(&mut conn, tenant_id, &name)
+            .await
+            .map_err(persist_error)
     }
 
     async fn set_asset_tags(

@@ -13,6 +13,7 @@ mod new_asset;
 mod photo_image;
 pub mod recent_store;
 mod setup;
+mod tag_picker;
 
 pub use account::Account;
 pub use asset_browse::AssetBrowse;

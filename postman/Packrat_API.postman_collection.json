@@ -162,10 +162,10 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Toolbox\",\n  \"description\": \"Red metal, two trays\",\n  \"parent_id\": null,\n  \"is_container\": true\n}"
+              "raw": "{\n  \"name\": \"Toolbox\",\n  \"description\": \"Red metal, two trays\",\n  \"parent_id\": null,\n  \"is_container\": true,\n  \"tags\": [\"Tool\", \"Metal\"]\n}"
             },
             "url": "{{base_url}}/api/tenants/{{tenant_id}}/assets",
-            "description": "Requires `Authorization: Bearer <token>`. Creates a root asset when `parent_id` is null. Set `parent_id` to a container in the same tenant to nest; 409 if that asset is not a container. `is_container` defaults to false. `description` is optional; blank text is stored as null. **403** if the user lacks `assets.write` (or parent) for this tenant."
+            "description": "Requires `Authorization: Bearer <token>`. Creates a root asset when `parent_id` is null. Set `parent_id` to a container in the same tenant to nest; 409 if that asset is not a container. `is_container` defaults to false. `tags` are names: ones that match an existing tag, ignoring case, use it, and the rest are created with the asset. 400 if a tag is blank. `description` is optional; blank text is stored as null. **403** if the user lacks `assets.write` (or parent) for this tenant."
           },
           "response": []
         },

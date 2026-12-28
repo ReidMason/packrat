@@ -8,6 +8,7 @@ use packrat_application::{
 use packrat_domain::PermissionSlug;
 use packrat_domain::aggregates::partial_asset::PartialAsset;
 use packrat_domain::asset::{AssetDescription, AssetId, AssetName, NewAsset};
+use packrat_domain::tag::TagName;
 use packrat_domain::tenant::TenantId;
 
 use crate::authorization::ensure_tenant_permission;
@@ -121,6 +122,12 @@ pub async fn create_asset_handler(
     if body.name.trim().is_empty() {
         return Err(api_error(StatusCode::BAD_REQUEST, "name must not be empty"));
     }
+    let tags = body
+        .tags
+        .iter()
+        .map(|name| TagName::parse(name))
+        .collect::<Result<_, _>>()
+        .map_err(|m| api_error(StatusCode::BAD_REQUEST, m))?;
     let entity = create_asset(
         state.command.as_ref(),
         TenantId::from(tenant_id),
@@ -129,13 +136,14 @@ pub async fn create_asset_handler(
             description: parse_description(body.description),
             parent: body.parent_id.map(AssetId::from),
             is_container: body.is_container,
+            tags,
         },
     )
     .await
     .map_err(command_error)?;
     Ok((
         StatusCode::CREATED,
-        Json(SuccessBody::new(AssetDto::from_entity(entity))),
+        Json(SuccessBody::new(AssetDto::from_asset_with_tags(entity))),
     ))
 }
 
