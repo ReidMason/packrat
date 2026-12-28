@@ -1,6 +1,8 @@
 use dioxus::prelude::*;
 
+use super::location_picker::{LocationChoice, LocationPicker};
 use super::recent_store::{remember_recent, RecentBrief};
+use super::suggest_details::{stop_suggesting, Edited, SuggestDetails};
 use super::tag_picker::{unfinished_tag, TagPicker};
 use crate::api_client::{self, CreateAssetRequest};
 use crate::Route;
@@ -13,26 +15,16 @@ pub fn NewAsset(tenant_id: i64) -> Element {
 
     let mut name = use_signal(String::new);
     let mut description = use_signal(String::new);
-    let mut location_sel = use_signal(String::new);
+    let mut location = use_signal(LocationChoice::default);
     let mut is_container = use_signal(|| false);
     let mut tags = use_signal(Vec::<String>::new);
     let tag_text = use_signal(String::new);
+    let mut edited = use_signal(Edited::default);
+    let suggesting = use_signal(|| None);
     let mut flash = use_signal(|| Option::<String>::None);
     let mut last_created = use_signal(|| Option::<(i64, i64)>::None);
     let mut busy = use_signal(|| false);
     let mut list_gen = use_signal(|| 0u32);
-
-    let containers = use_resource(move || {
-        let _ = list_gen();
-        let base = api_base();
-        let token = auth_token();
-        let tid = tenant_id;
-        async move {
-            let mut assets = api_client::list_assets(&base, tid, token.as_deref()).await?;
-            assets.retain(|asset| asset.is_container);
-            Ok::<_, String>(assets)
-        }
-    });
 
     rsx! {
         div {
@@ -56,7 +48,10 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                         class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-ui-text placeholder:text-ui-text-dim focus:outline-none focus:ring-2 focus:ring-ui-secondary",
                         placeholder: "e.g. Canon R5",
                         value: "{name}",
-                        oninput: move |e| *name.write() = e.value(),
+                        oninput: move |e| {
+                            name.set(e.value());
+                            edited.write().name = true;
+                        },
                     }
                 }
 
@@ -68,42 +63,23 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                         rows: 3,
                         placeholder: "e.g. Bought second-hand, spare battery in the case",
                         value: "{description}",
-                        oninput: move |e| description.set(e.value()),
+                        oninput: move |e| {
+                            description.set(e.value());
+                            edited.write().description = true;
+                        },
                     }
                 }
 
-                div {
-                    class: "flex flex-col gap-2 text-sm text-ui-text-muted",
-                    span { "Location" }
-                    match containers() {
-                        None => rsx! {
-                            p { class: "text-sm text-ui-text-dim", "Loading containers…" }
-                        },
-                        Some(Err(err)) => rsx! {
-                            p { class: "text-sm text-ui-error", "{err}" }
-                        },
-                        Some(Ok(list)) => rsx! {
-                            select {
-                                aria_label: "Location",
-                                class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-ui-text focus:outline-none focus:ring-2 focus:ring-ui-secondary",
-                                value: "{location_sel}",
-                                onchange: move |e| *location_sel.write() = e.value(),
-                                option { value: "", "— None (top level) —" }
-                                for row in list.iter() {
-                                    option {
-                                        key: "{row.id}",
-                                        value: "{row.id}",
-                                        "{row.name}"
-                                    }
-                                }
-                            }
-                            if list.is_empty() {
-                                p { class: "text-xs text-ui-text-dim",
-                                    "No containers yet. Mark an asset as a container to store others in it."
-                                }
-                            }
-                        },
-                    }
+                SuggestDetails {
+                    tenant_id,
+                    edited,
+                    name,
+                    description,
+                    tags,
+                    tag_text,
+                    is_container,
+                    task: suggesting,
+                    disabled: busy(),
                 }
 
                 div {
@@ -113,9 +89,23 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                         tenant_id,
                         tags: tags(),
                         text: tag_text,
-                        on_change: move |changed| tags.set(changed),
+                        on_change: move |changed| {
+                            tags.set(changed);
+                            edited.write().tags = true;
+                        },
                         disabled: busy(),
                     }
+                }
+
+                LocationPicker {
+                    tenant_id,
+                    name,
+                    description,
+                    tags,
+                    choice: location,
+                    on_change: move |choice| location.set(choice),
+                    refresh: list_gen,
+                    disabled: busy,
                 }
 
                 label {
@@ -124,7 +114,10 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                         r#type: "checkbox",
                         class: "mt-1 accent-ui-primary",
                         checked: is_container(),
-                        onchange: move |e| is_container.set(e.checked()),
+                        onchange: move |e| {
+                            is_container.set(e.checked());
+                            edited.write().is_container = true;
+                        },
                     }
                     span {
                         class: "flex flex-col",
@@ -149,26 +142,17 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                                 flash.set(Some(message));
                                 return;
                             }
-                            let parent_id = match location_sel().trim() {
-                                "" => None,
-                                s => match s.parse::<i64>() {
-                                    Ok(id) => Some(id),
-                                    Err(_) => {
-                                        flash.set(Some("Choose a location from the list.".into()));
-                                        return;
-                                    }
-                                },
-                            };
                             let body = CreateAssetRequest {
                                 name: n,
                                 description: description(),
-                                parent_id,
+                                parent_id: location().id(),
                                 is_container: is_container(),
                                 tags: tags(),
                             };
                             let recent_sig = recent;
                             let token = auth_token();
                             let tid = tenant_id;
+                            stop_suggesting(suggesting);
                             busy.set(true);
                             flash.set(None);
                             last_created.set(None);
@@ -192,9 +176,10 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                                         flash.set(Some(format!("Created “{}”.", asset.name)));
                                         name.write().clear();
                                         description.write().clear();
-                                        location_sel.write().clear();
+                                        location.set(LocationChoice::default());
                                         is_container.set(false);
                                         tags.write().clear();
+                                        edited.set(Edited::default());
                                         *list_gen.write() += 1;
                                     }
                                     Err(err) => flash.set(Some(format!("Error: {err}"))),

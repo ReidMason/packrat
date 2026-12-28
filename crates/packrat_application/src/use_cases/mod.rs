@@ -1,19 +1,21 @@
 pub mod asset;
 pub mod draft;
 pub mod health;
+pub mod suggestion;
 pub mod tag;
 pub mod tenant;
 pub mod user;
 
 pub use asset::{
     GetAssetPhotoError, create_asset, delete_asset, get_asset, get_asset_photo, list_assets,
-    list_child_assets, search_assets, update_asset,
+    list_child_assets, search_assets, suggest_locations, update_asset,
 };
 pub use draft::{
     GetDraftPhotoError, add_draft, approve_draft, discard_draft, edit_draft, get_draft,
     get_draft_photo, list_drafts,
 };
 pub use health::check_readiness;
+pub use suggestion::{SuggestDetailsError, suggest_details};
 pub use tag::{ensure_tag, list_tags, set_asset_tags};
 pub use tenant::{create_tenant, list_tenants_for_user};
 pub use user::{

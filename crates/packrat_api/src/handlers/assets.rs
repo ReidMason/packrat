@@ -19,7 +19,7 @@ use crate::error::{ApiError, api_error, internal_error};
 use crate::middleware::AuthSession;
 use crate::state::AppState;
 
-fn query_error(err: AssetQueryError) -> ApiError {
+pub(super) fn query_error(err: AssetQueryError) -> ApiError {
     match err {
         AssetQueryError::Infrastructure(_) => internal_error(err),
     }

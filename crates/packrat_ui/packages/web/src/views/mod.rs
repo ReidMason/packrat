@@ -8,11 +8,13 @@ mod debug;
 mod draft_detail;
 mod home;
 mod inbox;
+mod location_picker;
 mod login;
 mod new_asset;
 mod photo_image;
 pub mod recent_store;
 mod setup;
+mod suggest_details;
 mod tag_picker;
 
 pub use account::Account;

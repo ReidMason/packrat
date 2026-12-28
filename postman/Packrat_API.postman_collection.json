@@ -161,6 +161,25 @@
           "response": []
         },
         {
+          "name": "Suggest locations",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Camping stove\",\n  \"description\": \"Runs on gas\",\n  \"tags\": [\"Camping\"]\n}"
+            },
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/locations/suggestions",
+            "description": "Requires `Authorization: Bearer <token>`. Returns up to three containers that suit the asset described, best first, each with `reasons`. An empty list means there is no good match. All body fields are optional and nothing is saved. Set `asset_id` for an existing asset, so that it is not suggested itself or anything inside it. **403** if the user lacks `assets.read` (or parent) for this tenant."
+          },
+          "response": []
+        },
+        {
           "name": "Create asset",
           "request": {
             "method": "POST",
@@ -225,6 +244,40 @@
             "header": [],
             "url": "{{base_url}}/api/tenants/{{tenant_id}}/assets/1",
             "description": "Requires `Authorization: Bearer <token>`. 204 on success. 404 if not found. 409 if the asset still has children. **403** if the user lacks `assets.delete` (or parent) for this tenant."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Suggestions",
+      "item": [
+        {
+          "name": "List optional features",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/features",
+            "description": "Requires `Authorization: Bearer <token>`. `suggest_details` is false when the host has not set up a model."
+          },
+          "response": []
+        },
+        {
+          "name": "Suggest details",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"tool box\",\n  \"description\": \"red, two trays\"\n}"
+            },
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/suggestions",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Proposes a name, description, tags and container setting from the typed text, and saves nothing. `name` and `description` are null when nothing usable was proposed. 400 if both are blank or longer than 4000 characters together, 404 if no model is set up, 502 if the model fails or its reply is unusable, 504 if it takes too long."
           },
           "response": []
         }

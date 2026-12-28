@@ -2,12 +2,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use packrat_api::{AppState, build_app, parse_flag, parse_origins};
+use packrat_api::{AppState, ModelVars, build_app, parse_flag, parse_model, parse_origins};
+use packrat_application::DetailSuggestionPort;
 use packrat_infrastructure::{
-    BlockingPasswordHasher, PostgresAssetCommand, PostgresAssetQuery, PostgresAuthorizationQuery,
-    PostgresDrafts, PostgresReadiness, PostgresTags, PostgresTenantCommand, PostgresTenantQuery,
-    PostgresUserCommand, PostgresUserQuery, PostgresUserSessionCommand, PostgresUserSessionQuery,
-    connect_pool, run_migrations,
+    BlockingPasswordHasher, ChatApiModel, PostgresAssetCommand, PostgresAssetQuery,
+    PostgresAuthorizationQuery, PostgresDrafts, PostgresReadiness, PostgresTags,
+    PostgresTenantCommand, PostgresTenantQuery, PostgresUserCommand, PostgresUserQuery,
+    PostgresUserSessionCommand, PostgresUserSessionQuery, connect_pool, run_migrations,
 };
 
 /// Must stay below Docker's default 10-second stop timeout.
@@ -77,6 +78,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         setting("PACKRAT_CORS_ORIGINS").as_deref(),
     )?;
 
+    let model = parse_model(ModelVars {
+        url: setting("PACKRAT_MODEL_URL"),
+        name: setting("PACKRAT_MODEL_NAME"),
+        api_key: setting("PACKRAT_MODEL_API_KEY"),
+        timeout_seconds: setting("PACKRAT_MODEL_TIMEOUT_SECONDS"),
+    })?
+    .map(ChatApiModel::new)
+    .transpose()?
+    .map(|model| Arc::new(model) as Arc<dyn DetailSuggestionPort>);
+
     let pool = connect_pool(&database_url).await?;
     run_migrations(&pool).await?;
 
@@ -103,6 +114,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         password_hasher: Arc::new(BlockingPasswordHasher::new(
             std::thread::available_parallelism().map_or(1, usize::from),
         )),
+        model,
         signup_enabled,
     };
 
