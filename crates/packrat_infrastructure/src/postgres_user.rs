@@ -45,10 +45,10 @@ impl UserCommandPort for PostgresUserCommand {
                 AssetTimestamp::from(row.updated),
             )),
             Err(e) => {
-                if let Some(db) = e.as_database_error() {
-                    if db.code().as_deref() == Some("23505") {
-                        return Err(UserCommandError::DuplicateEmail);
-                    }
+                if let Some(db) = e.as_database_error()
+                    && db.code().as_deref() == Some("23505")
+                {
+                    return Err(UserCommandError::DuplicateEmail);
                 }
                 Err(UserCommandError::Persist(e.to_string()))
             }

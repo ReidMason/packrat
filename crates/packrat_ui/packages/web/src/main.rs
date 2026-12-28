@@ -36,9 +36,9 @@ fn main() {
 #[component]
 fn App() -> Element {
     let api_base = use_signal(crate::api_base::initial_api_base);
-    let recent = use_signal(|| recent_store::load_recent_disk());
-    let auth_token = use_signal(|| crate::api_base::initial_auth_token());
-    let active_tenant = use_signal(|| crate::api_base::initial_tenant_id());
+    let recent = use_signal(recent_store::load_recent_disk);
+    let auth_token = use_signal(crate::api_base::initial_auth_token);
+    let active_tenant = use_signal(crate::api_base::initial_tenant_id);
     use_context_provider(|| api_base);
     use_context_provider(|| recent);
     use_context_provider(|| auth_token);

@@ -21,8 +21,11 @@ jobs:
   sqlx:
     uses: ./.github/workflows/sqlx.yml
 
+  check:
+    uses: ./.github/workflows/check.yml
+
   publish:
-    needs: [coverage, sqlx]
+    needs: [check, coverage, sqlx]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
