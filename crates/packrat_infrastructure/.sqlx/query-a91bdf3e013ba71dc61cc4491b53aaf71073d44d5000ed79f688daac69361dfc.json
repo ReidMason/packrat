@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT d.id, d.tenant_id, d.photo_id, d.added_by,\n                      d.created AS \"created: Timestamp\", u.email AS author\n               FROM drafts d\n               INNER JOIN users u ON u.id = d.added_by\n               WHERE d.tenant_id = $1 AND d.id = $2",
+  "query": "SELECT d.id, d.tenant_id, d.photo_id, d.added_by,\n                      d.created AS \"created: Timestamp\", d.location_id, d.edited_fields,\n                      u.email AS author\n               FROM drafts d\n               INNER JOIN users u ON u.id = d.added_by\n               WHERE d.tenant_id = $1\n               ORDER BY d.id",
   "describe": {
     "columns": [
       {
@@ -30,13 +30,22 @@
       },
       {
         "ordinal": 5,
+        "name": "location_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 6,
+        "name": "edited_fields",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 7,
         "name": "author",
         "type_info": "Text"
       }
     ],
     "parameters": {
       "Left": [
-        "Int8",
         "Int8"
       ]
     },
@@ -46,8 +55,10 @@
       false,
       false,
       false,
+      true,
+      false,
       false
     ]
   },
-  "hash": "bda92101bf5c18a31b32a1c68597f1e8e6422acbbf6e7cdbae8bb5bc8953b785"
+  "hash": "a91bdf3e013ba71dc61cc4491b53aaf71073d44d5000ed79f688daac69361dfc"
 }

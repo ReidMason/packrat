@@ -1,0 +1,178 @@
+use dioxus::prelude::*;
+
+use crate::uploads::{ChosenPhoto, Uploads};
+use crate::{api_client, Route};
+
+const BUTTON: &str = "items-center rounded-lg px-4 py-2.5 text-sm font-medium cursor-pointer focus-within:ring-2 focus-within:ring-ui-secondary has-disabled:opacity-50 has-disabled:cursor-default";
+
+/// Turns each chosen photo into a draft. A photo chosen by itself opens its draft.
+#[component]
+pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
+    let api_base = use_context::<Signal<String>>();
+    let auth_token = use_context::<Signal<Option<String>>>();
+    let mut uploads = use_context::<Uploads>();
+    let navigator = use_navigator();
+
+    let mut location_sel = use_signal(String::new);
+    let containers = use_resource(move || async move {
+        let assets =
+            api_client::list_assets(&api_base(), tenant_id(), auth_token().as_deref()).await;
+        assets.map(|mut assets| {
+            assets.retain(|asset| asset.is_container);
+            assets
+        })
+    });
+
+    // A draft added while nobody was looking at the inbox should not open later.
+    use_hook(move || uploads.to_open.set(None));
+    use_effect(move || {
+        let draft = (uploads.to_open)();
+        if let Some(draft) = draft {
+            uploads.to_open.set(None);
+            navigator.push(Route::DraftDetail {
+                tenant_id: draft.tenant_id,
+                id: draft.id,
+            });
+        }
+    });
+
+    let on_choose = move |evt: FormEvent| {
+        let files = evt.files();
+        let alone = files.len() == 1;
+        let location_id = containers
+            .read()
+            .as_ref()
+            .and_then(|loaded| loaded.as_ref().ok())
+            .and_then(|list| list.iter().find(|c| c.id.to_string() == location_sel()))
+            .map(|container| container.id);
+        let photos = files
+            .into_iter()
+            .map(|file| ChosenPhoto {
+                file,
+                tenant_id: tenant_id(),
+                location_id,
+                alone,
+            })
+            .collect();
+        uploads.start(photos, api_base, auth_token);
+    };
+
+    let progress = (uploads.progress)();
+    let busy = progress.is_some();
+    let added = (uploads.added)();
+    let failed = (uploads.failed)();
+
+    rsx! {
+        div {
+            class: "space-y-4",
+            match containers() {
+                Some(Ok(list)) if !list.is_empty() => rsx! {
+                    label {
+                        class: "flex flex-col gap-2 text-sm text-ui-text-muted",
+                        span { "These are all in… (optional)" }
+                        select {
+                            class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-ui-text focus:outline-none focus:ring-2 focus:ring-ui-secondary disabled:opacity-50",
+                            value: "{location_sel}",
+                            disabled: busy,
+                            onchange: move |e| location_sel.set(e.value()),
+                            option { value: "", "— Not chosen —" }
+                            for container in list {
+                                option {
+                                    key: "{container.id}",
+                                    value: "{container.id}",
+                                    "{container.name}"
+                                }
+                            }
+                        }
+                    }
+                },
+                Some(Err(e)) => rsx! {
+                    p { class: "text-sm text-ui-error", "Could not load containers. {e}" }
+                },
+                _ => rsx! {},
+            }
+            div {
+                class: "flex flex-wrap gap-3",
+                label {
+                    class: "hidden pointer-coarse:inline-flex bg-ui-primary text-ui-bg hover:opacity-90 {BUTTON}",
+                    "Take photo"
+                    input {
+                        class: "sr-only",
+                        r#type: "file",
+                        accept: "image/*",
+                        capture: "environment",
+                        disabled: busy,
+                        onchange: on_choose,
+                    }
+                }
+                label {
+                    class: "inline-flex border border-ui-primary text-ui-primary hover:bg-ui-primary/10 {BUTTON}",
+                    "Choose photos"
+                    input {
+                        class: "sr-only",
+                        r#type: "file",
+                        accept: "image/*",
+                        multiple: true,
+                        disabled: busy,
+                        onchange: on_choose,
+                    }
+                }
+            }
+            if let Some(progress) = progress {
+                label {
+                    class: "flex flex-col gap-2 text-sm text-ui-text-muted",
+                    if progress.total == 1 {
+                        span { "Uploading photo…" }
+                    } else {
+                        span { "Uploaded {progress.done} of {progress.total} photos. Keep this tab open until they finish." }
+                        progress {
+                            class: "h-2 w-full appearance-none overflow-hidden rounded-full bg-ui-bg-dim [&::-webkit-progress-bar]:bg-ui-bg-dim [&::-webkit-progress-value]:bg-ui-primary [&::-moz-progress-bar]:bg-ui-primary",
+                            max: "{progress.total}",
+                            value: "{progress.done}",
+                        }
+                    }
+                }
+            }
+            div {
+                role: "status",
+                if !busy && added > 0 {
+                    p { class: "text-sm text-ui-text-muted",
+                        if added == 1 { "1 photo added to the inbox." } else { "{added} photos added to the inbox." }
+                    }
+                }
+            }
+            if !failed.is_empty() {
+                div {
+                    role: "alert",
+                    class: "space-y-2 text-sm",
+                    p { class: "text-ui-error",
+                        if failed.len() == 1 { "1 photo was not uploaded." } else { "{failed.len()} photos were not uploaded." }
+                    }
+                    ul {
+                        class: "space-y-1 text-ui-text-muted",
+                        for (index, failed) in failed.iter().enumerate() {
+                            li { key: "{index}", class: "break-words", "{failed.photo.file.name()}: {failed.message}" }
+                        }
+                    }
+                    div {
+                        class: "flex gap-4",
+                        button {
+                            r#type: "button",
+                            class: "font-medium text-ui-primary hover:underline disabled:opacity-50",
+                            disabled: busy,
+                            onclick: move |_| uploads.retry_failed(api_base, auth_token),
+                            "Try again"
+                        }
+                        button {
+                            r#type: "button",
+                            class: "font-medium text-ui-text-muted hover:underline disabled:opacity-50",
+                            disabled: busy,
+                            onclick: move |_| uploads.failed.set(vec![]),
+                            "Dismiss"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -4,12 +4,14 @@ use packrat_application::{
     DraftCommandError, DraftCommandPort, DraftQueryError, DraftQueryPort, DraftWithAuthor,
     PhotoQueryError, PhotoQueryPort,
 };
-use packrat_domain::draft::{Draft, DraftId};
+use packrat_domain::asset::AssetId;
+use packrat_domain::draft::{Draft, DraftDetails, DraftField, DraftId};
 use packrat_domain::photo::{Photo, PhotoFormat, PhotoId};
 use packrat_domain::tenant::TenantId;
 use packrat_domain::user::{Email, UserId};
 use sqlx::PgPool;
 
+use crate::postgres::lock_parent;
 use crate::timestamp::from_db;
 
 fn persist_error(err: sqlx::Error) -> DraftCommandError {
@@ -30,21 +32,34 @@ struct DraftRow {
     photo_id: i64,
     added_by: i64,
     created: Timestamp,
+    location_id: Option<i64>,
+    edited_fields: Vec<String>,
     author: String,
 }
 
-impl From<DraftRow> for DraftWithAuthor {
-    fn from(row: DraftRow) -> Self {
-        Self {
+impl TryFrom<DraftRow> for DraftWithAuthor {
+    type Error = String;
+
+    fn try_from(row: DraftRow) -> Result<Self, String> {
+        let edited = row
+            .edited_fields
+            .iter()
+            .map(|name| DraftField::parse(name).ok_or_else(|| format!("unknown field {name}")))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
             draft: Draft {
                 id: DraftId::from(row.id),
                 tenant_id: TenantId::from(row.tenant_id),
                 photo_id: PhotoId::from(row.photo_id),
                 added_by: UserId::from(row.added_by),
                 created: from_db(row.created),
+                details: DraftDetails {
+                    location: row.location_id.map(AssetId::from),
+                    edited,
+                },
             },
             author: Email::from(row.author),
-        }
+        })
     }
 }
 
@@ -66,8 +81,13 @@ impl DraftCommandPort for PostgresDrafts {
         tenant_id: TenantId,
         added_by: UserId,
         photo: Photo,
+        details: DraftDetails,
     ) -> Result<DraftWithAuthor, DraftCommandError> {
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
+        let location = details.location.map(i64::from);
+        if let Some(location) = location {
+            lock_parent(&mut tx, i64::from(tenant_id), location).await?;
+        }
         let photo_id = sqlx::query_scalar!(
             "INSERT INTO photos (tenant_id, media_type, bytes) VALUES ($1, $2, $3) RETURNING id",
             i64::from(tenant_id),
@@ -77,26 +97,30 @@ impl DraftCommandPort for PostgresDrafts {
         .fetch_one(&mut *tx)
         .await
         .map_err(persist_error)?;
+        let edited: Vec<_> = details.edited.iter().map(|f| f.as_str().into()).collect();
         let row = sqlx::query_as!(
             DraftRow,
             r#"WITH added AS (
-                   INSERT INTO drafts (tenant_id, photo_id, added_by)
-                   VALUES ($1, $2, $3)
-                   RETURNING id, tenant_id, photo_id, added_by, created
+                   INSERT INTO drafts (tenant_id, photo_id, added_by, location_id, edited_fields)
+                   VALUES ($1, $2, $3, $4, $5)
+                   RETURNING id, tenant_id, photo_id, added_by, created, location_id, edited_fields
                )
                SELECT a.id, a.tenant_id, a.photo_id, a.added_by,
-                      a.created AS "created: Timestamp", u.email AS author
+                      a.created AS "created: Timestamp", a.location_id, a.edited_fields,
+                      u.email AS author
                FROM added a
                INNER JOIN users u ON u.id = a.added_by"#,
             i64::from(tenant_id),
             photo_id,
             i64::from(added_by),
+            location,
+            &edited,
         )
         .fetch_one(&mut *tx)
         .await
         .map_err(persist_error)?;
         tx.commit().await.map_err(persist_error)?;
-        Ok(row.into())
+        row.try_into().map_err(DraftCommandError::Persist)
     }
 
     async fn discard_draft(
@@ -146,7 +170,8 @@ impl DraftQueryPort for PostgresDrafts {
         let rows = sqlx::query_as!(
             DraftRow,
             r#"SELECT d.id, d.tenant_id, d.photo_id, d.added_by,
-                      d.created AS "created: Timestamp", u.email AS author
+                      d.created AS "created: Timestamp", d.location_id, d.edited_fields,
+                      u.email AS author
                FROM drafts d
                INNER JOIN users u ON u.id = d.added_by
                WHERE d.tenant_id = $1
@@ -156,7 +181,9 @@ impl DraftQueryPort for PostgresDrafts {
         .fetch_all(&self.pool)
         .await
         .map_err(draft_query_error)?;
-        Ok(rows.into_iter().map(DraftWithAuthor::from).collect())
+        rows.into_iter()
+            .map(|row| row.try_into().map_err(DraftQueryError::Infrastructure))
+            .collect()
     }
 
     async fn get_draft(
@@ -167,7 +194,8 @@ impl DraftQueryPort for PostgresDrafts {
         let row = sqlx::query_as!(
             DraftRow,
             r#"SELECT d.id, d.tenant_id, d.photo_id, d.added_by,
-                      d.created AS "created: Timestamp", u.email AS author
+                      d.created AS "created: Timestamp", d.location_id, d.edited_fields,
+                      u.email AS author
                FROM drafts d
                INNER JOIN users u ON u.id = d.added_by
                WHERE d.tenant_id = $1 AND d.id = $2"#,
@@ -177,7 +205,8 @@ impl DraftQueryPort for PostgresDrafts {
         .fetch_optional(&self.pool)
         .await
         .map_err(draft_query_error)?;
-        Ok(row.map(DraftWithAuthor::from))
+        row.map(|row| row.try_into().map_err(DraftQueryError::Infrastructure))
+            .transpose()
     }
 }
 
@@ -221,6 +250,19 @@ mod tests {
         .into()
     }
 
+    async fn insert_asset(pool: &PgPool, tenant_id: TenantId, is_container: bool) -> AssetId {
+        sqlx::query_scalar!(
+            "INSERT INTO assets (name, tenant_id, is_container) VALUES ('Drawer', $1, $2)
+             RETURNING id",
+            i64::from(tenant_id),
+            is_container,
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap()
+        .into()
+    }
+
     async fn insert_tenant(pool: &PgPool) -> TenantId {
         sqlx::query_scalar!("INSERT INTO tenants (name) VALUES ('Home') RETURNING id")
             .fetch_one(pool)
@@ -240,7 +282,10 @@ mod tests {
         let elsewhere = insert_tenant(&pool).await;
         let drafts = PostgresDrafts::new(pool);
 
-        let added = drafts.add_draft(home, ada, photo("spanner")).await.unwrap();
+        let added = drafts
+            .add_draft(home, ada, photo("spanner"), DraftDetails::default())
+            .await
+            .unwrap();
 
         assert_eq!(added.author.as_str(), "ada@example.com");
         let (id, photo_id) = (added.draft.id, added.draft.photo_id);
@@ -254,16 +299,81 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn a_chosen_location_is_kept_with_the_draft(pool: PgPool) {
+        let ada = insert_user(&pool, "ada@example.com").await;
+        let home = insert_tenant(&pool).await;
+        let drawer = insert_asset(&pool, home, true).await;
+        let drafts = PostgresDrafts::new(pool);
+        let details = DraftDetails::at_upload(Some(drawer));
+
+        let added = drafts
+            .add_draft(home, ada, photo("spanner"), details.clone())
+            .await
+            .unwrap();
+
+        assert_eq!(added.draft.details, details);
+        assert_eq!(
+            drafts.get_draft(home, added.draft.id).await,
+            Ok(Some(added.clone()))
+        );
+        assert_eq!(drafts.list_drafts(home).await, Ok(vec![added]));
+    }
+
+    #[sqlx::test]
+    async fn an_unusable_location_leaves_no_draft_or_photo(pool: PgPool) {
+        let ada = insert_user(&pool, "ada@example.com").await;
+        let home = insert_tenant(&pool).await;
+        let elsewhere = insert_tenant(&pool).await;
+        let spanner = insert_asset(&pool, home, false).await;
+        let foreign = insert_asset(&pool, elsewhere, true).await;
+        let deleted = insert_asset(&pool, home, true).await;
+        sqlx::query!(
+            "UPDATE assets SET deleted = NOW() WHERE id = $1",
+            i64::from(deleted)
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let drafts = PostgresDrafts::new(pool.clone());
+
+        for (location, error) in [
+            (spanner, DraftCommandError::LocationNotAContainer),
+            (foreign, DraftCommandError::LocationNotFound),
+            (deleted, DraftCommandError::LocationNotFound),
+            (AssetId::from(999), DraftCommandError::LocationNotFound),
+        ] {
+            let details = DraftDetails::at_upload(Some(location));
+            assert_eq!(
+                drafts.add_draft(home, ada, photo("drill"), details).await,
+                Err(error)
+            );
+        }
+
+        assert_eq!(drafts.list_drafts(home).await, Ok(vec![]));
+        let photos = sqlx::query_scalar!(r#"SELECT COUNT(*) AS "count!" FROM photos"#)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(photos, 0);
+    }
+
+    #[sqlx::test]
     async fn lists_the_drafts_of_one_tenant_oldest_first(pool: PgPool) {
         let ada = insert_user(&pool, "ada@example.com").await;
         let grace = insert_user(&pool, "grace@example.com").await;
         let home = insert_tenant(&pool).await;
         let elsewhere = insert_tenant(&pool).await;
         let drafts = PostgresDrafts::new(pool);
-        let first = drafts.add_draft(home, ada, photo("spanner")).await.unwrap();
-        let second = drafts.add_draft(home, grace, photo("drill")).await.unwrap();
+        let first = drafts
+            .add_draft(home, ada, photo("spanner"), DraftDetails::default())
+            .await
+            .unwrap();
+        let second = drafts
+            .add_draft(home, grace, photo("drill"), DraftDetails::default())
+            .await
+            .unwrap();
         drafts
-            .add_draft(elsewhere, ada, photo("kettle"))
+            .add_draft(elsewhere, ada, photo("kettle"), DraftDetails::default())
             .await
             .unwrap();
 
@@ -276,7 +386,10 @@ mod tests {
         let home = insert_tenant(&pool).await;
         let elsewhere = insert_tenant(&pool).await;
         let drafts = PostgresDrafts::new(pool);
-        let draft = drafts.add_draft(home, ada, photo("spanner")).await.unwrap();
+        let draft = drafts
+            .add_draft(home, ada, photo("spanner"), DraftDetails::default())
+            .await
+            .unwrap();
         let (id, photo_id) = (draft.draft.id, draft.draft.photo_id);
 
         assert_eq!(
@@ -311,7 +424,10 @@ mod tests {
         let ada = insert_user(&pool, "ada@example.com").await;
         let home = insert_tenant(&pool).await;
         let drafts = PostgresDrafts::new(pool.clone());
-        let first = drafts.add_draft(home, ada, photo("shelf")).await.unwrap();
+        let first = drafts
+            .add_draft(home, ada, photo("shelf"), DraftDetails::default())
+            .await
+            .unwrap();
         let first = first.draft;
         let second = share_photo(&pool, &first).await;
 
@@ -332,7 +448,10 @@ mod tests {
         let drafts = PostgresDrafts::new(pool.clone());
 
         for _ in 0..20 {
-            let first = drafts.add_draft(home, ada, photo("shelf")).await.unwrap();
+            let first = drafts
+                .add_draft(home, ada, photo("shelf"), DraftDetails::default())
+                .await
+                .unwrap();
             let first = first.draft;
             let second = share_photo(&pool, &first).await;
 

@@ -15,7 +15,7 @@ use packrat_domain::PermissionSlug;
 use packrat_domain::aggregates::partial_asset::PartialAsset;
 use packrat_domain::aggregates::user_session::{TokenHash, UserSession};
 use packrat_domain::asset::{AssetId, AssetTimestamp, NewAsset};
-use packrat_domain::draft::{Draft, DraftId};
+use packrat_domain::draft::{Draft, DraftDetails, DraftId};
 use packrat_domain::photo::{Photo, PhotoId};
 use packrat_domain::tag::{Tag, TagId, TagName};
 use packrat_domain::tenant::{Tenant, TenantId, TenantName};
@@ -585,14 +585,19 @@ impl DraftCommandPort for InMemory {
         tenant_id: TenantId,
         added_by: UserId,
         photo: Photo,
+        details: DraftDetails,
     ) -> Result<DraftWithAuthor, DraftCommandError> {
         self.check(DraftCommandError::Persist)?;
+        if let Some(location) = details.location {
+            check_parent(&self.assets.lock().unwrap(), tenant_id, location)?;
+        }
         let draft = Draft {
             id: DraftId::from(self.next_id()),
             tenant_id,
             photo_id: PhotoId::from(self.next_id()),
             added_by,
             created: AssetTimestamp::now(),
+            details,
         };
         let added = self
             .with_author(draft.clone())

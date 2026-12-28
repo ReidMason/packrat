@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use super::add_photo::AddPhoto;
+use super::add_photos::AddPhotos;
 use super::asset_row::AssetCard;
 use super::recent_store::{remember_recent, save_recent_disk, RecentBrief};
 use crate::api_client::{self, AssetDto};
@@ -62,7 +62,7 @@ pub fn Dashboard() -> Element {
                                 to: Route::NewAsset { tenant_id: tid },
                                 "Add new asset"
                             }
-                            div { class: "mt-3", AddPhoto { tenant_id: tid } }
+                            div { class: "mt-3", AddPhotos { tenant_id: tid } }
                         },
                         None => rsx! {
                             p { class: "mt-4 text-sm text-ui-text-muted",
