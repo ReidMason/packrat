@@ -373,6 +373,16 @@
           "response": []
         },
         {
+          "name": "Rotate draft photo",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts/1/photo/rotate",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Turns the photo a quarter clockwise. **204** on success. **422** when the photo can't be read. **404** when the draft was already handled."
+          },
+          "response": []
+        },
+        {
           "name": "Edit draft",
           "request": {
             "method": "PATCH",

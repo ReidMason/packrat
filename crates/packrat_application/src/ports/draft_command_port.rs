@@ -47,6 +47,15 @@ pub trait DraftCommandPort: Send + Sync {
         approval: DraftApproval,
     ) -> Result<AssetWithTags, InboxCommandError>;
 
+    /// Replaces the draft's photo with an edited one, unless it is no longer the one `seen`.
+    async fn replace_draft_photo(
+        &self,
+        tenant_id: TenantId,
+        id: DraftId,
+        seen: &Photo,
+        edited: Photo,
+    ) -> Result<(), InboxCommandError>;
+
     /// Puts a failed draft back in the queue with all its attempts, and its details unchanged. Any
     /// other draft is left as it is.
     async fn retry_draft(&self, tenant_id: TenantId, id: DraftId) -> Result<(), InboxCommandError>;

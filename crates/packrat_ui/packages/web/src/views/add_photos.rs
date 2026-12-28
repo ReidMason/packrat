@@ -129,7 +129,7 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
                     p {
                         role: "status",
                         class: "text-sm text-ui-text-muted",
-                        if several() { "Lay things out with a gap between them" }
+                        if several() { "Lay things out the right way up, with a gap between them" }
                     }
                 }
             }

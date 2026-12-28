@@ -14,9 +14,9 @@ pub use asset::{
     list_child_assets, search_assets, suggest_locations, update_asset,
 };
 pub use draft::{
-    DraftLocation, LocateDraftsError, SuggestForDraftError, add_draft, approve_draft,
-    discard_draft, edit_draft, get_draft, get_draft_photo, list_drafts, locate_drafts, retry_draft,
-    suggest_for_draft,
+    DraftLocation, LocateDraftsError, RotateDraftPhotoError, SuggestForDraftError, add_draft,
+    approve_draft, discard_draft, edit_draft, get_draft, get_draft_photo, list_drafts,
+    locate_drafts, retry_draft, rotate_draft_photo, suggest_for_draft,
 };
 pub use group_photo::{
     AddedPhoto, MAX_THINGS, SplitGroupPhotoError, add_group_photo, discard_group_photo,

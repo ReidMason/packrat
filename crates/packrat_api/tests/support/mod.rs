@@ -895,6 +895,28 @@ impl DraftCommandPort for InMemory {
         Ok(approved)
     }
 
+    async fn replace_draft_photo(
+        &self,
+        tenant_id: TenantId,
+        id: DraftId,
+        seen: &Photo,
+        edited: Photo,
+    ) -> Result<(), InboxCommandError> {
+        self.check(InboxCommandError::Persist)?;
+        let drafts = self.drafts.lock().unwrap();
+        let draft = drafts
+            .iter()
+            .find(|d| d.id == id && d.tenant_id == tenant_id)
+            .ok_or(InboxCommandError::NotFound)?;
+        let mut photos = self.photos.lock().unwrap();
+        let stored = photos
+            .iter_mut()
+            .find(|p| p.0 == draft.photo_id && p.2 == *seen)
+            .ok_or(InboxCommandError::ChangedMeanwhile)?;
+        stored.2 = edited;
+        Ok(())
+    }
+
     async fn retry_draft(&self, tenant_id: TenantId, id: DraftId) -> Result<(), InboxCommandError> {
         self.check(InboxCommandError::Persist)?;
         let mut drafts = self.drafts.lock().unwrap();

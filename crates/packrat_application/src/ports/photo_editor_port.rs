@@ -26,4 +26,7 @@ pub trait PhotoEditorPort: Send + Sync {
         photo: Photo,
         boxes: Vec<ThingBox>,
     ) -> Result<Vec<Photo>, PhotoEditError>;
+
+    /// The upright photo, turned a quarter clockwise.
+    async fn rotate(&self, photo: Photo) -> Result<Photo, PhotoEditError>;
 }

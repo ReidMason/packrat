@@ -379,6 +379,31 @@ impl DraftCommandPort for PostgresInbox {
         Ok(approved)
     }
 
+    async fn replace_draft_photo(
+        &self,
+        tenant_id: TenantId,
+        id: DraftId,
+        seen: &Photo,
+        edited: Photo,
+    ) -> Result<(), InboxCommandError> {
+        let mut tx = self.pool.begin().await.map_err(persist_error)?;
+        let photo_id = lock_photo(&mut tx, tenant_id, id).await?;
+        let replaced = sqlx::query!(
+            "UPDATE photos SET media_type = $1, bytes = $2 WHERE id = $3 AND bytes = $4",
+            edited.format().media_type(),
+            edited.bytes(),
+            i64::from(photo_id),
+            seen.bytes(),
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(persist_error)?;
+        if replaced.rows_affected() == 0 {
+            return Err(InboxCommandError::ChangedMeanwhile);
+        }
+        tx.commit().await.map_err(persist_error)
+    }
+
     async fn retry_draft(&self, tenant_id: TenantId, id: DraftId) -> Result<(), InboxCommandError> {
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         lock_draft(&mut tx, tenant_id, id).await?;
@@ -597,6 +622,36 @@ mod tests {
             .unwrap();
 
         assert_eq!(drafts.list_drafts(home).await, Ok(vec![first, second]));
+    }
+
+    #[sqlx::test]
+    async fn a_photo_is_replaced_only_if_it_is_still_the_one_seen(pool: PgPool) {
+        let home = Home::new(pool.clone()).await;
+        let elsewhere = insert_tenant(&pool).await;
+        let draft = home.draft(DraftEdits::default()).await;
+        let replace = |tenant_id, edited| {
+            let seen = photo("spanner");
+            let drafts = &home.drafts;
+            async move {
+                drafts
+                    .replace_draft_photo(tenant_id, draft.id, &seen, photo(edited))
+                    .await
+            }
+        };
+
+        assert_eq!(
+            replace(elsewhere, "stolen").await,
+            Err(InboxCommandError::NotFound)
+        );
+        assert_eq!(replace(home.id, "turned").await, Ok(()));
+        assert_eq!(
+            replace(home.id, "turned twice").await,
+            Err(InboxCommandError::ChangedMeanwhile)
+        );
+        assert_eq!(
+            home.drafts.get_photo(home.id, draft.photo_id).await,
+            Ok(Some(photo("turned")))
+        );
     }
 
     #[sqlx::test]

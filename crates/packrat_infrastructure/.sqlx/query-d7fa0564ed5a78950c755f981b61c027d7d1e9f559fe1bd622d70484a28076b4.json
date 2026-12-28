@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE photos SET media_type = $1, bytes = $2 WHERE id = $3 AND bytes = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bytea",
+        "Int8",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d7fa0564ed5a78950c755f981b61c027d7d1e9f559fe1bd622d70484a28076b4"
+}

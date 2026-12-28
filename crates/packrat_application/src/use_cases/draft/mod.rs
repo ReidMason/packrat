@@ -7,6 +7,7 @@ pub mod get_draft_photo;
 pub mod list_drafts;
 pub mod locate_drafts;
 pub mod retry_draft;
+pub mod rotate_draft_photo;
 pub mod suggest_for_draft;
 
 pub use add_draft::execute as add_draft;
@@ -18,4 +19,5 @@ pub use get_draft_photo::execute as get_draft_photo;
 pub use list_drafts::execute as list_drafts;
 pub use locate_drafts::{DraftLocation, LocateDraftsError, execute as locate_drafts};
 pub use retry_draft::execute as retry_draft;
+pub use rotate_draft_photo::{RotateDraftPhotoError, execute as rotate_draft_photo};
 pub use suggest_for_draft::{SuggestForDraftError, execute as suggest_for_draft};

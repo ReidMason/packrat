@@ -53,6 +53,14 @@ impl PhotoEditorPort for BlockingPhotoEditor {
         })
         .await
     }
+
+    async fn rotate(&self, photo: Photo) -> Result<Photo, PhotoEditError> {
+        run(move || {
+            let (decoder, orientation) = open(&photo)?;
+            to_photo(decode(decoder, orientation)?.rotate90())
+        })
+        .await
+    }
 }
 
 fn unusable(err: impl std::fmt::Display) -> PhotoEditError {

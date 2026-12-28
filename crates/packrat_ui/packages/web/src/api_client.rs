@@ -934,7 +934,7 @@ async fn send_about_draft(
 }
 
 /// What a person saw when they approved a draft.
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct DraftApproval {
     pub location_id: Option<i64>,
     pub revision: i64,
@@ -963,6 +963,18 @@ pub async fn discard_draft(
     token: Option<&str>,
 ) -> Result<(), DraftError> {
     let req = reqwest::Client::new().delete(draft_url(base, tenant_id, id));
+    send_about_draft(req, token).await.map(|_| ())
+}
+
+/// Turns the draft's photo a quarter clockwise.
+pub async fn rotate_draft_photo(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    token: Option<&str>,
+) -> Result<(), DraftError> {
+    let url = format!("{}/rotate", draft_photo_url(base, tenant_id, id));
+    let req = reqwest::Client::new().post(url);
     send_about_draft(req, token).await.map(|_| ())
 }
 
