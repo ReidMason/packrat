@@ -203,6 +203,16 @@ impl InMemory {
         }
     }
 
+    fn requeue_group_photo_if_failed(&self, group_photo: &mut GroupPhoto) {
+        if group_photo.state == GroupPhotoState::Failed {
+            group_photo.state = GroupPhotoState::Waiting;
+            group_photo.attempts = 0;
+            group_photo.model_problem = None;
+            let mut due = self.due.lock().unwrap();
+            due.insert(group_photo_key(group_photo.id), Instant::now());
+        }
+    }
+
     fn active_assets(&self, tenant_id: TenantId) -> Vec<AssetWithTags> {
         let assets = self.assets.lock().unwrap();
         assets
@@ -896,15 +906,6 @@ impl DraftCommandPort for InMemory {
         Ok(())
     }
 
-    async fn retry_failed_drafts(&self, tenant_id: TenantId) -> Result<(), DraftCommandError> {
-        self.check(DraftCommandError::Persist)?;
-        let mut drafts = self.drafts.lock().unwrap();
-        for draft in drafts.iter_mut().filter(|d| d.tenant_id == tenant_id) {
-            self.requeue_if_failed(draft);
-        }
-        Ok(())
-    }
-
     async fn discard_draft(
         &self,
         tenant_id: TenantId,
@@ -957,6 +958,21 @@ impl GroupPhotoCommandPort for InMemory {
         self.group_photos.lock().unwrap().push(group_photo.clone());
         self.group_photo_with_author(group_photo)
             .ok_or_else(|| DraftCommandError::Persist("unknown user".into()))
+    }
+
+    async fn retry_group_photo(
+        &self,
+        tenant_id: TenantId,
+        id: GroupPhotoId,
+    ) -> Result<(), DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut group_photos = self.group_photos.lock().unwrap();
+        let group_photo = group_photos
+            .iter_mut()
+            .find(|g| g.id == id && g.tenant_id == tenant_id)
+            .ok_or(DraftCommandError::NotFound)?;
+        self.requeue_group_photo_if_failed(group_photo);
+        Ok(())
     }
 
     async fn discard_group_photo(
@@ -1137,6 +1153,19 @@ impl QueuePort for InMemory {
                 QueueOutcome::Interrupted => stored.attempts -= 1,
                 QueueOutcome::GroupPhotoSplit(_) => panic!("a draft can't be split"),
             }
+        }
+        Ok(())
+    }
+
+    async fn retry_failed(&self, tenant_id: TenantId) -> Result<(), DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut drafts = self.drafts.lock().unwrap();
+        for draft in drafts.iter_mut().filter(|d| d.tenant_id == tenant_id) {
+            self.requeue_if_failed(draft);
+        }
+        let mut group_photos = self.group_photos.lock().unwrap();
+        for group_photo in group_photos.iter_mut().filter(|g| g.tenant_id == tenant_id) {
+            self.requeue_group_photo_if_failed(group_photo);
         }
         Ok(())
     }

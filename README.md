@@ -39,7 +39,7 @@ Photos added to the inbox are filled in by the model in the background, one at a
 
 The model server does not have to run all the time. While Packrat can't reach it, drafts wait in the inbox for as long as it takes. Packrat checks every 30 seconds and carries on once the server is back. It does the same if the server answers 401, 403 or 404, and the inbox asks people to have you check the settings.
 
-If the model is running but takes too long, or its answer can't be used, Packrat tries that draft again after 1, 5, 15, 60 and 240 minutes. After that the draft is marked failed, and people can retry it, or every failed draft in the inbox at once. The server log says what went wrong. A draft that was being filled in when a server crashed goes back in the queue about a minute after a server is running again, which counts as one attempt.
+If the model is running but takes too long, or its answer can't be used, Packrat tries that draft again after 1, 5, 15, 60 and 240 minutes. After that the draft is marked failed, and people can retry it, or everything that failed in the inbox at once. The server log says what went wrong. A draft that was being filled in when a server crashed goes back in the queue about a minute after a server is running again, which counts as one attempt.
 
 Models are stored in `./data/ollama`. There is no recommended model yet; [#80](https://github.com/ReidMason/packrat/issues/80) will compare some.
 
@@ -55,7 +55,7 @@ To catalogue a whole drawer at once, lay the things out with a gap between them,
 
 This needs a model that gives boxes as left, top, right, bottom on a scale of 0 to 1000, which is what Qwen3-VL does. We recommend it: `qwen3-vl:8b-instruct` worked well in a trial of things laid out with gaps. A model that uses another format may crop the wrong area without any error.
 
-These photos share the queue with drafts. They wait for the model and are tried again in the same way.
+These photos share the queue with drafts. They wait for the model and are tried again in the same way, and people can retry one that failed.
 
 ### What is sent
 

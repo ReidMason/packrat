@@ -4,6 +4,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use packrat_application::{
     DraftCommandError, discard_group_photo, get_group_photo_picture, list_group_photos,
+    retry_group_photo,
 };
 use packrat_domain::group_photo::GroupPhotoId;
 use packrat_domain::tenant::TenantId;
@@ -19,6 +20,13 @@ fn not_found() -> ApiError {
         StatusCode::NOT_FOUND,
         "group photo not found; it may have been split or discarded",
     )
+}
+
+fn group_photo_error(err: DraftCommandError) -> ApiError {
+    match err {
+        DraftCommandError::NotFound => not_found(),
+        err => command_error(err),
+    }
 }
 
 pub async fn list_group_photos_handler(
@@ -53,6 +61,22 @@ pub async fn get_group_photo_picture_handler(
     Ok(photo_response(photo))
 }
 
+pub async fn retry_group_photo_handler(
+    State(state): State<AppState>,
+    Extension(session): Extension<AuthSession>,
+    Path((tenant_id, id)): Path<(i64, i64)>,
+) -> Result<StatusCode, ApiError> {
+    ensure_can_edit(&state, &session, tenant_id).await?;
+    retry_group_photo(
+        state.group_photo_command.as_ref(),
+        TenantId::from(tenant_id),
+        GroupPhotoId::from(id),
+    )
+    .await
+    .map(|_| StatusCode::NO_CONTENT)
+    .map_err(group_photo_error)
+}
+
 pub async fn discard_group_photo_handler(
     State(state): State<AppState>,
     Extension(session): Extension<AuthSession>,
@@ -66,8 +90,5 @@ pub async fn discard_group_photo_handler(
     )
     .await
     .map(|_| StatusCode::NO_CONTENT)
-    .map_err(|err| match err {
-        DraftCommandError::NotFound => not_found(),
-        err => command_error(err),
-    })
+    .map_err(group_photo_error)
 }

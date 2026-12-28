@@ -6,8 +6,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use packrat_application::{
     DraftApproval, DraftCommandError, add_draft, add_group_photo, approve_draft, discard_draft,
-    edit_draft, get_draft, get_draft_photo, list_drafts, locate_drafts, retry_draft,
-    retry_failed_drafts,
+    edit_draft, get_draft, get_draft_photo, list_drafts, locate_drafts, retry_draft, retry_failed,
 };
 use packrat_domain::PermissionSlug;
 use packrat_domain::asset::{AssetId, AssetName};
@@ -244,13 +243,13 @@ pub async fn retry_draft_handler(
     .map_err(command_error)
 }
 
-pub async fn retry_failed_drafts_handler(
+pub async fn retry_failed_handler(
     State(state): State<AppState>,
     Extension(session): Extension<AuthSession>,
     Path(tenant_id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
     ensure_can_edit(&state, &session, tenant_id).await?;
-    retry_failed_drafts(state.draft_command.as_ref(), TenantId::from(tenant_id))
+    retry_failed(state.queue.as_ref(), TenantId::from(tenant_id))
         .await
         .map(|_| StatusCode::NO_CONTENT)
         .map_err(command_error)

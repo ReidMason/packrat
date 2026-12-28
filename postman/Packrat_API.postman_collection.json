@@ -421,12 +421,12 @@
           "response": []
         },
         {
-          "name": "Retry all failed drafts",
+          "name": "Retry everything that failed",
           "request": {
             "method": "POST",
             "header": [],
             "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts/retry",
-            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Does the same for every failed draft in the inbox. **204** on success."
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Puts every failed draft and group photo in the inbox back in the queue. **204** on success."
           },
           "response": []
         },
@@ -457,6 +457,16 @@
             "header": [],
             "url": "{{base_url}}/api/tenants/{{tenant_id}}/group-photos/1/photo",
             "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Returns the image bytes. **404** once it was split or discarded."
+          },
+          "response": []
+        },
+        {
+          "name": "Retry group photo",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/group-photos/1/retry",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Puts a failed group photo back in the queue to be split. **204** on success, also when it had not failed. **404** once it was split or discarded."
           },
           "response": []
         },

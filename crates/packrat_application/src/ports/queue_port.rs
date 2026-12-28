@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use packrat_domain::draft::{Draft, DraftState, ModelProblem};
 use packrat_domain::group_photo::{GroupPhoto, GroupPhotoState};
 use packrat_domain::photo::Photo;
+use packrat_domain::tenant::TenantId;
 
 use crate::ports::{DraftCommandError, SuggestedDetails};
 
@@ -186,4 +187,7 @@ pub trait QueuePort: Send + Sync {
         claim: &QueueClaim,
         outcome: QueueOutcome,
     ) -> Result<(), DraftCommandError>;
+
+    /// Puts every failed entry in the workspace back in the queue with all its attempts.
+    async fn retry_failed(&self, tenant_id: TenantId) -> Result<(), DraftCommandError>;
 }

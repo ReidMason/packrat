@@ -267,6 +267,25 @@ impl GroupPhotoCommandPort for PostgresDrafts {
         row.try_into().map_err(DraftCommandError::Persist)
     }
 
+    async fn retry_group_photo(
+        &self,
+        tenant_id: TenantId,
+        id: GroupPhotoId,
+    ) -> Result<(), DraftCommandError> {
+        let mut tx = self.pool.begin().await.map_err(persist_error)?;
+        lock_group_photo(&mut tx, tenant_id, id).await?;
+        sqlx::query!(
+            "UPDATE group_photos SET state = 'waiting', attempts = 0, next_attempt = NOW(),
+                                     model_problem = NULL
+             WHERE id = $1 AND state = 'failed'",
+            i64::from(id),
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(persist_error)?;
+        tx.commit().await.map_err(persist_error)
+    }
+
     async fn discard_group_photo(
         &self,
         tenant_id: TenantId,

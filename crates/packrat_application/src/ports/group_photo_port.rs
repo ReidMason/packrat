@@ -19,6 +19,13 @@ pub trait GroupPhotoCommandPort: Send + Sync {
         location: Option<AssetId>,
     ) -> Result<GroupPhotoWithAuthor, DraftCommandError>;
 
+    /// Puts a failed group photo back in the queue with all its attempts. Any other is left alone.
+    async fn retry_group_photo(
+        &self,
+        tenant_id: TenantId,
+        id: GroupPhotoId,
+    ) -> Result<(), DraftCommandError>;
+
     /// Permanently deletes the group photo and its photo.
     async fn discard_group_photo(
         &self,

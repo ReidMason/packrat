@@ -2,6 +2,7 @@ pub mod asset;
 pub mod draft;
 pub mod group_photo;
 pub mod health;
+pub mod queue;
 pub mod suggestion;
 pub mod tag;
 pub mod tenant;
@@ -14,13 +15,14 @@ pub use asset::{
 pub use draft::{
     DraftLocation, GetDraftPhotoError, LocateDraftsError, SuggestForDraftError, add_draft,
     approve_draft, discard_draft, edit_draft, get_draft, get_draft_photo, list_drafts,
-    locate_drafts, retry_draft, retry_failed_drafts, suggest_for_draft,
+    locate_drafts, retry_draft, suggest_for_draft,
 };
 pub use group_photo::{
     AddedPhoto, MAX_THINGS, SplitGroupPhotoError, add_group_photo, discard_group_photo,
-    get_group_photo_picture, list_group_photos, split_group_photo,
+    get_group_photo_picture, list_group_photos, retry_group_photo, split_group_photo,
 };
 pub use health::check_readiness;
+pub use queue::retry_failed;
 pub use suggestion::{
     AssetImprovements, SuggestDetailsError, SuggestForAssetError, suggest_details,
     suggest_for_asset,

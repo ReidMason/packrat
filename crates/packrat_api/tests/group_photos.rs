@@ -118,6 +118,19 @@ impl Client {
         self.send(Method::DELETE, &path, json!({})).await.0
     }
 
+    async fn retry(&self, id: i64) -> StatusCode {
+        let path = format!("{GROUP_PHOTOS}/{id}/retry");
+        self.send(Method::POST, &path, json!({})).await.0
+    }
+
+    /// Lets every automatic attempt at the waiting drafts and group photos go by.
+    async fn use_up_attempts(&self) {
+        for _ in 0..12 {
+            while self.app.process_next_draft().await {}
+            tokio::time::advance(60 * MINUTE).await;
+        }
+    }
+
     async fn process(&self) {
         assert!(self.app.process_next_draft().await);
     }
@@ -210,6 +223,14 @@ fn assert_shows(photo: &RgbImage, x: u32, y: u32, color: Rgb<u8>) {
         looks(actual, color),
         "{actual:?} at {x}, {y} is not {color:?}"
     );
+}
+
+fn switched_off() -> DetailSuggestionError {
+    DetailSuggestionError::Unreachable("10.0.0.5 did not answer".into())
+}
+
+fn no_boxes() -> DetailSuggestionError {
+    DetailSuggestionError::InvalidReply("a box".into())
 }
 
 fn toolbox() -> SuggestedDetails {
@@ -452,7 +473,7 @@ async fn an_unusable_reply_is_a_failed_attempt_that_keeps_the_group_photo() {
     let model = FakeModel::never_replying();
     let client = Client::new(Some(model.clone())).await;
     let id = client.group_photo(table().png()).await;
-    model.find(Err(DetailSuggestionError::InvalidReply("a box".into())));
+    model.find(Err(no_boxes()));
 
     for minutes in [1, 5, 15, 60, 240] {
         client.process().await;
@@ -472,23 +493,54 @@ async fn an_unusable_reply_is_a_failed_attempt_that_keeps_the_group_photo() {
     assert_eq!(client.discard(id).await, StatusCode::NO_CONTENT);
 }
 
-#[tokio::test]
-async fn a_group_photo_waits_without_using_up_attempts_while_the_model_is_offline() {
+#[tokio::test(start_paused = true)]
+async fn group_photos_wait_as_long_as_it_takes_for_the_model_to_be_usable() {
+    let wrong_key = DetailSuggestionError::Refused("it answered 401 for key sk-1".into());
+    for (error, problem) in [(switched_off(), "unreachable"), (wrong_key, "refused")] {
+        let model = FakeModel::replying(Ok(toolbox()));
+        model.find(Err(error));
+        let client = Client::new(Some(model.clone())).await;
+        client.group_photo(table().png()).await;
+        let worker = tokio::spawn(client.app.run_worker());
+
+        tokio::time::sleep(24 * 60 * MINUTE).await;
+
+        let waiting = &client.list(GROUP_PHOTOS).await[0];
+        assert_eq!(waiting["state"], "waiting");
+        assert_eq!(waiting["retrying"], false);
+        assert_eq!(waiting["model_problem"], problem);
+        assert!(!waiting.to_string().contains("sk-1"));
+        assert!(!waiting.to_string().contains("10.0.0.5"));
+        assert!(client.list(DRAFTS).await.is_empty());
+
+        model.find(Ok(vec![thing(0.1, 0.2, 0.35, 0.8)]));
+        tokio::time::sleep(MINUTE).await;
+
+        assert!(client.list(GROUP_PHOTOS).await.is_empty());
+        assert_eq!(client.states(DRAFTS).await, ["ready"]);
+        client.app.stop_worker();
+        worker.await.unwrap();
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_model_that_is_down_does_not_use_up_attempts_a_group_photo_has_left() {
     let model = FakeModel::never_replying();
     let client = Client::new(Some(model.clone())).await;
     client.group_photo(table().png()).await;
-
-    let offline = DetailSuggestionError::Unreachable("10.0.0.5 did not answer".into());
-    model.find(Err(offline));
+    model.find(Err(no_boxes()));
     client.process().await;
+    tokio::time::advance(MINUTE).await;
 
-    let waiting = &client.list(GROUP_PHOTOS).await[0];
-    assert_eq!(waiting["state"], "waiting");
-    assert_eq!(waiting["retrying"], false);
-    assert_eq!(waiting["model_problem"], "unreachable");
-    model.find(Ok(vec![thing(0.1, 0.2, 0.35, 0.8)]));
-    client.process().await;
-    assert_eq!(client.states(DRAFTS).await, ["waiting"]);
+    model.find(Err(switched_off()));
+    for _ in 0..10 {
+        client.process().await;
+    }
+    model.find(Err(no_boxes()));
+    client.use_up_attempts().await;
+
+    assert_eq!(client.states(GROUP_PHOTOS).await, ["failed"]);
+    assert_eq!(model.searched().len(), 6 + 10);
 }
 
 #[tokio::test]
@@ -557,6 +609,7 @@ async fn group_photos_need_permission_to_edit_assets() {
         (Method::POST, SEVERAL),
         (Method::GET, GROUP_PHOTOS),
         (Method::GET, &format!("{one}/photo")),
+        (Method::POST, &format!("{one}/retry")),
         (Method::DELETE, &one),
     ] {
         let (status, _) = client.send(method, path, json!({})).await;
@@ -574,6 +627,7 @@ async fn a_group_photo_cannot_be_reached_through_another_workspace() {
     let one = format!("{elsewhere}/{id}");
     for (method, path) in [
         (Method::GET, &format!("{one}/photo")),
+        (Method::POST, &format!("{one}/retry")),
         (Method::DELETE, &one),
     ] {
         let (status, _) = client.send(method, path, json!({})).await;
@@ -678,6 +732,37 @@ async fn a_group_photo_left_processing_by_a_crash_is_split_once_by_the_next_serv
     assert_eq!(client.states(DRAFTS).await, ["waiting"]);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_server_that_lost_its_group_photo_adds_no_drafts() {
+    let frozen_model = FakeModel::never_replying();
+    let client = Client::new(Some(frozen_model.clone())).await;
+    client.group_photo(table().png()).await;
+    let model = FakeModel::never_replying();
+    let other_server = client.app.restarted(Some(model.clone()));
+    let mut frozen = Box::pin(client.app.process_next_draft());
+    tokio::select! {
+        _ = &mut frozen => panic!("the group photo was split"),
+        () = until_searched(&frozen_model, 1) => {}
+    }
+
+    tokio::time::advance(MINUTE).await;
+    assert!(other_server.process_next_draft().await);
+    tokio::time::advance(MINUTE).await;
+    let (newer, ()) = tokio::join!(other_server.process_next_draft(), async {
+        until_searched(&model, 1).await;
+        let late = [thing(0.0, 0.0, 0.5, 1.0), thing(0.5, 0.0, 1.0, 1.0)];
+        frozen_model.find(Ok(late.to_vec()));
+        assert!(frozen.await);
+        assert_eq!(client.states(GROUP_PHOTOS).await, ["processing"]);
+        assert!(client.list(DRAFTS).await.is_empty());
+        model.find(Ok(vec![thing(0.1, 0.2, 0.35, 0.8)]));
+    });
+
+    assert!(newer);
+    assert!(client.list(GROUP_PHOTOS).await.is_empty());
+    assert_eq!(client.states(DRAFTS).await, ["waiting"]);
+}
+
 #[tokio::test]
 async fn shutting_down_puts_a_group_photo_back_in_the_queue_without_counting_the_attempt() {
     let model = FakeModel::never_replying();
@@ -692,4 +777,59 @@ async fn shutting_down_puts_a_group_photo_back_in_the_queue_without_counting_the
     let waiting = &client.list(GROUP_PHOTOS).await[0];
     assert_eq!(waiting["state"], "waiting");
     assert_eq!(waiting["retrying"], false);
+}
+
+#[tokio::test(start_paused = true)]
+async fn retrying_a_failed_group_photo_puts_it_back_in_the_queue_with_all_its_attempts() {
+    let model = FakeModel::never_replying();
+    let client = Client::new(Some(model.clone())).await;
+    let id = client.group_photo(table().png()).await;
+    model.find(Err(no_boxes()));
+    client.use_up_attempts().await;
+    assert_eq!(client.states(GROUP_PHOTOS).await, ["failed"]);
+
+    for _ in 0..2 {
+        assert_eq!(client.retry(id).await, StatusCode::NO_CONTENT);
+        let waiting = &client.list(GROUP_PHOTOS).await[0];
+        assert_eq!(waiting["state"], "waiting");
+        assert_eq!(waiting["retrying"], false);
+    }
+
+    client.process().await;
+    assert_eq!(client.list(GROUP_PHOTOS).await[0]["retrying"], true);
+    model.find(Ok(vec![thing(0.1, 0.2, 0.35, 0.8)]));
+    tokio::time::advance(MINUTE).await;
+    client.process().await;
+    assert_eq!(client.states(DRAFTS).await, ["waiting"]);
+    assert_eq!(client.retry(id).await, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_failed_draft_and_group_photo_in_a_workspace_can_be_retried_at_once() {
+    let model = FakeModel::replying(Err(no_boxes()));
+    model.find(Err(no_boxes()));
+    let client = Client::new(Some(model.clone())).await;
+    client.draft().await;
+    for _ in 0..2 {
+        client.group_photo(table().png()).await;
+    }
+    let elsewhere = "/api/tenants/2/drafts?several_things=true";
+    client.upload(elsewhere, table().png()).await;
+    client.use_up_attempts().await;
+    assert_eq!(client.states(DRAFTS).await, ["failed"]);
+    assert_eq!(client.states(GROUP_PHOTOS).await, ["failed", "failed"]);
+
+    let path = format!("{DRAFTS}/retry");
+    let (status, _) = client.send(Method::POST, &path, json!({})).await;
+
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(client.states(DRAFTS).await, ["waiting"]);
+    assert_eq!(client.states(GROUP_PHOTOS).await, ["waiting", "waiting"]);
+    model.reply(Ok(toolbox()));
+    model.find(Ok(vec![thing(0.1, 0.2, 0.35, 0.8)]));
+    while client.app.process_next_draft().await {}
+    assert_eq!(client.states(DRAFTS).await, ["ready"; 3]);
+    assert!(client.list(GROUP_PHOTOS).await.is_empty());
+    let elsewhere = "/api/tenants/2/group-photos";
+    assert_eq!(client.states(elsewhere).await, ["failed"]);
 }

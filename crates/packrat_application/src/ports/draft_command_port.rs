@@ -99,9 +99,6 @@ pub trait DraftCommandPort: Send + Sync {
     /// other draft is left as it is.
     async fn retry_draft(&self, tenant_id: TenantId, id: DraftId) -> Result<(), DraftCommandError>;
 
-    /// Does the same for every failed draft in the workspace.
-    async fn retry_failed_drafts(&self, tenant_id: TenantId) -> Result<(), DraftCommandError>;
-
     /// Permanently deletes the draft, and its photo once no other draft or asset uses it.
     async fn discard_draft(
         &self,

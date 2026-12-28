@@ -31,7 +31,7 @@ pub use use_cases::{
     create_tenant, delete_asset, discard_draft, discard_group_photo, edit_draft, ensure_tag,
     get_asset, get_asset_photo, get_draft, get_draft_photo, get_group_photo_picture, list_assets,
     list_child_assets, list_drafts, list_group_photos, list_permissions, list_tags,
-    list_tenants_for_user, locate_drafts, logout, retry_draft, retry_failed_drafts, search_assets,
-    set_asset_tags, split_group_photo, suggest_details, suggest_for_asset, suggest_for_draft,
-    suggest_locations, update_asset,
+    list_tenants_for_user, locate_drafts, logout, retry_draft, retry_failed, retry_group_photo,
+    search_assets, set_asset_tags, split_group_photo, suggest_details, suggest_for_asset,
+    suggest_for_draft, suggest_locations, update_asset,
 };

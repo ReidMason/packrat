@@ -123,7 +123,7 @@ async fn fetch_draft(
 
 /// Locks a draft's photo, so nothing else can start or stop using it until the transaction ends.
 ///
-/// Lock order: photo, draft or group photo, claim, location, tags. Skip any you don't need, but never go back.
+/// Lock order: photo, drafts, group photos, claim, location, tags. Skip any you don't need, but never go back.
 async fn lock_photo(
     conn: &mut PgConnection,
     tenant_id: TenantId,
@@ -487,25 +487,6 @@ impl DraftCommandPort for PostgresDrafts {
         tx.commit().await.map_err(persist_error)
     }
 
-    async fn retry_failed_drafts(&self, tenant_id: TenantId) -> Result<(), DraftCommandError> {
-        // Locking in order keeps two of these from deadlocking.
-        sqlx::query!(
-            "UPDATE drafts SET state = 'waiting', attempts = 0, next_attempt = NOW(),
-                               model_problem = NULL
-             WHERE id IN (
-                 SELECT id FROM drafts
-                 WHERE tenant_id = $1 AND state = 'failed'
-                 ORDER BY id
-                 FOR UPDATE
-             )",
-            i64::from(tenant_id),
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(persist_error)?;
-        Ok(())
-    }
-
     async fn discard_draft(
         &self,
         tenant_id: TenantId,
@@ -629,6 +610,40 @@ impl QueuePort for PostgresDrafts {
                 self.finish_group_photo(claim.token, photo, outcome).await
             }
         }
+    }
+
+    async fn retry_failed(&self, tenant_id: TenantId) -> Result<(), DraftCommandError> {
+        let mut tx = self.pool.begin().await.map_err(persist_error)?;
+        // Locking in order keeps two of these from deadlocking.
+        sqlx::query!(
+            "UPDATE drafts SET state = 'waiting', attempts = 0, next_attempt = NOW(),
+                               model_problem = NULL
+             WHERE id IN (
+                 SELECT id FROM drafts
+                 WHERE tenant_id = $1 AND state = 'failed'
+                 ORDER BY id
+                 FOR UPDATE
+             )",
+            i64::from(tenant_id),
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(persist_error)?;
+        sqlx::query!(
+            "UPDATE group_photos SET state = 'waiting', attempts = 0, next_attempt = NOW(),
+                                     model_problem = NULL
+             WHERE id IN (
+                 SELECT id FROM group_photos
+                 WHERE tenant_id = $1 AND state = 'failed'
+                 ORDER BY id
+                 FOR UPDATE
+             )",
+            i64::from(tenant_id),
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(persist_error)?;
+        tx.commit().await.map_err(persist_error)
     }
 }
 
@@ -1425,6 +1440,10 @@ mod tests {
                 home.draft_in(DraftState::Failed, DraftEdits::default())
                     .await;
             }
+            for _ in 0..2 {
+                home.group_photo().await;
+            }
+            claimed_kinds(&home, 2).await;
             // Whichever is added first is the one being finished.
             let (own, shelf) = if round % 2 == 0 {
                 let own = home.waiting().await.id;
@@ -1443,6 +1462,7 @@ mod tests {
                 renewed,
                 taken,
                 retried,
+                shelf_retried,
                 all_retried,
                 again,
                 approved,
@@ -1459,8 +1479,9 @@ mod tests {
                 home.drafts.renew_claim(&claim),
                 home.drafts.take_over_claim(Duration::ZERO),
                 home.drafts.retry_draft(home.id, own),
-                home.drafts.retry_failed_drafts(home.id),
-                home.drafts.retry_failed_drafts(home.id),
+                home.drafts.retry_group_photo(home.id, shelf),
+                home.drafts.retry_failed(home.id),
+                home.drafts.retry_failed(home.id),
                 home.drafts
                     .approve_draft(home.id, first.id, DraftApproval::default()),
                 home.drafts.discard_draft(home.id, second),
@@ -1491,10 +1512,9 @@ mod tests {
                 assert!(!matches!(error, AssetCommandError::Persist(_)), "{error}");
             }
             assert!(home.photo_exists(first.photo_id).await);
-            assert!(matches!(
-                shelf_discarded,
-                Ok(()) | Err(DraftCommandError::NotFound)
-            ));
+            for result in [shelf_retried, shelf_discarded] {
+                assert!(matches!(result, Ok(()) | Err(DraftCommandError::NotFound)));
+            }
             if let Some(claimed) = claimed.unwrap() {
                 home.finish(&claimed, given_up()).await;
             }
@@ -1643,7 +1663,7 @@ mod tests {
 
         let foreign = retry(elsewhere, failed[0].id).await;
         assert_eq!(foreign, Err(DraftCommandError::NotFound));
-        assert_eq!(home.drafts.retry_failed_drafts(elsewhere).await, Ok(()));
+        assert_eq!(home.drafts.retry_failed(elsewhere).await, Ok(()));
         assert_eq!(retry(home.id, ready.id).await, Ok(()));
         assert_eq!(home.claim().await, None);
 
@@ -1658,7 +1678,7 @@ mod tests {
         assert_eq!(home.state(failed[1].id).await, Some(DraftState::Processing));
         home.finish(&claim, toolbox()).await;
 
-        assert_eq!(home.drafts.retry_failed_drafts(home.id).await, Ok(()));
+        assert_eq!(home.drafts.retry_failed(home.id).await, Ok(()));
         assert_eq!(home.state(ready.id).await, Some(DraftState::Ready));
         assert_eq!(claimed_id(home.claim().await), Some(failed[0].id));
     }
@@ -2014,6 +2034,58 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn only_a_failed_group_photo_is_retried_and_not_the_draft_with_its_id(pool: PgPool) {
+        let home = Home::new(pool).await;
+        let elsewhere = insert_tenant(&home.pool).await;
+        let draft = home.waiting().await.id;
+        let photo = home.group_photo().await.id;
+        assert_eq!(i64::from(draft), i64::from(photo));
+        claimed_kinds(&home, 2).await;
+        let retry = |tenant, id| home.drafts.retry_group_photo(tenant, id);
+
+        let foreign = retry(elsewhere, photo).await;
+        assert_eq!(foreign, Err(DraftCommandError::NotFound));
+        assert_eq!(home.claim().await, None);
+
+        assert_eq!(retry(home.id, photo).await, Ok(()));
+        let claim = home.claim().await.unwrap();
+        assert_eq!(
+            (claim.entry.kind(), claim.entry.attempts()),
+            (EntryKind::GroupPhoto, 1)
+        );
+        assert_eq!(home.state(draft).await, Some(DraftState::Failed));
+        assert_eq!(retry(home.id, photo).await, Ok(()));
+        let state = home.group_photo_state(photo).await;
+        assert_eq!(state, Some(GroupPhotoState::Processing));
+        home.finish(&claim, things(&["fork"])).await;
+        let gone = retry(home.id, photo).await;
+        assert_eq!(gone, Err(DraftCommandError::NotFound));
+    }
+
+    #[sqlx::test]
+    async fn every_failed_draft_and_group_photo_in_one_tenant_is_retried_together(pool: PgPool) {
+        use EntryKind::{Draft, GroupPhoto};
+        let home = Home::new(pool).await;
+        let elsewhere = insert_tenant(&home.pool).await;
+        home.group_photo().await;
+        home.waiting().await;
+        home.group_photo().await;
+        claimed_kinds(&home, 3).await;
+        assert_eq!(home.claim().await, None);
+
+        assert_eq!(home.drafts.retry_failed(elsewhere).await, Ok(()));
+        assert_eq!(home.claim().await, None);
+
+        assert_eq!(home.drafts.retry_failed(home.id).await, Ok(()));
+        for kind in [Draft, GroupPhoto, GroupPhoto] {
+            let claim = home.claim().await.unwrap();
+            assert_eq!((claim.entry.kind(), claim.entry.attempts()), (kind, 1));
+            home.finish(&claim, given_up()).await;
+        }
+        assert_eq!(home.claim().await, None);
+    }
+
+    #[sqlx::test]
     async fn a_group_photo_is_taken_over_and_late_results_for_it_are_ignored(pool: PgPool) {
         let home = Home::new(pool).await;
         let id = home.group_photo().await.id;
@@ -2029,6 +2101,24 @@ mod tests {
         home.finish(&taken, things(&["fork"])).await;
         home.finish(&lost, things(&["late"])).await;
         assert_eq!(home.drafts.list_drafts(home.id).await.unwrap().len(), 1);
+    }
+
+    #[sqlx::test]
+    async fn a_group_photo_discarded_after_a_crash_lets_the_next_entry_be_claimed(pool: PgPool) {
+        let home = Home::new(pool).await;
+        let discarded = home.group_photo().await.id;
+        let next = home.waiting().await;
+        assert_eq!(i64::from(discarded), i64::from(next.id));
+        home.claim().await.unwrap();
+        home.drafts
+            .discard_group_photo(home.id, discarded)
+            .await
+            .unwrap();
+        home.time_passes(MINUTE).await;
+
+        assert_eq!(home.drafts.take_over_claim(MINUTE).await, Ok(None));
+
+        assert_eq!(claimed_id(home.claim().await), Some(next.id));
     }
 
     #[sqlx::test]
