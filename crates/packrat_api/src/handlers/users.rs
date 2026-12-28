@@ -11,7 +11,12 @@ pub async fn create_user_handler(
     State(state): State<AppState>,
     Json(body): Json<CreateUserDto>,
 ) -> Result<(StatusCode, Json<SuccessBody<UserDto>>), ApiError> {
-    let use_case = CreateUserUseCase::new(state.user_command, state.user_query);
+    if !state.signup_enabled {
+        return Err(api_error(StatusCode::FORBIDDEN, "signup is disabled"));
+    }
+
+    let use_case =
+        CreateUserUseCase::new(state.user_command, state.user_query, state.password_hasher);
 
     match use_case.execute(&body.email, &body.password).await {
         Ok(user) => Ok((

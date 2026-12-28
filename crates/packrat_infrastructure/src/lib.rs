@@ -1,5 +1,6 @@
 //! Adapters: persistence, APIs, OS. Implements ports from `packrat_application`.
 
+mod password_hasher;
 mod postgres;
 mod postgres_authorization;
 mod postgres_tags;
@@ -9,6 +10,7 @@ mod postgres_user_session;
 mod readiness;
 mod timestamp;
 
+pub use password_hasher::BlockingPasswordHasher;
 pub use postgres::{
     PostgresAssetCommand, PostgresAssetQuery, connect_pool, ping_database, run_migrations,
 };

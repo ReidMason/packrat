@@ -42,6 +42,8 @@ This starts the API on port 3000 and the web app with live reload. The API appli
 | `DATABASE_URL` | Required | Postgres connection string |
 | `LISTEN_ADDR` | `127.0.0.1:3000` (`0.0.0.0:3000` in the image) | Address the API listens on |
 | `PACKRAT_STATIC_UI` | Unset (set in the image) | Directory of the built web app to serve |
+| `PACKRAT_SIGNUP_ENABLED` | `true` | Set to `false` to stop new accounts being created |
+| `PACKRAT_CORS_ORIGINS` | Unset (the dev server in `just run-api`) | Comma-separated origins allowed to call the API from another site |
 | `RUST_LOG` | `info,tower_http=debug` | Log filter |
 
 ## Layout

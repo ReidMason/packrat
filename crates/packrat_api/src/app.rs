@@ -1,4 +1,5 @@
 use axum::Router;
+use axum::http::{HeaderValue, Method, header};
 use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post, put};
 use std::path::PathBuf;
@@ -64,15 +65,35 @@ fn api_router(state: AppState) -> Router {
     Router::new().merge(public).merge(protected)
 }
 
-pub fn build_app(state: AppState, static_ui: Option<PathBuf>) -> Router {
+fn cors_layer(origins: Vec<HeaderValue>) -> CorsLayer {
+    CorsLayer::new()
+        .allow_origin(origins)
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+}
+
+/// Builds the API router. Cross-origin requests are only allowed from `cors_origins`.
+pub fn build_app(
+    state: AppState,
+    static_ui: Option<PathBuf>,
+    cors_origins: Vec<HeaderValue>,
+) -> Router {
     let api = Router::new().nest("/api", api_router(state));
 
-    let router = match static_ui {
+    let mut router = match static_ui {
         Some(root) => static_ui::apply(api, root),
         None => api,
     };
 
-    router
-        .layer(CorsLayer::permissive())
-        .layer(TraceLayer::new_for_http())
+    if !cors_origins.is_empty() {
+        router = router.layer(cors_layer(cors_origins));
+    }
+
+    router.layer(TraceLayer::new_for_http())
 }

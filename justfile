@@ -63,6 +63,8 @@ run-api: _require-api-port-free
     export DATABASE_URL="{{db_url}}"
     export LISTEN_ADDR="${LISTEN_ADDR:-127.0.0.1:3000}"
     export SQLX_OFFLINE="${SQLX_OFFLINE:-true}"
+    # `dx serve` hosts the web app on its own origin.
+    export PACKRAT_CORS_ORIGINS="${PACKRAT_CORS_ORIGINS-http://localhost:8080,http://127.0.0.1:8080}"
     cargo run -p packrat_api
 
 # Run both the API and the UI - args are [web, desktop, android]

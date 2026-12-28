@@ -21,7 +21,11 @@ pub async fn login_handler(
         ));
     }
 
-    let use_case = LoginUseCase::new(state.user_query, state.user_session_command);
+    let use_case = LoginUseCase::new(
+        state.user_query,
+        state.user_session_command,
+        state.password_hasher,
+    );
 
     match use_case
         .execute(email.to_string(), password.to_string())
