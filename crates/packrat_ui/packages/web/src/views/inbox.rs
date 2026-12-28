@@ -3,14 +3,17 @@ use dioxus::prelude::*;
 use super::add_photos::AddPhotos;
 use super::photo_image::PhotoImage;
 use super::recent_store::{remember_recent, RecentBrief};
+use super::tag_picker::{find, NewBadge};
 use crate::api_client::{
-    self, AssetDto, DraftDto, DraftError, DraftLocationDto, DraftState, LocatedDraftDto,
+    self, AssetDto, DraftApproval, DraftDto, DraftError, DraftLocationDto, DraftState,
+    LocatedDraftDto, SearchTagsRequest, TagDto,
 };
 use crate::draft_edits::{DraftEdits, SaveState, SaveTo};
+use crate::permissions::CanEditAssets;
 use crate::polling::use_polled;
-use crate::review::{is_ready, update_rows, InboxRow, InboxVersion};
+use crate::review::{inbox_pace, is_ready, update_rows, InboxRow, InboxVersion};
 use crate::uploads::Uploads;
-use crate::{CanEditAssets, Route};
+use crate::Route;
 
 #[component]
 pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
@@ -21,16 +24,15 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
     let edits = use_context::<DraftEdits>();
     let CanEditAssets(can_edit) = use_context();
 
-    let mut locations = use_signal(|| None);
+    let mut context = use_signal(|| Option::<Result<InboxContext, String>>::None);
     let mut locating = use_signal(|| 0);
     let locate = move || async move {
         let this_time = *locating.peek() + 1;
         locating.set(this_time);
-        let located =
-            api_client::locate_drafts(&api_base(), tenant_id(), auth_token().as_deref()).await;
-        // An approval since then may have changed the best locations.
+        let loaded = load_context(&api_base(), tenant_id(), auth_token().as_deref()).await;
+        // An approval since then may have changed the best locations and added tags.
         if *locating.peek() == this_time {
-            locations.set(Some(located));
+            context.set(Some(loaded));
         }
     };
     let relocate = move || {
@@ -51,10 +53,7 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
         shown.set(rows.clone());
         Ok(rows)
     };
-    let polled = use_polled(load, |rows: &Vec<InboxRow>| {
-        rows.iter()
-            .any(|row| !row.handled && row.draft.state.is_unfinished())
-    });
+    let polled = use_polled(load, |rows: &Vec<InboxRow>| inbox_pace(rows));
     let rows = polled.loaded;
     let mut approved = use_signal(Vec::<i64>::new);
     let InboxVersion(mut inbox_version) = use_context();
@@ -64,11 +63,18 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
         relocate();
     };
     let location_of = move |id| {
-        let locations = locations.read();
-        let located: &Vec<LocatedDraftDto> = locations.as_ref()?.as_ref().ok()?;
-        let found = located.iter().find(|located| located.draft_id == id)?;
+        let context = context.read();
+        let context = context.as_ref()?.as_ref().ok()?;
+        let found = context
+            .located
+            .iter()
+            .find(|located| located.draft_id == id)?;
         Some(found.location.clone())
     };
+    let known_tags = use_memo(move || {
+        let context = context.read();
+        Some(context.as_ref()?.as_ref().ok()?.tags.clone())
+    });
 
     rsx! {
         div {
@@ -107,6 +113,9 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                     let any_failed = unhandled
                         .iter()
                         .any(|row| row.draft.state == DraftState::Failed);
+                    let model_refused = unhandled
+                        .iter()
+                        .any(|row| row.draft.model_refused && !is_ready(&row.draft));
                     rsx! {
                         section {
                             class: "space-y-3",
@@ -123,9 +132,14 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                                     RetryFailed { tenant_id: tenant_id(), on_retried: move |_| polled.restart() }
                                 }
                             }
-                            if let Some(Err(e)) = &*locations.read() {
+                            if model_refused {
+                                p { role: "status", class: "text-sm text-ui-error",
+                                    "The model isn't working, so some drafts can't be filled in. Ask whoever hosts Packrat to check its model settings. You can fill the drafts in yourself in the meantime."
+                                }
+                            }
+                            if let Some(Err(e)) = &*context.read() {
                                 p { role: "alert", class: "text-sm text-ui-error",
-                                    "Could not find where the drafts belong. {e} "
+                                    "Could not load the locations and tags of the drafts. {e} "
                                     button {
                                         r#type: "button",
                                         class: "font-medium text-ui-primary hover:underline",
@@ -140,10 +154,11 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                                     li { key: "{draft.id}",
                                         DraftRow {
                                             location: location_of(draft.id),
+                                            known_tags,
                                             draft,
                                             handled,
                                             on_approved,
-                                            on_refused: move |_| relocate(),
+                                            on_refused: move |_| polled.restart(),
                                         }
                                     }
                                 }
@@ -154,6 +169,24 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
             }
         }
     }
+}
+
+#[derive(Clone, PartialEq)]
+struct InboxContext {
+    located: Vec<LocatedDraftDto>,
+    tags: Vec<TagDto>,
+}
+
+async fn load_context(
+    base: &str,
+    tenant_id: i64,
+    token: Option<&str>,
+) -> Result<InboxContext, String> {
+    let all = SearchTagsRequest { prefix: None };
+    Ok(InboxContext {
+        located: api_client::locate_drafts(base, tenant_id, token).await?,
+        tags: api_client::search_tags(base, tenant_id, &all, token).await?,
+    })
 }
 
 /// Shares a line with the draft count, so the drafts below stay in place as it comes and goes.
@@ -211,6 +244,7 @@ fn DraftRow(
     draft: DraftDto,
     handled: bool,
     location: Option<DraftLocationDto>,
+    known_tags: ReadSignal<Option<Vec<TagDto>>>,
     on_approved: EventHandler<i64>,
     on_refused: EventHandler<()>,
 ) -> Element {
@@ -219,10 +253,12 @@ fn DraftRow(
     let recent = use_context::<Signal<Vec<RecentBrief>>>();
     let edits = use_context::<DraftEdits>();
 
-    let (tenant_id, id) = (draft.tenant_id, draft.id);
+    let (tenant_id, id, revision) = (draft.tenant_id, draft.id, draft.revision);
     let mut sent = use_signal(|| Option::<DraftLocationDto>::None);
     let mut approved = use_signal(|| Option::<AssetDto>::None);
     let mut error = use_signal(|| Option::<String>::None);
+    // Room for the tags still to come, so the draft keeps its height when they do.
+    let room_for_tags = use_hook(|| draft.state.is_unfinished());
 
     let state = edits.state(id);
     let approving = sent().is_some() && approved().is_none();
@@ -248,6 +284,10 @@ fn DraftRow(
             tenant_id,
             draft_id: id,
         };
+        let approval = DraftApproval {
+            location_id,
+            revision,
+        };
         sent.set(Some(location));
         error.set(None);
         spawn(async move {
@@ -255,7 +295,7 @@ fn DraftRow(
                 &to.api_base,
                 tenant_id,
                 id,
-                location_id,
+                approval,
                 to.token.as_deref(),
             )
             .await;
@@ -298,8 +338,17 @@ fn DraftRow(
                 }
                 div {
                     class: "min-w-0 space-y-1",
-                    p { class: "text-sm font-medium text-ui-text truncate",
-                        if let Some(name) = &draft.name { "{name}" } else { "No name yet" }
+                    div {
+                        class: "flex items-center gap-2",
+                        p { class: "text-sm font-medium text-ui-text truncate",
+                            if let Some(name) = &draft.name { "{name}" } else { "No name yet" }
+                        }
+                        if draft.is_container {
+                            span {
+                                class: "shrink-0 rounded-full border border-ui-text-dim px-2 text-xs text-ui-text-muted",
+                                "Container"
+                            }
+                        }
                     }
                     div {
                         class: "min-h-10 space-y-1",
@@ -322,6 +371,7 @@ fn DraftRow(
                             Some(DraftLocationDto::None) | None => rsx! {},
                         }
                     }
+                    DraftTags { tags: draft.tags.clone(), known: known_tags, room_for_tags }
                     p { class: "text-xs text-ui-text-muted truncate", "Added by {draft.added_by}" }
                     p { class: "font-mono text-xs text-ui-text-muted truncate", "{draft.created}" }
                 }
@@ -357,6 +407,38 @@ fn DraftRow(
         }
         if let Some(message) = error() {
             p { role: "alert", class: "mt-1 text-sm text-ui-error", "{message}" }
+        }
+    }
+}
+
+#[component]
+fn DraftTags(
+    tags: Vec<String>,
+    known: ReadSignal<Option<Vec<TagDto>>>,
+    room_for_tags: bool,
+) -> Element {
+    let known = known.read();
+    let is_new = |name: &str| {
+        let known = known.as_deref();
+        known.is_some_and(|known| find(known, name).is_none())
+    };
+    if tags.is_empty() && !room_for_tags {
+        return rsx! {};
+    }
+    rsx! {
+        ul {
+            class: if room_for_tags { "flex flex-wrap content-start gap-1 min-h-13" } else { "flex flex-wrap gap-1" },
+            aria_label: "Tags",
+            for name in tags {
+                li {
+                    key: "{name}",
+                    class: "inline-flex max-w-full items-center gap-1 rounded-full border border-ui-bg-dim bg-ui-bg-dim/50 px-2 py-0.5 text-xs text-ui-text",
+                    span { class: "truncate", "{name}" }
+                    if is_new(&name) {
+                        NewBadge {}
+                    }
+                }
+            }
         }
     }
 }

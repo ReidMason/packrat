@@ -1,9 +1,11 @@
 use dioxus::prelude::*;
 
-use crate::uploads::{ChosenPhoto, Uploads};
+use crate::uploads::{ChosenPhoto, NewLocation, Uploads};
 use crate::{api_client, Route};
 
 const BUTTON: &str = "items-center rounded-lg px-4 py-2.5 text-sm font-medium cursor-pointer focus-within:ring-2 focus-within:ring-ui-secondary has-disabled:opacity-50 has-disabled:cursor-default";
+
+const NO_LOCATION: &str = "none";
 
 /// Turns each chosen photo into a draft. A photo chosen by itself opens its draft.
 #[component]
@@ -14,7 +16,11 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
     let navigator = use_navigator();
 
     let mut location_sel = use_signal(String::new);
+    // The value is blank to keep each photo's own location.
+    let mut retry_sel = use_signal(String::new);
     let containers = use_resource(move || async move {
+        // A photo may have failed because its container is gone.
+        let _ = (uploads.batches_ended)();
         let assets =
             api_client::list_assets(&api_base(), tenant_id(), auth_token().as_deref()).await;
         assets.map(|mut assets| {
@@ -55,6 +61,17 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
             })
             .collect();
         uploads.start(photos, api_base, auth_token);
+    };
+
+    let retry = move |_| {
+        let location = match retry_sel.take().as_str() {
+            "" => None,
+            picked => Some(NewLocation {
+                tenant_id: tenant_id(),
+                location_id: picked.parse().ok(),
+            }),
+        };
+        uploads.retry_failed(location, api_base, auth_token);
     };
 
     let progress = (uploads.progress)();
@@ -154,13 +171,36 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
                             li { key: "{index}", class: "break-words", "{failed.photo.file.name()}: {failed.message}" }
                         }
                     }
+                    if failed.iter().any(|failed| failed.photo.tenant_id == tenant_id()) {
+                        label {
+                            class: "flex flex-col gap-2 text-ui-text-muted",
+                            span { "Location when trying again" }
+                            select {
+                                class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-ui-text focus:outline-none focus:ring-2 focus:ring-ui-secondary disabled:opacity-50",
+                                disabled: busy,
+                                onchange: move |e| retry_sel.set(e.value()),
+                                option { value: "", selected: retry_sel().is_empty(), "As chosen before" }
+                                option { value: NO_LOCATION, selected: retry_sel() == NO_LOCATION, "No location" }
+                                if let Some(Ok(list)) = &*containers.read() {
+                                    for container in list {
+                                        option {
+                                            key: "{container.id}",
+                                            value: "{container.id}",
+                                            selected: retry_sel() == container.id.to_string(),
+                                            "{container.name}"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     div {
                         class: "flex gap-4",
                         button {
                             r#type: "button",
                             class: "font-medium text-ui-primary hover:underline disabled:opacity-50",
                             disabled: busy,
-                            onclick: move |_| uploads.retry_failed(api_base, auth_token),
+                            onclick: retry,
                             "Try again"
                         }
                         button {

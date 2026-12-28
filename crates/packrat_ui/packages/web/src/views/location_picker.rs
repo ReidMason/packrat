@@ -1,9 +1,11 @@
 use dioxus::prelude::*;
 
 use crate::api_client::{self, AssetDto, SuggestLocationsRequest};
+use crate::timer::{pause, within};
 
-#[cfg(target_arch = "wasm32")]
 const TYPING_PAUSE_MS: u32 = 250;
+const GIVE_UP_AFTER_MS: u32 = 10_000;
+const TOO_SLOW: &str = "the server took too long to reply";
 
 /// The location to save with, and whether a person chose it. `None` inside is no location.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,7 +40,7 @@ impl LocationChoice {
 /// Picks a location, offering the best matches for the details so far above the full list of
 /// containers. Saves nothing: `on_change` gets each new choice, including the best suggestion
 /// while nobody has picked. Turn `preselect` off to only change when a person picks. Nothing is
-/// preselected while `disabled`. Give `asset_id` for an existing asset, and change `refresh` when
+/// preselected while `disabled`. `on_waiting` says whether the first ranking is still to come. Give `asset_id` for an existing asset, and change `refresh` when
 /// the workspace's assets change.
 #[component]
 pub fn LocationPicker(
@@ -49,6 +51,7 @@ pub fn LocationPicker(
     tags: ReadSignal<Vec<String>>,
     choice: ReadSignal<LocationChoice>,
     on_change: EventHandler<LocationChoice>,
+    #[props(default)] on_waiting: EventHandler<bool>,
     #[props(default = true)] preselect: bool,
     #[props(default)] refresh: ReadSignal<u32>,
     #[props(default)] disabled: ReadSignal<bool>,
@@ -59,8 +62,11 @@ pub fn LocationPicker(
     let mut containers = use_resource(move || async move {
         refresh();
         let own_id = asset_id();
-        let assets =
-            api_client::list_assets(&api_base(), tenant_id(), auth_token().as_deref()).await?;
+        let (base, token) = (api_base(), auth_token());
+        let listing = api_client::list_assets(&base, tenant_id(), token.as_deref());
+        let assets = within(GIVE_UP_AFTER_MS, listing)
+            .await
+            .unwrap_or_else(|| Err(TOO_SLOW.into()))?;
         Ok::<_, String>(usable_containers(assets, own_id))
     });
 
@@ -79,14 +85,25 @@ pub fn LocationPicker(
         if details.is_blank() {
             return None;
         }
-        pause().await;
-        let ranked =
-            api_client::suggest_locations(&base, tenant_id, &details, token.as_deref()).await;
+        pause(TYPING_PAUSE_MS).await;
+        let ranking = api_client::suggest_locations(&base, tenant_id, &details, token.as_deref());
+        let ranked = within(GIVE_UP_AFTER_MS, ranking)
+            .await
+            .unwrap_or_else(|| Err(TOO_SLOW.into()));
         Some((details, ranked))
     });
 
     let has_containers =
         use_memo(move || matches!(&*containers.read(), Some(Ok(list)) if !list.is_empty()));
+
+    let waiting = use_memo(move || match &*containers.read() {
+        None => true,
+        Some(Err(_)) => false,
+        Some(Ok(list)) => {
+            let ranked_once = matches!(&*suggestions.read(), Some(Some(_)));
+            !list.is_empty() && !details.read().is_blank() && !ranked_once
+        }
+    });
 
     use_effect(use_reactive!(|preselect| {
         if !preselect || disabled() {
@@ -94,16 +111,19 @@ pub fn LocationPicker(
         }
         let details = details();
         let best = match suggestions() {
-            _ if details.is_blank() || !has_containers() => None,
+            _ if details.is_blank() || !has_containers() => Some(None),
             Some(Some((ranked_for, ranked))) if ranked_for == details => {
-                ranked.ok().and_then(|list| list.first().map(|s| s.id))
+                Some(ranked.ok().and_then(|list| list.first().map(|s| s.id)))
             }
-            _ => return,
+            _ => None,
         };
-        let followed = choice().follow(best);
-        if followed != choice() {
-            on_change.call(followed);
+        if let Some(best) = best {
+            let followed = choice().follow(best);
+            if followed != choice() {
+                on_change.call(followed);
+            }
         }
+        on_waiting.call(waiting());
     }));
 
     let selected = choice().id();
@@ -136,6 +156,9 @@ pub fn LocationPicker(
                     class: "flex flex-col gap-2",
                     aria_live: "polite",
                     match ranked {
+                        None if waiting() => rsx! {
+                            p { class: "text-xs", "Finding the best match…" }
+                        },
                         Some(Ok(list)) if list.is_empty() => rsx! {
                             p { class: "text-xs", "No good match. Choose a container, or leave it blank." }
                         },
@@ -190,7 +213,10 @@ pub fn LocationPicker(
                     p { class: "text-ui-text-dim", "Loading containers…" }
                 },
                 Some(Err(err)) => rsx! {
-                    p { class: "text-ui-error", "{err}" }
+                    p { class: "text-ui-error", "Could not load containers: {err}" }
+                    if selected.is_none() {
+                        p { "No location is chosen." }
+                    }
                 },
                 Some(Ok(list)) => rsx! {
                     select {
@@ -253,11 +279,6 @@ fn usable_containers(assets: Vec<AssetDto>, own_id: Option<i64>) -> Vec<AssetDto
         .into_iter()
         .filter(|a| a.is_container && !unusable.contains(&a.id))
         .collect()
-}
-
-async fn pause() {
-    #[cfg(target_arch = "wasm32")]
-    gloo_timers::future::TimeoutFuture::new(TYPING_PAUSE_MS).await;
 }
 
 #[cfg(test)]

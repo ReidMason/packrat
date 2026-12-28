@@ -4,7 +4,8 @@ use super::add_photos::AddPhotos;
 use super::asset_row::AssetCard;
 use super::recent_store::{remember_recent, save_recent_disk, RecentBrief};
 use crate::api_client::{self, AssetDto};
-use crate::{CanEditAssets, Route};
+use crate::permissions::CanEditAssets;
+use crate::Route;
 
 fn spawn_search(
     base: String,

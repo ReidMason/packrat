@@ -4,7 +4,8 @@ use super::improve_asset::ImproveAsset;
 use super::photo_image::PhotoImage;
 use super::recent_store::{self, RecentBrief};
 use crate::api_client::{self, AssetDto, SearchTagsRequest, TagDto, UpdateAssetRequest};
-use crate::{CanEditAssets, Route};
+use crate::permissions::{CanDeleteAssets, CanEditAssets};
+use crate::Route;
 
 const TAG_SUGGESTION_ROWS: usize = 5;
 
@@ -515,6 +516,7 @@ pub fn AssetDetail(tenant_id: i64, id: i64) -> Element {
     let api_base = use_context::<Signal<String>>();
     let auth_token = use_context::<Signal<Option<String>>>();
     let CanEditAssets(can_edit) = use_context();
+    let CanDeleteAssets(can_delete) = use_context();
     let recent = use_context::<Signal<Vec<RecentBrief>>>();
     let navigator = use_navigator();
 
@@ -668,7 +670,7 @@ pub fn AssetDetail(tenant_id: i64, id: i64) -> Element {
                                 }
                             }
 
-                            if can_edit() {
+                            if can_delete() {
                                 div {
                                     class: "pt-2 border-t border-ui-bg-dim space-y-4",
 

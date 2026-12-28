@@ -4,7 +4,7 @@ use super::location_picker::{LocationChoice, LocationPicker};
 use super::photo_image::PhotoImage;
 use super::recent_store::{remember_recent, RecentBrief};
 use super::tag_picker::{unfinished_tag, TagPicker};
-use crate::api_client::{self, DraftChanges, DraftDto, DraftError, DraftState};
+use crate::api_client::{self, DraftApproval, DraftChanges, DraftDto, DraftError, DraftState};
 use crate::draft_edits::{DraftEdits, SaveState, SaveTo};
 use crate::polling::{use_polled, Polled};
 use crate::{review, Route};
@@ -22,7 +22,7 @@ pub fn DraftDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
         edits.settled().await;
         api_client::get_draft(&api_base(), tenant_id(), id(), auth_token().as_deref()).await
     };
-    let polled = use_polled(load, |draft: &DraftDto| draft.state.is_unfinished());
+    let polled = use_polled(load, review::pace);
     let Polled {
         loaded: draft,
         gone,
@@ -82,7 +82,7 @@ pub fn DraftDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
                                     SuggestionStatus { draft: draft.clone(), on_retried: move |_| polled.restart() }
                                 }
                             }
-                            DraftEditor { draft: draft.clone(), handling }
+                            DraftEditor { draft: draft.clone(), handling, on_refused: move |_| polled.restart() }
                             DiscardDraft { tenant_id: draft.tenant_id, id: draft.id, handling }
                         }
                     }
@@ -103,6 +103,9 @@ fn SuggestionStatus(draft: DraftDto, on_retried: EventHandler<()>) -> Element {
         SaveState::Failed(DraftError::AlreadyHandled(_))
     );
     let message = match draft.state {
+        DraftState::Waiting if draft.retrying && draft.model_refused => {
+            "The model isn't working, so details could not be suggested. Ask whoever hosts Packrat to check its model settings. Packrat will keep trying, and you can fill it in yourself in the meantime."
+        }
         DraftState::Waiting if draft.retrying => {
             "Details could not be suggested yet. Packrat will try again later. You can fill it in yourself in the meantime."
         }
@@ -111,6 +114,9 @@ fn SuggestionStatus(draft: DraftDto, on_retried: EventHandler<()>) -> Element {
         }
         DraftState::Processing => {
             "Getting suggested details. Anything you fill in yourself is kept."
+        }
+        DraftState::Failed if draft.model_refused => {
+            "The model isn't working, so details could not be suggested. Fill them in yourself, or ask whoever hosts Packrat to check its model settings and then try again."
         }
         DraftState::Failed => "Details could not be suggested. Fill them in yourself, or try again.",
         DraftState::Ready => "",
@@ -165,9 +171,14 @@ fn RetryDraft(tenant_id: i64, id: i64, on_retried: EventHandler<()>) -> Element 
     }
 }
 
-/// Edits show over `draft`, so passing a newer `draft` updates only the untouched fields.
+/// Edits show over `draft` until it includes them. `on_refused` asks for a newer `draft`, as the
+/// one approved may be out of date.
 #[component]
-fn DraftEditor(draft: ReadSignal<DraftDto>, handling: Signal<Option<i64>>) -> Element {
+fn DraftEditor(
+    draft: ReadSignal<DraftDto>,
+    handling: Signal<Option<i64>>,
+    on_refused: EventHandler<()>,
+) -> Element {
     let api_base = use_context::<Signal<String>>();
     let auth_token = use_context::<Signal<Option<String>>>();
     let recent = use_context::<Signal<Vec<RecentBrief>>>();
@@ -175,13 +186,13 @@ fn DraftEditor(draft: ReadSignal<DraftDto>, handling: Signal<Option<i64>>) -> El
     let navigator = use_navigator();
 
     let (tenant_id, id) = (draft.peek().tenant_id, draft.peek().id);
-    let mut local = use_signal(|| edits.unsaved(id));
     let tag_text = use_signal(String::new);
     let mut approving = use_signal(|| false);
     let mut error = use_signal(|| Option::<String>::None);
 
     // Following a suggestion is not a choice, so it is never saved with the draft.
     let mut suggested = use_signal(|| Option::<i64>::None);
+    let mut ranking = use_signal(|| true);
     let mut picker_version = use_signal(|| 0);
 
     let save_to = move || SaveTo {
@@ -191,20 +202,16 @@ fn DraftEditor(draft: ReadSignal<DraftDto>, handling: Signal<Option<i64>>) -> El
         draft_id: id,
     };
     let change = use_callback(move |changes: DraftChanges| {
-        let earlier = local.take();
-        local.set(earlier.then(changes.clone()));
         edits.save(save_to(), changes);
         error.set(None);
     });
 
-    let shown = use_memo(move || draft().with(local()));
+    let shown = use_memo(move || edits.over(draft()));
     let name = use_memo(move || shown().name.unwrap_or_default());
     let description = use_memo(move || shown().description.unwrap_or_default());
     let tags = use_memo(move || shown().tags);
     let location = use_memo(move || {
-        let chosen = local.read().location_id.is_some()
-            || draft.read().edited_fields.iter().any(|f| f == "location");
-        if chosen {
+        if shown.read().has_chosen_location() {
             LocationChoice::Picked(shown().location_id)
         } else {
             LocationChoice::Suggested(suggested())
@@ -214,6 +221,7 @@ fn DraftEditor(draft: ReadSignal<DraftDto>, handling: Signal<Option<i64>>) -> El
     let state = edits.state(id);
     let handled = matches!(state, SaveState::Failed(DraftError::AlreadyHandled(_)));
     let disabled = approving() || handled;
+    let finding_location = ranking() && matches!(location(), LocationChoice::Suggested(_));
 
     let approve = move |_| {
         if name().trim().is_empty() {
@@ -226,6 +234,7 @@ fn DraftEditor(draft: ReadSignal<DraftDto>, handling: Signal<Option<i64>>) -> El
         }
         let to = save_to();
         let location_id = location().id();
+        let shown_revision = draft.peek().revision;
         approving.set(true);
         handling.set(Some(id));
         error.set(None);
@@ -233,7 +242,11 @@ fn DraftEditor(draft: ReadSignal<DraftDto>, handling: Signal<Option<i64>>) -> El
             let (base, token) = (to.api_base.clone(), to.token.clone());
             let approved = match edits.finish(id).await {
                 Ok(()) => {
-                    api_client::approve_draft(&base, tenant_id, id, location_id, token.as_deref())
+                    let approval = DraftApproval {
+                        location_id,
+                        revision: edits.seen(id, shown_revision),
+                    };
+                    api_client::approve_draft(&base, tenant_id, id, approval, token.as_deref())
                         .await
                 }
                 Err(e) => Err(e),
@@ -242,6 +255,7 @@ fn DraftEditor(draft: ReadSignal<DraftDto>, handling: Signal<Option<i64>>) -> El
                 Ok(asset) => {
                     remember_recent(recent, asset.tenant_id, asset.id, asset.name);
                     navigator.replace(review::after(&base, tenant_id, id, token.as_deref()).await);
+                    edits.abandon(id);
                 }
                 Err(DraftError::AlreadyHandled(message)) => {
                     edits.already_handled(to, message);
@@ -253,6 +267,7 @@ fn DraftEditor(draft: ReadSignal<DraftDto>, handling: Signal<Option<i64>>) -> El
                     handling.set(None);
                     // The location may be why it failed.
                     picker_version += 1;
+                    on_refused.call(());
                 }
             }
         });
@@ -332,6 +347,7 @@ fn DraftEditor(draft: ReadSignal<DraftDto>, handling: Signal<Option<i64>>) -> El
                             })
                     }
                 },
+                on_waiting: move |waiting| ranking.set(waiting),
                 refresh: picker_version,
                 disabled,
             }
@@ -363,7 +379,7 @@ fn DraftEditor(draft: ReadSignal<DraftDto>, handling: Signal<Option<i64>>) -> El
                 button {
                     r#type: "button",
                     class: "rounded-lg bg-ui-primary text-ui-bg px-4 py-2.5 text-sm font-medium hover:opacity-90 disabled:opacity-50",
-                    disabled,
+                    disabled: disabled || finding_location,
                     onclick: approve,
                     if approving() { "Approving…" } else { "Approve" }
                 }
@@ -437,8 +453,8 @@ fn DiscardDraft(tenant_id: i64, id: i64, handling: Signal<Option<i64>>) -> Eleme
         spawn(async move {
             match api_client::discard_draft(&base, tenant_id, id, token.as_deref()).await {
                 Ok(()) => {
-                    edits.abandon(id);
                     navigator.replace(review::after(&base, tenant_id, id, token.as_deref()).await);
+                    edits.abandon(id);
                 }
                 Err(DraftError::AlreadyHandled(message)) => {
                     let to = SaveTo {
