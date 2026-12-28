@@ -1,5 +1,6 @@
 //! Shrinks photos before upload and shows ones fetched through the API client.
 use dioxus::html::FileData;
+use dioxus::prelude::*;
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 const MAX_EDGE: u32 = 1600;
@@ -63,10 +64,43 @@ impl ObjectUrl {
         Err("Photos can only be shown in a browser.".into())
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub fn of_file(file: &FileData) -> Option<Self> {
+        use dioxus::web::WebFileExt;
+
+        let file = file.get_web_file()?;
+        web_sys::Url::create_object_url_with_blob(&file)
+            .ok()
+            .map(Self)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn of_file(_file: &FileData) -> Option<Self> {
+        None
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
+
+/// Empties a clicked file input, which otherwise ignores the file it was last given.
+#[cfg(target_arch = "wasm32")]
+pub fn empty_file_input(evt: MouseEvent) {
+    use dioxus::web::WebEventExt;
+    use wasm_bindgen::JsCast;
+
+    let input = evt
+        .as_web_event()
+        .target()
+        .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok());
+    if let Some(input) = input {
+        input.set_value("");
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn empty_file_input(_evt: MouseEvent) {}
 
 #[cfg(target_arch = "wasm32")]
 impl Drop for ObjectUrl {

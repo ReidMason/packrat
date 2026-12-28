@@ -1,8 +1,12 @@
+use std::rc::Rc;
+
+use dioxus::html::FileData;
 use dioxus::prelude::*;
 
 use super::choice::Choice;
 use crate::api_client::AssetDto;
 use crate::features::use_has_model;
+use crate::photo::{empty_file_input, ObjectUrl};
 use crate::uploads::{ChosenPhoto, NewLocation, Uploads};
 use crate::{api_client, Route};
 
@@ -26,7 +30,22 @@ fn use_containers(tenant_id: ReadSignal<i64>) -> Resource<Result<Vec<AssetDto>, 
     })
 }
 
-/// Turns each chosen photo into a draft, or into a group photo if it shows several things.
+fn count_photos(count: usize) -> String {
+    match count {
+        1 => "1 photo".into(),
+        _ => format!("{count} photos"),
+    }
+}
+
+#[derive(Clone)]
+struct Selected {
+    id: usize,
+    file: FileData,
+    preview: Option<Rc<ObjectUrl>>,
+}
+
+/// Turns each selected photo into a draft, or into a group photo if it shows several things.
+/// Nothing is uploaded until the person confirms.
 #[component]
 pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
     let api_base = use_context::<Signal<String>>();
@@ -46,7 +65,18 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
         }
     });
 
+    let mut selected = use_signal(Vec::<Selected>::new);
+    let mut next_id = use_signal(|| 0);
     let on_choose = move |evt: FormEvent| {
+        for file in evt.files() {
+            let preview = ObjectUrl::of_file(&file).map(Rc::new);
+            let id = next_id();
+            selected.write().push(Selected { id, file, preview });
+            next_id += 1;
+        }
+    };
+
+    let upload = move |_| {
         let location_id = containers
             .read()
             .as_ref()
@@ -54,11 +84,11 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
             .and_then(|list| list.iter().find(|c| c.id.to_string() == location_sel()))
             .map(|container| container.id);
         let several_things = can_split() && several();
-        let photos = evt
-            .files()
+        let photos = selected
+            .take()
             .into_iter()
-            .map(|file| ChosenPhoto {
-                file,
+            .map(|photo| ChosenPhoto {
+                file: photo.file,
                 tenant_id: tenant_id(),
                 location_id,
                 several_things,
@@ -69,6 +99,7 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
 
     let busy = (uploads.progress)().is_some();
     let added = (uploads.added)();
+    let count = selected.read().len();
 
     rsx! {
         div {
@@ -131,7 +162,7 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
             div {
                 class: "flex flex-wrap gap-3",
                 label {
-                    class: "hidden pointer-coarse:inline-flex bg-ui-primary text-ui-bg hover:opacity-90 {BUTTON}",
+                    class: "hidden pointer-coarse:inline-flex border border-ui-primary text-ui-primary hover:bg-ui-primary/10 {BUTTON}",
                     "Take photo"
                     input {
                         class: "sr-only",
@@ -139,28 +170,67 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
                         accept: "image/*",
                         capture: "environment",
                         disabled: busy,
+                        onclick: empty_file_input,
                         onchange: on_choose,
                     }
                 }
                 label {
                     class: "inline-flex border border-ui-primary text-ui-primary hover:bg-ui-primary/10 {BUTTON}",
-                    "Choose photos"
+                    if count == 0 { "Choose photos" } else { "Add more photos" }
                     input {
                         class: "sr-only",
                         r#type: "file",
                         accept: "image/*",
                         multiple: true,
                         disabled: busy,
+                        onclick: empty_file_input,
                         onchange: on_choose,
                     }
+                }
+            }
+            p {
+                role: "status",
+                class: "text-sm text-ui-text",
+                if count > 0 { "{count_photos(count)} selected" }
+            }
+            if count > 0 {
+                ul {
+                    class: "grid grid-cols-3 gap-3 sm:grid-cols-4",
+                    for photo in selected() {
+                        li {
+                            key: "{photo.id}",
+                            class: "min-w-0 space-y-1 text-xs",
+                            if let Some(preview) = &photo.preview {
+                                img {
+                                    class: "aspect-square w-full rounded-lg bg-ui-bg-dim object-cover",
+                                    src: preview.as_str(),
+                                    alt: photo.file.name(),
+                                }
+                            }
+                            button {
+                                r#type: "button",
+                                class: "w-full rounded-lg py-1.5 font-medium text-ui-text-muted hover:text-ui-error",
+                                aria_label: "Remove {photo.file.name()}",
+                                onclick: move |_| selected.write().retain(|other| other.id != photo.id),
+                                "Remove"
+                            }
+                        }
+                    }
+                }
+                button {
+                    r#type: "button",
+                    class: "rounded-lg bg-ui-primary text-ui-bg px-4 py-2.5 text-sm font-medium hover:opacity-90 disabled:opacity-50",
+                    disabled: busy,
+                    onclick: upload,
+                    "Upload {count_photos(count)}"
                 }
             }
             UploadStatus { tenant_id }
             div {
                 role: "status",
-                if !busy && added > 0 {
+                if !busy && count == 0 && added > 0 {
                     p { class: "text-sm text-ui-text-muted",
-                        if added == 1 { "1 photo added to the inbox. " } else { "{added} photos added to the inbox. " }
+                        "{count_photos(added)} added to the inbox. "
                         Link {
                             class: "font-medium text-ui-primary hover:underline",
                             to: Route::Inbox { tenant_id: tenant_id() },

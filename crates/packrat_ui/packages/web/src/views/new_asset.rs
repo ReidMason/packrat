@@ -78,14 +78,11 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                 }
             }
 
-            if !by_hand() {
-                div {
-                    class: "rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-6",
-                    AddPhotos { tenant_id }
-                }
+            // Hidden rather than removed, so switching keeps the selected photos and typed details.
+            div {
+                class: if by_hand() { "hidden" } else { "rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-6" },
+                AddPhotos { tenant_id }
             }
-
-            // Hidden rather than removed, so switching to photos and back keeps what was typed.
             div {
                 class: if by_hand() { "rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-6 space-y-5" } else { "hidden" },
 
