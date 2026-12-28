@@ -20,7 +20,7 @@ RUN npm run build
 # The prebuilt dx binary needs a newer glibc than bookworm has.
 FROM rust:${RUST_VERSION}-trixie AS ui-builder
 
-ARG DIOXUS_CLI_VERSION=0.7.1
+ARG DIOXUS_CLI_VERSION=0.7.7
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
@@ -58,7 +58,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,id=packrat-ui-target,target=/target,sharing=locked \
     find . -type f -exec touch {} + \
     && rm -rf /target/dx/web/release/web/public \
-    && dx build --release -p web \
+    && dx build --release --debug-symbols=false -p web \
     && cp -r /target/dx/web/release/web/public /ui
 
 FROM rust:${RUST_VERSION}-bookworm AS api-builder
