@@ -96,6 +96,49 @@ impl InMemory {
     }
 }
 
+type ModelReply = Result<SuggestedDetails, DetailSuggestionError>;
+
+/// Stands in for the host's model. Without a reply it never answers.
+#[derive(Default)]
+pub struct FakeModel {
+    reply: Option<ModelReply>,
+    asked: Mutex<Vec<(SuggestionSource, Vec<String>)>>,
+}
+
+impl FakeModel {
+    pub fn replying(reply: ModelReply) -> Arc<Self> {
+        Arc::new(Self {
+            reply: Some(reply),
+            ..Self::default()
+        })
+    }
+
+    pub fn never_replying() -> Arc<Self> {
+        Arc::default()
+    }
+
+    /// The sources and tag names received so far.
+    pub fn asked(&self) -> Vec<(SuggestionSource, Vec<String>)> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl DetailSuggestionPort for FakeModel {
+    async fn suggest_details(
+        &self,
+        source: &SuggestionSource,
+        known_tags: &[TagName],
+    ) -> ModelReply {
+        let tags = known_tags.iter().cloned().map(String::from).collect();
+        self.asked.lock().unwrap().push((source.clone(), tags));
+        match &self.reply {
+            Some(reply) => reply.clone(),
+            None => std::future::pending().await,
+        }
+    }
+}
+
 pub struct TestApp {
     pub store: Arc<InMemory>,
     router: Router,
@@ -103,18 +146,26 @@ pub struct TestApp {
 
 impl TestApp {
     pub fn new() -> Self {
-        Self::build(true, &[])
+        Self::build(true, &[], None)
     }
 
     pub fn with_signup_disabled() -> Self {
-        Self::build(false, &[])
+        Self::build(false, &[], None)
     }
 
     pub fn with_cors_origins(origins: &[&'static str]) -> Self {
-        Self::build(true, origins)
+        Self::build(true, origins, None)
     }
 
-    fn build(signup_enabled: bool, cors_origins: &[&'static str]) -> Self {
+    pub fn with_model(model: Arc<FakeModel>) -> Self {
+        Self::build(true, &[], Some(model))
+    }
+
+    fn build(
+        signup_enabled: bool,
+        cors_origins: &[&'static str],
+        model: Option<Arc<FakeModel>>,
+    ) -> Self {
         let store = Arc::new(InMemory::default());
         let state = AppState {
             readiness: store.clone(),
@@ -133,6 +184,7 @@ impl TestApp {
             draft_query: store.clone(),
             photo_query: store.clone(),
             password_hasher: Arc::new(BlockingPasswordHasher::new(4)),
+            model: model.map(|m| m as Arc<dyn DetailSuggestionPort>),
             signup_enabled,
         };
         Self {

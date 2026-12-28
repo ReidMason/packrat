@@ -103,6 +103,26 @@ pub struct CreateAssetRequest {
     pub tags: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct FeaturesDto {
+    pub suggest_details: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SuggestDetailsRequest {
+    pub name: String,
+    pub description: String,
+}
+
+/// `None` and empty fields have nothing suggested for them.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SuggestedDetailsDto {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub tags: Vec<String>,
+    pub is_container: Option<bool>,
+}
+
 /// `None` fields are left unchanged. A blank description clears it.
 #[derive(Debug, Default, Serialize)]
 pub struct UpdateAssetRequest {
@@ -623,4 +643,24 @@ pub async fn fetch_photo(url: &str, token: Option<&str>) -> Result<Photo, String
         media_type,
         bytes: bytes.into(),
     })
+}
+
+pub async fn fetch_features(base: &str, token: Option<&str>) -> Result<FeaturesDto, String> {
+    let url = format!("{}/api/features", http_base(base));
+    let resp = send(reqwest::Client::new().get(url), token).await?;
+    let body: SuccessBody<FeaturesDto> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
+}
+
+/// Asks the host's model for details based on typed text. Saves nothing.
+pub async fn suggest_details(
+    base: &str,
+    tenant_id: i64,
+    body: &SuggestDetailsRequest,
+    token: Option<&str>,
+) -> Result<SuggestedDetailsDto, String> {
+    let url = format!("{}/api/tenants/{tenant_id}/suggestions", http_base(base));
+    let resp = send(reqwest::Client::new().post(url).json(body), token).await?;
+    let body: SuccessBody<SuggestedDetailsDto> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
 }
