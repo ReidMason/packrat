@@ -66,6 +66,8 @@ RUN apt-get update \
 COPY --from=api-builder /app/target/release/packrat_api /usr/local/bin/packrat_api
 COPY --from=ui-builder --chown=65532:65532 /repo/crates/packrat_ui/target/dx/web/release/web/public /srv/packrat/ui
 
+ARG VERSION
+
 ENV LISTEN_ADDR=0.0.0.0:3000
 ENV PACKRAT_STATIC_UI=/srv/packrat/ui
 
