@@ -1,5 +1,6 @@
 use dioxus::prelude::*;
 
+use super::photo_image::PhotoImage;
 use super::recent_store::{self, RecentBrief};
 use crate::api_client::{self, AssetDto, SearchTagsRequest, TagDto, UpdateAssetRequest};
 use crate::Route;
@@ -569,6 +570,13 @@ pub fn AssetDetail(tenant_id: i64, id: i64) -> Element {
                             h1 {
                                 class: "text-2xl font-semibold text-ui-text tracking-tight",
                                 "{name}"
+                            }
+                            if asset.has_photo {
+                                PhotoImage {
+                                    url: api_client::asset_photo_url(&api_base(), route_tid, asset_id),
+                                    alt: "Photo of {name}",
+                                    class: "w-full min-h-40 max-h-[70vh] rounded-lg object-contain bg-ui-bg-dim",
+                                }
                             }
                             dl {
                                 class: "grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm text-ui-text-muted max-w-md",

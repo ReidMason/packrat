@@ -7,6 +7,7 @@ use views::{
 
 mod api_base;
 mod api_client;
+mod draft_edits;
 mod photo;
 mod uploads;
 mod views;
@@ -52,6 +53,8 @@ fn App() -> Element {
     use_context_provider(|| auth_token);
     use_context_provider(|| active_tenant);
     use_context_provider(uploads::Uploads::new);
+    let edits = use_context_provider(draft_edits::DraftEdits::new);
+    use_hook(move || draft_edits::warn_before_losing(edits));
 
     rsx! {
         document::Title { "Packrat" }
@@ -70,6 +73,7 @@ fn AppShell() -> Element {
     let nav = use_navigator();
 
     let uploads = use_context::<uploads::Uploads>();
+    let edits = use_context::<draft_edits::DraftEdits>();
     // Following the route refreshes the count after every discard.
     let route = use_route::<Route>();
     let inbox_size = use_resource(use_reactive!(|route| async move {
@@ -88,6 +92,8 @@ fn AppShell() -> Element {
             let base = api_base();
             // Outlives this component, which unmounts on the redirect below.
             dioxus::core::spawn_forever(async move {
+                edits.settled().await;
+                edits.forget(&token);
                 if let Err(e) = api_client::logout(&base, &token).await {
                     dioxus::logger::tracing::warn!("could not revoke the session: {e}");
                 }
