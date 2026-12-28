@@ -166,13 +166,35 @@ pub struct SuggestedDetailsDto {
     pub is_container: Option<bool>,
 }
 
-/// `None` fields are left unchanged. A blank description clears it.
-#[derive(Debug, Default, Serialize)]
+/// What a model would change about an asset. Its tags are all missing from the asset.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct AssetImprovementsDto {
+    pub description: Option<String>,
+    pub tags: Vec<String>,
+}
+
+/// `None` fields are left unchanged. A blank description clears it. `add_tags` keeps the tags the
+/// asset has.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct UpdateAssetRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<Option<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub is_container: Option<bool>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub add_tags: Vec<String>,
+    pub expected: ExpectedAsset,
+}
+
+/// Values an asset must still have for an update to be saved. `None` fields are not checked.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ExpectedAsset {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<Option<i64>>,
 }
 
 /// What is known so far about an asset that needs a location.
@@ -809,5 +831,18 @@ pub async fn suggest_details(
     let url = format!("{}/api/tenants/{tenant_id}/suggestions", http_base(base));
     let resp = send(reqwest::Client::new().post(url).json(body), token).await?;
     let body: SuccessBody<SuggestedDetailsDto> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
+}
+
+/// Asks the host's model how to improve an asset, from its photo or its text. Saves nothing.
+pub async fn suggest_for_asset(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    token: Option<&str>,
+) -> Result<AssetImprovementsDto, String> {
+    let url = format!("{}/{id}/suggestions", tenant_assets_base(base, tenant_id));
+    let resp = send(reqwest::Client::new().post(url), token).await?;
+    let body: SuccessBody<AssetImprovementsDto> = resp.json().await.map_err(|e| e.to_string())?;
     Ok(body.data)
 }

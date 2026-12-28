@@ -1,5 +1,6 @@
 use dioxus::prelude::*;
 
+use super::improve_asset::ImproveAsset;
 use super::photo_image::PhotoImage;
 use super::recent_store::{self, RecentBrief};
 use crate::api_client::{self, AssetDto, SearchTagsRequest, TagDto, UpdateAssetRequest};
@@ -601,6 +602,16 @@ pub fn AssetDetail(tenant_id: i64, id: i64) -> Element {
                                 if deleted {
                                     dt { "Status" }
                                     dd { "Removed" }
+                                }
+                            }
+
+                            if can_edit() && !deleted {
+                                ImproveAsset {
+                                    key: "{asset_id}",
+                                    asset: asset.clone(),
+                                    on_change: move |_| {
+                                        refresh_gen.set(refresh_gen() + 1);
+                                    },
                                 }
                             }
 
