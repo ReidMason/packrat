@@ -80,6 +80,13 @@ impl DraftState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelProblem {
+    Unreachable,
+    Refused,
+}
+
 /// A draft in the inbox, without its photo.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct DraftDto {
@@ -91,9 +98,9 @@ pub struct DraftDto {
     /// Suggesting details failed, but the server will try again by itself.
     #[serde(default)]
     pub retrying: bool,
-    /// The last attempt failed because of how the host set up the model.
+    /// Why the model can't be used at the moment, which keeps every draft waiting.
     #[serde(default)]
-    pub model_refused: bool,
+    pub model_problem: Option<ModelProblem>,
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]

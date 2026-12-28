@@ -9,7 +9,7 @@ use packrat_application::{
 };
 use packrat_domain::asset::{AssetDescription, AssetId, AssetName};
 use packrat_domain::draft::{
-    Draft, DraftDetails, DraftEdits, DraftField, DraftId, DraftRevision, DraftState,
+    Draft, DraftDetails, DraftEdits, DraftField, DraftId, DraftRevision, DraftState, ModelProblem,
 };
 use packrat_domain::photo::{Photo, PhotoFormat, PhotoId};
 use packrat_domain::tag::TagName;
@@ -40,7 +40,7 @@ struct DraftRow {
     created: Timestamp,
     state: String,
     attempts: i32,
-    model_refused: bool,
+    model_problem: Option<String>,
     revision: i64,
     name: Option<String>,
     description: Option<String>,
@@ -62,6 +62,10 @@ impl TryFrom<DraftRow> for DraftWithAuthor {
             .collect::<Result<_, _>>()?;
         let state = DraftState::parse(&row.state)
             .ok_or_else(|| format!("unknown draft state {}", row.state))?;
+        let model_problem = row
+            .model_problem
+            .map(|p| ModelProblem::parse(&p).ok_or_else(|| format!("unknown model problem {p}")))
+            .transpose()?;
         Ok(Self {
             draft: Draft {
                 id: DraftId::from(row.id),
@@ -71,7 +75,7 @@ impl TryFrom<DraftRow> for DraftWithAuthor {
                 created: from_db(row.created),
                 state,
                 attempts: row.attempts.unsigned_abs(),
-                model_refused: row.model_refused,
+                model_problem,
                 revision: DraftRevision::from(row.revision),
                 details: DraftDetails {
                     name: row.name.map(AssetName::from),
@@ -104,7 +108,7 @@ async fn fetch_draft(
         DraftRow,
         r#"SELECT d.id, d.tenant_id, d.photo_id, d.added_by,
                   d.created AS "created: Timestamp", d.state, d.attempts,
-                  d.model_refused, d.revision, d.name, d.description, d.tags,
+                  d.model_problem, d.revision, d.name, d.description, d.tags,
                   d.is_container, d.location_id, d.edited_fields, u.email AS author
            FROM drafts d
            INNER JOIN users u ON u.id = d.added_by
@@ -244,7 +248,7 @@ impl DraftCommandPort for PostgresDrafts {
                )
                SELECT a.id, a.tenant_id, a.photo_id, a.added_by,
                       a.created AS "created: Timestamp", a.state, a.attempts,
-                      a.model_refused, a.revision, a.name, a.description, a.tags,
+                      a.model_problem, a.revision, a.name, a.description, a.tags,
                       a.is_container, a.location_id, a.edited_fields, u.email AS author
                FROM added a
                INNER JOIN users u ON u.id = a.added_by"#,
@@ -316,7 +320,7 @@ impl DraftCommandPort for PostgresDrafts {
         lock_draft(&mut tx, tenant_id, id).await?;
         sqlx::query!(
             "UPDATE drafts SET state = 'waiting', attempts = 0, next_attempt = NOW(),
-                               model_refused = FALSE
+                               model_problem = NULL
              WHERE id = $1 AND state = 'failed'",
             i64::from(id),
         )
@@ -330,7 +334,7 @@ impl DraftCommandPort for PostgresDrafts {
         // Locking in order keeps two of these from deadlocking.
         sqlx::query!(
             "UPDATE drafts SET state = 'waiting', attempts = 0, next_attempt = NOW(),
-                               model_refused = FALSE
+                               model_problem = NULL
              WHERE id IN (
                  SELECT id FROM drafts
                  WHERE tenant_id = $1 AND state = 'failed'
@@ -490,22 +494,29 @@ impl DraftQueuePort for PostgresDrafts {
             return Ok(());
         }
         if let Some(Draft { mut details, .. }) = found {
-            let uncounted = i32::from(outcome == DraftOutcome::Interrupted);
-            let (delay, model_refused) = match &outcome {
-                DraftOutcome::Ready(_) => (None, Some(false)),
-                DraftOutcome::Failed(failure) => (failure.retry_after, Some(failure.model_refused)),
-                DraftOutcome::Interrupted => (None, None),
+            let uncounted = matches!(
+                outcome,
+                DraftOutcome::Postponed(_) | DraftOutcome::Interrupted
+            );
+            let delay = match &outcome {
+                DraftOutcome::Failed(failure) => failure.retry_after,
+                _ => None,
+            };
+            let model_problem = match &outcome {
+                DraftOutcome::Postponed(problem) => Some(*problem),
+                DraftOutcome::Interrupted => draft.model_problem,
+                DraftOutcome::Ready(_) | DraftOutcome::Failed(_) => None,
             };
             sqlx::query!(
                 "UPDATE drafts
                  SET state = $1, attempts = attempts - $2,
                      next_attempt = COALESCE(NOW() + make_interval(secs => $3), next_attempt),
-                     model_refused = COALESCE($4, model_refused)
+                     model_problem = $4
                  WHERE id = $5",
                 outcome.state().as_str(),
-                uncounted,
+                i32::from(uncounted),
                 delay.map(|delay| delay.as_secs_f64()),
-                model_refused,
+                model_problem.map(ModelProblem::as_str),
                 i64::from(draft.id),
             )
             .execute(&mut *tx)
@@ -533,7 +544,7 @@ impl DraftQueryPort for PostgresDrafts {
             DraftRow,
             r#"SELECT d.id, d.tenant_id, d.photo_id, d.added_by,
                       d.created AS "created: Timestamp", d.state, d.attempts,
-                  d.model_refused, d.revision, d.name, d.description, d.tags,
+                  d.model_problem, d.revision, d.name, d.description, d.tags,
                       d.is_container, d.location_id, d.edited_fields, u.email AS author
                FROM drafts d
                INNER JOIN users u ON u.id = d.added_by
@@ -1379,46 +1390,37 @@ mod tests {
     fn retry_after(delay: Duration) -> DraftOutcome {
         DraftOutcome::Failed(DraftFailure {
             retry_after: Some(delay),
-            model_refused: false,
         })
     }
 
     fn given_up() -> DraftOutcome {
-        DraftOutcome::Failed(DraftFailure {
-            retry_after: None,
-            model_refused: false,
-        })
+        DraftOutcome::Failed(DraftFailure { retry_after: None })
     }
 
     #[sqlx::test]
-    async fn a_refusal_by_the_model_is_remembered_until_another_outcome(pool: PgPool) {
+    async fn a_postponed_draft_keeps_its_place_and_its_attempts(pool: PgPool) {
         let home = Home::new(pool).await;
-        let draft = home.waiting().await;
-        let refused = |retry_after| {
-            DraftOutcome::Failed(DraftFailure {
-                retry_after,
-                model_refused: true,
-            })
-        };
-        for (outcome, remembered) in [
-            (retry_after(Duration::ZERO), false),
-            (refused(Some(Duration::ZERO)), true),
-            (DraftOutcome::Interrupted, true),
-            (retry_after(Duration::ZERO), false),
-            (refused(None), true),
+        let first = home.waiting().await;
+        home.waiting().await;
+        let unreachable = Some(ModelProblem::Unreachable);
+        let refused = Some(ModelProblem::Refused);
+        for (outcome, problem, attempts) in [
+            (
+                DraftOutcome::Postponed(ModelProblem::Unreachable),
+                unreachable,
+                0,
+            ),
+            (DraftOutcome::Postponed(ModelProblem::Refused), refused, 0),
+            (DraftOutcome::Interrupted, refused, 0),
+            (given_up(), None, 1),
         ] {
             let claim = home.claim().await.unwrap();
+            assert_eq!(claim.draft.id, first.id);
             home.finish(&claim, outcome).await;
-            let found = home.drafts.get_draft(home.id, draft.id).await;
-            assert_eq!(found.unwrap().unwrap().draft.model_refused, remembered);
+            let found = home.drafts.get_draft(home.id, first.id).await;
+            let draft = found.unwrap().unwrap().draft;
+            assert_eq!((draft.model_problem, draft.attempts), (problem, attempts));
         }
-
-        home.drafts.retry_draft(home.id, draft.id).await.unwrap();
-
-        let claim = home.claim().await.unwrap();
-        assert!(!claim.draft.model_refused);
-        home.finish(&claim, toolbox()).await;
-        assert_eq!(home.state(draft.id).await, Some(DraftState::Ready));
     }
 
     fn toolbox() -> DraftOutcome {

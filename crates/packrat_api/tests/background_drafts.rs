@@ -406,46 +406,72 @@ fn wrong_key() -> DetailSuggestionError {
     DetailSuggestionError::Refused("it answered 401 for key sk-1".into())
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_model_that_refuses_packrat_is_reported_at_once_but_still_tried_again() {
-    let model = FakeModel::replying(Err(wrong_key()));
-    let client = Client::new(Some(model.clone())).await;
-    let id = client.draft().await;
-    assert_eq!(client.get(id).await["model_refused"], false);
-
-    assert!(client.app.process_next_draft().await);
-
-    let draft = client.get(id).await;
-    assert_eq!(draft["retrying"], true);
-    assert_eq!(draft["model_refused"], true);
-    assert!(!draft.to_string().contains("sk-1"));
-    tokio::time::advance(MINUTE).await;
-    model.reply(Err(outage()));
-    assert!(client.app.process_next_draft().await);
-    assert_eq!(client.get(id).await["model_refused"], false);
-
-    tokio::time::advance(5 * MINUTE).await;
-    model.reply(Err(wrong_key()));
-    assert!(client.app.process_next_draft().await);
-    assert_eq!(client.get(id).await["model_refused"], true);
-    tokio::time::advance(15 * MINUTE).await;
-    model.reply(Ok(toolbox()));
-    assert!(client.app.process_next_draft().await);
-    assert_eq!(client.get(id).await["model_refused"], false);
+fn switched_off() -> DetailSuggestionError {
+    DetailSuggestionError::Unreachable("10.0.0.5 did not answer".into())
 }
 
 #[tokio::test(start_paused = true)]
-async fn retrying_by_hand_gives_a_model_that_refused_packrat_a_fresh_start() {
-    let client = Client::new(Some(FakeModel::replying(Err(wrong_key())))).await;
+async fn drafts_wait_as_long_as_it_takes_for_the_model_to_be_usable() {
+    for (error, problem) in [(switched_off(), "unreachable"), (wrong_key(), "refused")] {
+        let model = FakeModel::replying(Err(error));
+        let client = Client::new(Some(model.clone())).await;
+        let id = client.draft().await;
+        client.draft().await;
+        let worker = tokio::spawn(client.app.run_worker());
+
+        tokio::time::sleep(7 * 24 * 60 * MINUTE).await;
+
+        assert_eq!(client.states().await, vec!["waiting"; 2]);
+        let draft = client.get(id).await;
+        assert_eq!(draft["model_problem"], problem);
+        assert_eq!(draft["retrying"], false);
+        assert!(!draft.to_string().contains("sk-1"));
+        assert!(!draft.to_string().contains("10.0.0.5"));
+
+        model.reply(Ok(toolbox()));
+        tokio::time::sleep(MINUTE).await;
+
+        assert_eq!(client.states().await, vec!["ready"; 2]);
+        assert_eq!(client.get(id).await["model_problem"], Value::Null);
+        client.app.stop_worker();
+        worker.await.unwrap();
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_model_that_is_down_is_asked_about_one_draft_at_a_time_and_not_too_often() {
+    let model = FakeModel::replying(Err(switched_off()));
+    let client = Client::new(Some(model.clone())).await;
+    for _ in 0..50 {
+        client.draft().await;
+    }
+    let worker = tokio::spawn(client.app.run_worker());
+
+    tokio::time::sleep(10 * MINUTE).await;
+
+    let asked = model.asked().len();
+    assert!((19..=21).contains(&asked), "asked {asked} times");
+    client.app.stop_worker();
+    worker.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_model_that_is_down_does_not_use_up_attempts_a_draft_has_left() {
+    let model = FakeModel::replying(Err(outage()));
+    let client = Client::new(Some(model.clone())).await;
     let id = client.draft().await;
+    assert!(client.app.process_next_draft().await);
+    tokio::time::advance(MINUTE).await;
+
+    model.reply(Err(switched_off()));
+    for _ in 0..10 {
+        assert!(client.app.process_next_draft().await);
+    }
+    model.reply(Err(outage()));
     use_up_attempts(&client).await;
-    let failed = client.get(id).await;
-    assert_eq!(failed["state"], "failed");
-    assert_eq!(failed["model_refused"], true);
 
-    client.retry(id).await;
-
-    assert_eq!(client.get(id).await["model_refused"], false);
+    assert_eq!(client.get(id).await["state"], "failed");
+    assert_eq!(model.asked().len(), 6 + 10);
 }
 
 /// Lets every automatic attempt at the waiting drafts go by.

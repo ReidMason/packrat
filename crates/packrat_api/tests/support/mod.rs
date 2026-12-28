@@ -11,7 +11,7 @@ use axum::body::Body;
 use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
 use axum::response::Response;
 use http_body_util::BodyExt;
-use packrat_api::{AppState, DraftWorker, build_app};
+use packrat_api::{AppState, DraftWorker, Progress, build_app};
 use packrat_application::*;
 use packrat_domain::PermissionSlug;
 use packrat_domain::aggregates::partial_asset::PartialAsset;
@@ -94,7 +94,7 @@ impl InMemory {
         if draft.state == DraftState::Failed {
             draft.state = DraftState::Waiting;
             draft.attempts = 0;
-            draft.model_refused = false;
+            draft.model_problem = None;
             self.due.lock().unwrap().insert(draft.id, Instant::now());
         }
     }
@@ -250,6 +250,7 @@ impl TestApp {
             .process_next(&mut self.stop.subscribe())
             .await
             .unwrap()
+            != Progress::NothingWaiting
     }
 
     /// Runs the worker as the server does, until [`Self::stop_worker`].
@@ -705,7 +706,7 @@ impl DraftCommandPort for InMemory {
             created: AssetTimestamp::now(),
             state,
             attempts: 0,
-            model_refused: false,
+            model_problem: None,
             revision: DraftRevision::FIRST,
             details,
         };
@@ -890,7 +891,7 @@ impl DraftQueuePort for InMemory {
             stored.state = outcome.state();
             match outcome {
                 DraftOutcome::Ready(suggested) => {
-                    stored.model_refused = false;
+                    stored.model_problem = None;
                     let before = stored.details.clone();
                     if let Some(suggested) = suggested {
                         stored.details.fill_unedited(suggested.into());
@@ -900,11 +901,15 @@ impl DraftQueuePort for InMemory {
                     }
                 }
                 DraftOutcome::Failed(failure) => {
-                    stored.model_refused = failure.model_refused;
+                    stored.model_problem = None;
                     if let Some(delay) = failure.retry_after {
                         let due = Instant::now() + delay;
                         self.due.lock().unwrap().insert(draft.id, due);
                     }
+                }
+                DraftOutcome::Postponed(problem) => {
+                    stored.model_problem = Some(problem);
+                    stored.attempts -= 1;
                 }
                 DraftOutcome::Interrupted => stored.attempts -= 1,
             }

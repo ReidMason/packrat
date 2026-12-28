@@ -1,4 +1,4 @@
-use packrat_domain::draft::Draft;
+use packrat_domain::draft::{Draft, ModelProblem};
 
 use super::get_draft_photo::{self, GetDraftPhotoError};
 use crate::ports::{
@@ -14,13 +14,18 @@ pub enum SuggestForDraftError {
 }
 
 impl SuggestForDraftError {
-    pub fn is_model_refusal(&self) -> bool {
-        matches!(
-            self,
-            Self::Suggest(SuggestDetailsError::Model(DetailSuggestionError::Refused(
-                _
-            )))
-        )
+    /// Why no draft can be filled in, or `None` if only this one failed.
+    pub fn model_problem(&self) -> Option<ModelProblem> {
+        let Self::Suggest(SuggestDetailsError::Model(err)) = self else {
+            return None;
+        };
+        match err {
+            DetailSuggestionError::Unreachable(_) => Some(ModelProblem::Unreachable),
+            DetailSuggestionError::Refused(_) => Some(ModelProblem::Refused),
+            DetailSuggestionError::TimedOut
+            | DetailSuggestionError::Unavailable(_)
+            | DetailSuggestionError::InvalidReply(_) => None,
+        }
     }
 }
 

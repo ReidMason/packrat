@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use packrat_domain::draft::{Draft, DraftState};
+use packrat_domain::draft::{Draft, DraftState, ModelProblem};
 
 use crate::ports::{DraftCommandError, SuggestedDetails};
 
@@ -11,6 +11,9 @@ pub enum DraftOutcome {
     /// Ready for review, with any details that were suggested.
     Ready(Option<SuggestedDetails>),
     Failed(DraftFailure),
+    /// The model could not be used at all, so the draft keeps its place in the queue. It does not
+    /// count as an attempt.
+    Postponed(ModelProblem),
     /// Stopped before there was a result, so the draft goes back in the queue. It does not count as
     /// an attempt.
     Interrupted,
@@ -20,8 +23,6 @@ pub enum DraftOutcome {
 pub struct DraftFailure {
     /// When the draft goes back in the queue, or `None` once only a person can retry it.
     pub retry_after: Option<Duration>,
-    /// The model server turned Packrat away, which only the host can fix.
-    pub model_refused: bool,
 }
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -41,7 +42,6 @@ impl DraftFailure {
         let failed_before = attempts.saturating_sub(1) as usize;
         Self {
             retry_after: RETRY_DELAYS.get(failed_before).copied(),
-            model_refused: false,
         }
     }
 }
@@ -51,7 +51,7 @@ impl DraftOutcome {
         match self {
             Self::Ready(_) => DraftState::Ready,
             Self::Failed(failure) if failure.retry_after.is_none() => DraftState::Failed,
-            Self::Failed(_) | Self::Interrupted => DraftState::Waiting,
+            Self::Failed(_) | Self::Postponed(_) | Self::Interrupted => DraftState::Waiting,
         }
     }
 }

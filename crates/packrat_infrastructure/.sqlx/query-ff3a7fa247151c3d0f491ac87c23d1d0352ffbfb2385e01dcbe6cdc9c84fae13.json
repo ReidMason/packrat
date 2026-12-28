@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT d.id, d.tenant_id, d.photo_id, d.added_by,\n                  d.created AS \"created: Timestamp\", d.state, d.attempts,\n                  d.model_refused, d.revision, d.name, d.description, d.tags,\n                  d.is_container, d.location_id, d.edited_fields, u.email AS author\n           FROM drafts d\n           INNER JOIN users u ON u.id = d.added_by\n           WHERE d.tenant_id = $1 AND d.id = $2",
+  "query": "SELECT d.id, d.tenant_id, d.photo_id, d.added_by,\n                      d.created AS \"created: Timestamp\", d.state, d.attempts,\n                  d.model_problem, d.revision, d.name, d.description, d.tags,\n                      d.is_container, d.location_id, d.edited_fields, u.email AS author\n               FROM drafts d\n               INNER JOIN users u ON u.id = d.added_by\n               WHERE d.tenant_id = $1\n               ORDER BY d.id",
   "describe": {
     "columns": [
       {
@@ -40,8 +40,8 @@
       },
       {
         "ordinal": 7,
-        "name": "model_refused",
-        "type_info": "Bool"
+        "name": "model_problem",
+        "type_info": "Text"
       },
       {
         "ordinal": 8,
@@ -86,7 +86,6 @@
     ],
     "parameters": {
       "Left": [
-        "Int8",
         "Int8"
       ]
     },
@@ -98,7 +97,7 @@
       false,
       false,
       false,
-      false,
+      true,
       false,
       true,
       true,
@@ -109,5 +108,5 @@
       false
     ]
   },
-  "hash": "5d4e579bf1b9b07c912bf682732c31b4a514de3da7bcb61a3b4f566d1d81b30e"
+  "hash": "ff3a7fa247151c3d0f491ac87c23d1d0352ffbfb2385e01dcbe6cdc9c84fae13"
 }

@@ -12,11 +12,21 @@ use tokio::task::JoinSet;
 use crate::state::AppState;
 
 const CHECK_QUEUE_EVERY: Duration = Duration::from_secs(1);
+const CHECK_MODEL_EVERY: Duration = Duration::from_secs(30);
 const RETRY_DATABASE_AFTER: Duration = Duration::from_secs(5);
 const RENEW_CLAIM_EVERY: Duration = Duration::from_secs(10);
 /// Allows for several failed renewals. The model's timeout does not matter here.
 const ABANDONED_AFTER: Duration = Duration::from_secs(60);
 const MAX_REFUSED_SAVES: u32 = 3;
+
+/// What the worker found to do.
+#[derive(Debug, PartialEq, Eq, Copy, Clone)]
+pub enum Progress {
+    NothingWaiting,
+    Processed,
+    /// The model can't be used, so there is no point in trying the next draft yet.
+    ModelDown,
+}
 
 /// Fills in waiting drafts in the background, one at a time.
 #[derive(Clone)]
@@ -43,8 +53,9 @@ impl DraftWorker {
     pub async fn run(self, mut stop: watch::Receiver<bool>) {
         while !*stop.borrow() {
             let pause = match self.process_next(&mut stop).await {
-                Ok(true) => continue,
-                Ok(false) => CHECK_QUEUE_EVERY,
+                Ok(Progress::Processed) => continue,
+                Ok(Progress::NothingWaiting) => CHECK_QUEUE_EVERY,
+                Ok(Progress::ModelDown) => CHECK_MODEL_EVERY,
                 Err(err) => {
                     tracing::error!(error = %err, "could not check for waiting drafts");
                     RETRY_DATABASE_AFTER
@@ -58,11 +69,11 @@ impl DraftWorker {
     }
 
     /// Processes the next waiting draft, or puts it back in the queue if `stop` becomes true. First
-    /// deals with a draft whose server disappeared. Returns whether there was either.
+    /// deals with a draft whose server disappeared.
     pub async fn process_next(
         &self,
         stop: &mut watch::Receiver<bool>,
-    ) -> Result<bool, DraftCommandError> {
+    ) -> Result<Progress, DraftCommandError> {
         if let Some(abandoned) = self.queue.take_over_claim(ABANDONED_AFTER).await? {
             let draft = &abandoned.draft;
             let outcome = DraftOutcome::Failed(DraftFailure::after(draft.attempts));
@@ -73,10 +84,10 @@ impl DraftWorker {
                 "a server disappeared while filling in a draft"
             );
             self.finish(&abandoned, outcome, stop).await?;
-            return Ok(true);
+            return Ok(Progress::Processed);
         }
         let Some(claim) = self.queue.claim_next_draft().await? else {
-            return Ok(false);
+            return Ok(Progress::NothingWaiting);
         };
         let outcome = tokio::select! {
             biased;
@@ -86,12 +97,16 @@ impl DraftWorker {
                     draft = i64::from(claim.draft.id),
                     "another server took over a draft, so its result is dropped"
                 );
-                return Ok(true);
+                return Ok(Progress::Processed);
             }
             outcome = self.suggest_apart(&claim.draft) => outcome,
         };
+        let progress = match outcome {
+            DraftOutcome::Postponed(_) => Progress::ModelDown,
+            _ => Progress::Processed,
+        };
         self.finish(&claim, outcome, stop).await?;
-        Ok(true)
+        Ok(progress)
     }
 
     /// Keeps renewing the claim, and ends only once it is lost.
@@ -165,10 +180,10 @@ impl DraftWorker {
         match suggested {
             Ok(details) => DraftOutcome::Ready(details),
             Err(err) => {
-                let outcome = DraftOutcome::Failed(DraftFailure {
-                    model_refused: err.is_model_refusal(),
-                    ..DraftFailure::after(draft.attempts)
-                });
+                let outcome = match err.model_problem() {
+                    Some(problem) => DraftOutcome::Postponed(problem),
+                    None => DraftOutcome::Failed(DraftFailure::after(draft.attempts)),
+                };
                 tracing::warn!(
                     draft = i64::from(draft.id),
                     attempt = draft.attempts,

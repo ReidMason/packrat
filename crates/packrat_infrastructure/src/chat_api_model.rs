@@ -16,6 +16,9 @@ const MAX_REPLY_BYTES: usize = 256 * 1024;
 /// Stops a small model that has started repeating itself. Thinking counts towards it too.
 const MAX_REPLY_TOKENS: u32 = 4096;
 
+/// Notices a sleeping computer long before the model's own timeout.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
 const INSTRUCTIONS: &str = "\
 You help catalogue the things people own. Describe the one thing shown in the photo, or described \
 by the name and description given. Reply with JSON only:
@@ -56,6 +59,7 @@ impl ChatApiModel {
         let client = Client::builder()
             .default_headers(headers)
             .timeout(settings.timeout)
+            .connect_timeout(CONNECT_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|err| format!("could not set up the model client: {err}"))?;
@@ -168,6 +172,9 @@ impl DetailSuggestionPort for ChatApiModel {
                 StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
                     DetailSuggestionError::Refused(answer)
                 }
+                StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE => {
+                    DetailSuggestionError::Unreachable(answer)
+                }
                 _ => DetailSuggestionError::Unavailable(answer),
             });
         }
@@ -206,14 +213,13 @@ fn invalid(reason: &str) -> DetailSuggestionError {
 }
 
 fn request_error(err: reqwest::Error) -> DetailSuggestionError {
-    if err.is_timeout() {
-        return DetailSuggestionError::TimedOut;
-    }
-    DetailSuggestionError::Unavailable(if err.is_connect() {
-        "could not connect".to_string()
+    if err.is_connect() {
+        DetailSuggestionError::Unreachable("could not connect".to_string())
+    } else if err.is_timeout() {
+        DetailSuggestionError::TimedOut
     } else {
-        err.without_url().to_string()
-    })
+        DetailSuggestionError::Unavailable(err.without_url().to_string())
+    }
 }
 
 fn chat_url(base_url: &str) -> Result<Url, String> {

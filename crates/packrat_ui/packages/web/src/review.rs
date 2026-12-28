@@ -23,6 +23,9 @@ pub fn is_ready(draft: &DraftDto) -> bool {
 /// How soon the draft may change by itself, or `None` if it won't.
 pub fn pace(draft: &DraftDto) -> Option<Pace> {
     match draft.state {
+        DraftState::Waiting | DraftState::Processing if draft.model_problem.is_some() => {
+            Some(Pace::Slow)
+        }
         DraftState::Waiting if draft.retrying => Some(Pace::Slow),
         DraftState::Waiting | DraftState::Processing => Some(Pace::Fast),
         DraftState::Ready | DraftState::Failed => None,
@@ -30,8 +33,10 @@ pub fn pace(draft: &DraftDto) -> Option<Pace> {
 }
 
 pub fn inbox_pace(rows: &[InboxRow]) -> Option<Pace> {
-    let unhandled = rows.iter().filter(|row| !row.handled);
-    unhandled.filter_map(|row| pace(&row.draft)).min()
+    let unhandled = || rows.iter().filter(|row| !row.handled);
+    let soonest = unhandled().filter_map(|row| pace(&row.draft)).min();
+    let model_down = unhandled().any(|row| row.draft.model_problem.is_some());
+    soonest.map(|pace| if model_down { Pace::Slow } else { pace })
 }
 
 /// A draft as the inbox shows it.
@@ -88,7 +93,7 @@ pub fn sample_draft(id: i64) -> DraftDto {
         created: String::new(),
         state: DraftState::Ready,
         retrying: false,
-        model_refused: false,
+        model_problem: None,
         name: None,
         description: None,
         tags: vec![],
@@ -102,6 +107,7 @@ pub fn sample_draft(id: i64) -> DraftDto {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api_client::ModelProblem;
 
     fn draft(id: i64, state: DraftState) -> DraftDto {
         DraftDto {
@@ -129,7 +135,7 @@ mod tests {
     }
 
     #[test]
-    fn polling_slows_down_only_when_every_unfinished_draft_waits_for_a_later_retry() {
+    fn polling_slows_down_when_nothing_can_change_soon() {
         let retrying = DraftDto {
             retrying: true,
             ..draft(1, DraftState::Waiting)
@@ -143,6 +149,13 @@ mod tests {
         assert_eq!(pace(&[&ready, &failed]), None);
         assert_eq!(pace(&[&retrying, &ready]), Some(Pace::Slow));
         assert_eq!(pace(&[&retrying, &processing]), Some(Pace::Fast));
+
+        let blocked = DraftDto {
+            model_problem: Some(ModelProblem::Unreachable),
+            ..draft(5, DraftState::Waiting)
+        };
+        let waiting = draft(6, DraftState::Waiting);
+        assert_eq!(pace(&[&blocked, &waiting]), Some(Pace::Slow));
 
         let shown = update_rows(&[], vec![processing]);
         assert_eq!(inbox_pace(&update_rows(&shown, vec![])), None);

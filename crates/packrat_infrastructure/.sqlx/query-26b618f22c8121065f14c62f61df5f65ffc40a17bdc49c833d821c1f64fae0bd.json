@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE drafts SET state = 'waiting', attempts = 0, next_attempt = NOW(),\n                               model_problem = NULL\n             WHERE id IN (\n                 SELECT id FROM drafts\n                 WHERE tenant_id = $1 AND state = 'failed'\n                 ORDER BY id\n                 FOR UPDATE\n             )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "26b618f22c8121065f14c62f61df5f65ffc40a17bdc49c833d821c1f64fae0bd"
+}

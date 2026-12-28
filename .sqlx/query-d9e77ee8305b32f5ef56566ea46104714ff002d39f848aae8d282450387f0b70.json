@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE drafts SET state = 'waiting', attempts = 0, next_attempt = NOW(),\n                               model_problem = NULL\n             WHERE id = $1 AND state = 'failed'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d9e77ee8305b32f5ef56566ea46104714ff002d39f848aae8d282450387f0b70"
+}

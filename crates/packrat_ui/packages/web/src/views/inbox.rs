@@ -6,7 +6,7 @@ use super::recent_store::{remember_recent, RecentBrief};
 use super::tag_picker::{find, NewBadge};
 use crate::api_client::{
     self, AssetDto, DraftApproval, DraftDto, DraftError, DraftLocationDto, DraftState,
-    LocatedDraftDto, SearchTagsRequest, TagDto,
+    LocatedDraftDto, ModelProblem, SearchTagsRequest, TagDto,
 };
 use crate::draft_edits::{DraftEdits, SaveState, SaveTo};
 use crate::permissions::CanEditAssets;
@@ -113,9 +113,7 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                     let any_failed = unhandled
                         .iter()
                         .any(|row| row.draft.state == DraftState::Failed);
-                    let model_refused = unhandled
-                        .iter()
-                        .any(|row| row.draft.model_refused && !is_ready(&row.draft));
+                    let model_problem = unhandled.iter().find_map(|row| row.draft.model_problem);
                     rsx! {
                         section {
                             class: "space-y-3",
@@ -132,10 +130,18 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                                     RetryFailed { tenant_id: tenant_id(), on_retried: move |_| polled.restart() }
                                 }
                             }
-                            if model_refused {
-                                p { role: "status", class: "text-sm text-ui-error",
-                                    "The model isn't working, so some drafts can't be filled in. Ask whoever hosts Packrat to check its model settings. You can fill the drafts in yourself in the meantime."
-                                }
+                            match model_problem {
+                                Some(ModelProblem::Unreachable) => rsx! {
+                                    p { role: "status", class: "text-sm text-ui-text-muted",
+                                        "The model is offline. Waiting drafts will be filled in once it's back, or you can fill them in yourself."
+                                    }
+                                },
+                                Some(ModelProblem::Refused) => rsx! {
+                                    p { role: "status", class: "text-sm text-ui-error",
+                                        "The model isn't working. Ask whoever hosts Packrat to check its model settings. Waiting drafts will be filled in once it works, or you can fill them in yourself."
+                                    }
+                                },
+                                None => rsx! {},
                             }
                             if let Some(Err(e)) = &*context.read() {
                                 p { role: "alert", class: "text-sm text-ui-error",
@@ -392,7 +398,10 @@ fn DraftRow(
                 } else if handled {
                     p { class: "text-sm text-ui-text-muted", "Already handled" }
                 } else {
-                    StateBadge { state: draft.state, retrying: draft.retrying }
+                    StateBadge {
+                        state: if draft.model_problem.is_some() { DraftState::Waiting } else { draft.state },
+                        retrying: draft.retrying && draft.model_problem.is_none(),
+                    }
                 }
             }
         }

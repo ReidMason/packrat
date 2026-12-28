@@ -130,7 +130,7 @@ impl Client {
             "state",
             "retrying",
             "revision",
-            "model_refused",
+            "model_problem",
         ] {
             details.as_object_mut().unwrap().remove(key);
         }

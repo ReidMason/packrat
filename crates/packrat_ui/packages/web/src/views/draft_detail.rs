@@ -4,7 +4,9 @@ use super::location_picker::{LocationChoice, LocationPicker};
 use super::photo_image::PhotoImage;
 use super::recent_store::{remember_recent, RecentBrief};
 use super::tag_picker::{unfinished_tag, TagPicker};
-use crate::api_client::{self, DraftApproval, DraftChanges, DraftDto, DraftError, DraftState};
+use crate::api_client::{
+    self, DraftApproval, DraftChanges, DraftDto, DraftError, DraftState, ModelProblem,
+};
 use crate::draft_edits::{DraftEdits, SaveState, SaveTo};
 use crate::polling::{use_polled, Polled};
 use crate::{review, Route};
@@ -103,8 +105,15 @@ fn SuggestionStatus(draft: DraftDto, on_retried: EventHandler<()>) -> Element {
         SaveState::Failed(DraftError::AlreadyHandled(_))
     );
     let message = match draft.state {
-        DraftState::Waiting if draft.retrying && draft.model_refused => {
-            "The model isn't working, so details could not be suggested. Ask whoever hosts Packrat to check its model settings. Packrat will keep trying, and you can fill it in yourself in the meantime."
+        DraftState::Waiting | DraftState::Processing
+            if draft.model_problem == Some(ModelProblem::Unreachable) =>
+        {
+            "The model is offline. This draft will be filled in once it's back, or you can fill it in yourself."
+        }
+        DraftState::Waiting | DraftState::Processing
+            if draft.model_problem == Some(ModelProblem::Refused) =>
+        {
+            "The model isn't working. Ask whoever hosts Packrat to check its model settings. This draft will be filled in once it works, or you can fill it in yourself."
         }
         DraftState::Waiting if draft.retrying => {
             "Details could not be suggested yet. Packrat will try again later. You can fill it in yourself in the meantime."
@@ -114,9 +123,6 @@ fn SuggestionStatus(draft: DraftDto, on_retried: EventHandler<()>) -> Element {
         }
         DraftState::Processing => {
             "Getting suggested details. Anything you fill in yourself is kept."
-        }
-        DraftState::Failed if draft.model_refused => {
-            "The model isn't working, so details could not be suggested. Fill them in yourself, or ask whoever hosts Packrat to check its model settings and then try again."
         }
         DraftState::Failed => "Details could not be suggested. Fill them in yourself, or try again.",
         DraftState::Ready => "",

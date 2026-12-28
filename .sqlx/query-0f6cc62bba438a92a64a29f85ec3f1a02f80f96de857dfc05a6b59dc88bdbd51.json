@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT d.id, d.tenant_id, d.photo_id, d.added_by,\n                      d.created AS \"created: Timestamp\", d.state, d.attempts,\n                  d.model_refused, d.revision, d.name, d.description, d.tags,\n                      d.is_container, d.location_id, d.edited_fields, u.email AS author\n               FROM drafts d\n               INNER JOIN users u ON u.id = d.added_by\n               WHERE d.tenant_id = $1\n               ORDER BY d.id",
+  "query": "WITH added AS (\n                   INSERT INTO drafts (tenant_id, photo_id, added_by, name, description, tags,\n                                       is_container, location_id, edited_fields, state)\n                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)\n                   RETURNING *\n               )\n               SELECT a.id, a.tenant_id, a.photo_id, a.added_by,\n                      a.created AS \"created: Timestamp\", a.state, a.attempts,\n                      a.model_problem, a.revision, a.name, a.description, a.tags,\n                      a.is_container, a.location_id, a.edited_fields, u.email AS author\n               FROM added a\n               INNER JOIN users u ON u.id = a.added_by",
   "describe": {
     "columns": [
       {
@@ -40,8 +40,8 @@
       },
       {
         "ordinal": 7,
-        "name": "model_refused",
-        "type_info": "Bool"
+        "name": "model_problem",
+        "type_info": "Text"
       },
       {
         "ordinal": 8,
@@ -86,7 +86,16 @@
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Int8",
+        "Int8",
+        "Int8",
+        "Text",
+        "Text",
+        "TextArray",
+        "Bool",
+        "Int8",
+        "TextArray",
+        "Text"
       ]
     },
     "nullable": [
@@ -97,7 +106,7 @@
       false,
       false,
       false,
-      false,
+      true,
       false,
       true,
       true,
@@ -108,5 +117,5 @@
       false
     ]
   },
-  "hash": "3f52f7cf5a6654ca1ff8ea5ed5751a5b5a940ac4cd1734233163f3a7fbe9e0eb"
+  "hash": "0f6cc62bba438a92a64a29f85ec3f1a02f80f96de857dfc05a6b59dc88bdbd51"
 }

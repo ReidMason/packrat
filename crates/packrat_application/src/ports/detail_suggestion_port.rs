@@ -159,6 +159,8 @@ fn single_line(text: &str, max_chars: usize) -> Option<String> {
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum DetailSuggestionError {
     TimedOut,
+    /// The model server is switched off, asleep or not ready yet.
+    Unreachable(String),
     Unavailable(String),
     /// The model server turned Packrat away, which only the host can fix.
     Refused(String),
@@ -169,6 +171,7 @@ impl std::fmt::Display for DetailSuggestionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::TimedOut => write!(f, "the model took too long"),
+            Self::Unreachable(msg) => write!(f, "the model server can't be reached: {msg}"),
             Self::Unavailable(msg) => write!(f, "the model is unavailable: {msg}"),
             Self::Refused(msg) => write!(f, "the model server refused the request: {msg}"),
             Self::InvalidReply(msg) => write!(f, "the model sent an unusable reply: {msg}"),

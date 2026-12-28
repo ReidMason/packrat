@@ -37,7 +37,9 @@ To use a model server you already run, leave out `COMPOSE_PROFILES` and set the 
 
 Photos added to the inbox are filled in by the model in the background, one at a time across the whole server. Drafts can be edited, approved or discarded without waiting for it.
 
-If that fails, Packrat tries again after 1, 5, 15, 60 and 240 minutes, so an outage of a few hours needs no attention. After that the draft is marked failed, and people can retry it, or every failed draft in the inbox at once. The server log says what went wrong. If the model server answers 401, 403 or 404, the inbox tells people right away to ask you to check the settings, and Packrat keeps trying on the same schedule. A draft that was being filled in when a server crashed goes back in the queue about a minute after a server is running again, which counts as one attempt.
+The model server does not have to run all the time. While Packrat can't reach it, drafts wait in the inbox for as long as it takes. Packrat checks every 30 seconds and carries on once the server is back. It does the same if the server answers 401, 403 or 404, and the inbox asks people to have you check the settings.
+
+If the model is running but takes too long, or its answer can't be used, Packrat tries that draft again after 1, 5, 15, 60 and 240 minutes. After that the draft is marked failed, and people can retry it, or every failed draft in the inbox at once. The server log says what went wrong. A draft that was being filled in when a server crashed goes back in the queue about a minute after a server is running again, which counts as one attempt.
 
 Models are stored in `./data/ollama`. There is no recommended model yet; [#80](https://github.com/ReidMason/packrat/issues/80) will compare some.
 

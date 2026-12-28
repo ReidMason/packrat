@@ -284,27 +284,32 @@ async fn error_responses_are_reported_without_their_body_or_the_key() {
 }
 
 #[tokio::test]
-async fn only_answers_that_the_host_must_act_on_count_as_a_refusal() {
-    for (status, refused) in [
-        (StatusCode::UNAUTHORIZED, true),
-        (StatusCode::FORBIDDEN, true),
-        (StatusCode::NOT_FOUND, true),
-        (StatusCode::TOO_MANY_REQUESTS, false),
-        (StatusCode::INTERNAL_SERVER_ERROR, false),
-    ] {
+async fn answers_tell_a_model_that_cannot_be_used_from_a_failed_request() {
+    type Kind = fn(String) -> DetailSuggestionError;
+    let kinds: [(StatusCode, Kind); 7] = [
+        (StatusCode::UNAUTHORIZED, DetailSuggestionError::Refused),
+        (StatusCode::FORBIDDEN, DetailSuggestionError::Refused),
+        (StatusCode::NOT_FOUND, DetailSuggestionError::Refused),
+        (StatusCode::BAD_GATEWAY, DetailSuggestionError::Unreachable),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            DetailSuggestionError::Unreachable,
+        ),
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            DetailSuggestionError::Unavailable,
+        ),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            DetailSuggestionError::Unavailable,
+        ),
+    ];
+    for (status, kind) in kinds {
         let stub = Stub::answering(move || status).await;
 
         let error = suggest(&stub.model()).await.unwrap_err();
 
-        let expected = format!("it answered {status}");
-        assert_eq!(
-            error,
-            if refused {
-                DetailSuggestionError::Refused(expected)
-            } else {
-                DetailSuggestionError::Unavailable(expected)
-            }
-        );
+        assert_eq!(error, kind(format!("it answered {status}")));
     }
 }
 
@@ -327,7 +332,7 @@ async fn redirects_are_not_followed() {
 }
 
 #[tokio::test]
-async fn an_unreachable_server_is_unavailable() {
+async fn a_server_that_is_switched_off_is_unreachable() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
     drop(listener);
@@ -342,7 +347,7 @@ async fn an_unreachable_server_is_unavailable() {
         .await
         .unwrap_err();
 
-    assert!(matches!(error, DetailSuggestionError::Unavailable(_)));
+    assert!(matches!(error, DetailSuggestionError::Unreachable(_)));
 }
 
 #[test]

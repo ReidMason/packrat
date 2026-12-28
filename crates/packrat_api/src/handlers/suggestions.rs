@@ -25,7 +25,7 @@ fn suggestion_error(err: SuggestDetailsError) -> ApiError {
             StatusCode::GATEWAY_TIMEOUT,
             "the model took too long to reply; try again or carry on without it",
         ),
-        DetailSuggestionError::Unavailable(_) => (
+        DetailSuggestionError::Unreachable(_) | DetailSuggestionError::Unavailable(_) => (
             StatusCode::BAD_GATEWAY,
             "the model could not be used; try again or carry on without it",
         ),

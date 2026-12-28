@@ -1,5 +1,5 @@
 use packrat_application::{DraftLocation, DraftWithAuthor};
-use packrat_domain::draft::DraftId;
+use packrat_domain::draft::{DraftId, ModelProblem};
 use serde::{Deserialize, Serialize};
 
 use super::assets::present;
@@ -51,8 +51,8 @@ pub struct DraftDto {
     pub state: &'static str,
     /// Suggesting details failed, but will be tried again without anyone asking.
     pub retrying: bool,
-    /// The last attempt failed because of how the host set up the model.
-    pub model_refused: bool,
+    /// Why the model can't be used at the moment: `unreachable` or `refused`.
+    pub model_problem: Option<&'static str>,
     pub name: Option<String>,
     pub description: Option<String>,
     pub tags: Vec<String>,
@@ -74,7 +74,7 @@ impl From<DraftWithAuthor> for DraftDto {
             created: draft.created.to_string(),
             state: draft.state.as_str(),
             retrying,
-            model_refused: draft.model_refused,
+            model_problem: draft.model_problem.map(ModelProblem::as_str),
             name: details.name.map(String::from),
             description: details.description.map(String::from),
             tags: details.tags.into_iter().map(String::from).collect(),
