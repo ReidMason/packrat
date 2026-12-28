@@ -162,10 +162,10 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Toolbox\",\n  \"description\": \"Red metal, two trays\",\n  \"parent_id\": null\n}"
+              "raw": "{\n  \"name\": \"Toolbox\",\n  \"description\": \"Red metal, two trays\",\n  \"parent_id\": null,\n  \"is_container\": true\n}"
             },
             "url": "{{base_url}}/api/tenants/{{tenant_id}}/assets",
-            "description": "Requires `Authorization: Bearer <token>`. Creates a root asset when `parent_id` is null. Set `parent_id` to an existing asset id in the same tenant to nest. `description` is optional; blank text is stored as null. **403** if the user lacks `assets.write` (or parent) for this tenant."
+            "description": "Requires `Authorization: Bearer <token>`. Creates a root asset when `parent_id` is null. Set `parent_id` to a container in the same tenant to nest; 409 if that asset is not a container. `is_container` defaults to false. `description` is optional; blank text is stored as null. **403** if the user lacks `assets.write` (or parent) for this tenant."
           },
           "response": []
         },
@@ -201,10 +201,10 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Tool chest\",\n  \"description\": \"Red metal, three trays\",\n  \"parent_id\": null\n}"
+              "raw": "{\n  \"name\": \"Tool chest\",\n  \"description\": \"Red metal, three trays\",\n  \"parent_id\": null,\n  \"is_container\": true\n}"
             },
             "url": "{{base_url}}/api/tenants/{{tenant_id}}/assets/1",
-            "description": "Requires `Authorization: Bearer <token>`. Renames, describes and/or moves an asset. Omitted fields are unchanged; a null `parent_id` moves it to the top level, and a null or blank `description` clears it. 204 on success. 400 if the name is blank or the parent can't be used. 404 if not found. 409 if the parent is the asset itself or one of its descendants. **403** if the user lacks `assets.write` (or parent) for this tenant."
+            "description": "Requires `Authorization: Bearer <token>`. Renames, describes and/or moves an asset. Omitted fields are unchanged; a null `parent_id` moves it to the top level, and a null or blank `description` clears it. 204 on success. 400 if the name is blank or the parent can't be used. 404 if not found. 409 if the parent is not a container, or is the asset itself or one of its descendants, or if `is_container` is set to false while the asset still holds others. **403** if the user lacks `assets.write` (or parent) for this tenant."
           },
           "response": []
         },

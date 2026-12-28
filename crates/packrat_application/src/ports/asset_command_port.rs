@@ -11,6 +11,8 @@ pub enum AssetCommandError {
     ParentNotFound,
     ParentInAnotherTenant,
     ParentInsideAsset,
+    ParentNotAContainer,
+    ContainerNotEmpty,
     HasChildren,
     Persist(String),
 }
@@ -23,6 +25,10 @@ impl std::fmt::Display for AssetCommandError {
             Self::ParentInAnotherTenant => write!(f, "parent asset belongs to another tenant"),
             Self::ParentInsideAsset => {
                 write!(f, "an asset can't be moved under itself or its descendants")
+            }
+            Self::ParentNotAContainer => write!(f, "only a container can hold other assets"),
+            Self::ContainerNotEmpty => {
+                write!(f, "a container that still holds assets can't be unmarked")
             }
             Self::HasChildren => write!(f, "asset has active children"),
             Self::Persist(msg) => write!(f, "{msg}"),

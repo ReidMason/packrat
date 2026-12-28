@@ -24,7 +24,7 @@ impl Client {
     }
 
     async fn create_asset(&self, tenant: &str, parent_id: Option<i64>) -> (StatusCode, Value) {
-        let body = json!({ "name": "Toolbox", "parent_id": parent_id });
+        let body = json!({ "name": "Toolbox", "parent_id": parent_id, "is_container": true });
         self.send(Method::POST, format!("{tenant}/assets"), body)
             .await
     }

@@ -38,7 +38,10 @@ impl Client {
 #[tokio::test]
 async fn a_description_is_returned_wherever_the_asset_is() {
     let client = Client::new();
-    let garage = client.create(json!({ "name": "Garage" })).await["id"].clone();
+    let garage = client
+        .create(json!({ "name": "Garage", "is_container": true }))
+        .await["id"]
+        .clone();
     let drill = client
         .create(json!({
             "name": "Drill",
@@ -75,7 +78,10 @@ async fn an_asset_without_a_description_has_none() {
 #[tokio::test]
 async fn a_description_can_be_changed_and_cleared_alone() {
     let client = Client::new();
-    let garage = client.create(json!({ "name": "Garage" })).await["id"].clone();
+    let garage = client
+        .create(json!({ "name": "Garage", "is_container": true }))
+        .await["id"]
+        .clone();
     let drill = client
         .create(json!({ "name": "Drill", "description": "Corded", "parent_id": garage }))
         .await;
@@ -100,7 +106,10 @@ async fn a_description_can_be_changed_and_cleared_alone() {
 #[tokio::test]
 async fn changing_other_fields_keeps_the_description() {
     let client = Client::new();
-    let garage = client.create(json!({ "name": "Garage" })).await["id"].clone();
+    let garage = client
+        .create(json!({ "name": "Garage", "is_container": true }))
+        .await["id"]
+        .clone();
     let drill = client
         .create(json!({ "name": "Drill", "description": "Corded" }))
         .await;

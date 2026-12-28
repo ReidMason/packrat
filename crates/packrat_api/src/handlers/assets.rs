@@ -28,9 +28,10 @@ fn command_error(err: AssetCommandError) -> ApiError {
         AssetCommandError::ParentNotFound | AssetCommandError::ParentInAnotherTenant => {
             StatusCode::BAD_REQUEST
         }
-        AssetCommandError::ParentInsideAsset | AssetCommandError::HasChildren => {
-            StatusCode::CONFLICT
-        }
+        AssetCommandError::ParentInsideAsset
+        | AssetCommandError::ParentNotAContainer
+        | AssetCommandError::ContainerNotEmpty
+        | AssetCommandError::HasChildren => StatusCode::CONFLICT,
         AssetCommandError::Persist(_) => return internal_error(err),
     };
     api_error(status, err.to_string())
@@ -127,6 +128,7 @@ pub async fn create_asset_handler(
             name: AssetName::from(body.name),
             description: parse_description(body.description),
             parent: body.parent_id.map(AssetId::from),
+            is_container: body.is_container,
         },
     )
     .await
@@ -170,6 +172,7 @@ pub async fn update_asset_handler(
         name: body.name.map(AssetName::from),
         description: body.description.map(parse_description),
         parent: body.parent_id.map(|parent| parent.map(AssetId::from)),
+        is_container: body.is_container,
     };
     update_asset(
         state.command.as_ref(),
