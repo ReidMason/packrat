@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use packrat_api::{
-    AppState, DraftWorker, ModelVars, build_app, parse_flag, parse_model, parse_origins,
+    AppState, ModelVars, QueueWorker, build_app, parse_flag, parse_model, parse_origins,
 };
 use packrat_application::DetailSuggestionPort;
 use packrat_infrastructure::{
@@ -112,7 +112,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         tag_query: tags,
         draft_command: drafts.clone(),
         draft_query: drafts.clone(),
-        draft_queue: drafts.clone(),
+        queue: drafts.clone(),
         photo_query: drafts,
         password_hasher: Arc::new(BlockingPasswordHasher::new(
             std::thread::available_parallelism().map_or(1, usize::from),
@@ -122,7 +122,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     };
 
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-    let worker = tokio::spawn(DraftWorker::new(&state).run(stop_rx));
+    let worker = tokio::spawn(QueueWorker::new(&state).run(stop_rx));
 
     let app = build_app(state, static_ui, cors_origins);
 

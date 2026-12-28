@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use packrat_application::{
-    DetailSuggestionPort, DraftClaim, DraftCommandError, DraftFailure, DraftOutcome,
-    DraftQueryPort, DraftQueuePort, PhotoQueryPort, TagQueryPort, suggest_for_draft,
+    DetailSuggestionPort, DraftCommandError, DraftQueryPort, FailedAttempt, PhotoQueryPort,
+    QueueClaim, QueueEntry, QueueOutcome, QueuePort, TagQueryPort, suggest_for_draft,
 };
 use packrat_domain::draft::Draft;
 use tokio::sync::watch;
@@ -24,24 +24,24 @@ const MAX_REFUSED_SAVES: u32 = 3;
 pub enum Progress {
     NothingWaiting,
     Processed,
-    /// The model can't be used, so there is no point in trying the next draft yet.
+    /// The model can't be used, so there is no point in trying the next entry yet.
     ModelDown,
 }
 
-/// Fills in waiting drafts in the background, one at a time.
+/// Processes waiting queue entries in the background, one at a time.
 #[derive(Clone)]
-pub struct DraftWorker {
-    queue: Arc<dyn DraftQueuePort>,
+pub struct QueueWorker {
+    queue: Arc<dyn QueuePort>,
     drafts: Arc<dyn DraftQueryPort>,
     photos: Arc<dyn PhotoQueryPort>,
     tags: Arc<dyn TagQueryPort>,
     model: Option<Arc<dyn DetailSuggestionPort>>,
 }
 
-impl DraftWorker {
+impl QueueWorker {
     pub fn new(state: &AppState) -> Self {
         Self {
-            queue: state.draft_queue.clone(),
+            queue: state.queue.clone(),
             drafts: state.draft_query.clone(),
             photos: state.photo_query.clone(),
             tags: state.tag_query.clone(),
@@ -49,7 +49,7 @@ impl DraftWorker {
         }
     }
 
-    /// Processes drafts until `stop` becomes true.
+    /// Processes entries until `stop` becomes true.
     pub async fn run(self, mut stop: watch::Receiver<bool>) {
         while !*stop.borrow() {
             let pause = match self.process_next(&mut stop).await {
@@ -57,7 +57,7 @@ impl DraftWorker {
                 Ok(Progress::NothingWaiting) => CHECK_QUEUE_EVERY,
                 Ok(Progress::ModelDown) => CHECK_MODEL_EVERY,
                 Err(err) => {
-                    tracing::error!(error = %err, "could not check for waiting drafts");
+                    tracing::error!(error = %err, "could not check the queue");
                     RETRY_DATABASE_AFTER
                 }
             };
@@ -68,41 +68,43 @@ impl DraftWorker {
         }
     }
 
-    /// Processes the next waiting draft, or puts it back in the queue if `stop` becomes true. First
-    /// deals with a draft whose server disappeared.
+    /// Processes the next waiting entry, or puts it back in the queue if `stop` becomes true. First
+    /// deals with an entry whose server disappeared.
     pub async fn process_next(
         &self,
         stop: &mut watch::Receiver<bool>,
     ) -> Result<Progress, DraftCommandError> {
         if let Some(abandoned) = self.queue.take_over_claim(ABANDONED_AFTER).await? {
-            let draft = &abandoned.draft;
-            let outcome = DraftOutcome::Failed(DraftFailure::after(draft.attempts));
+            let entry = &abandoned.entry;
+            let outcome = QueueOutcome::Failed(FailedAttempt::after(entry.attempts()));
             tracing::warn!(
-                draft = i64::from(draft.id),
-                attempt = draft.attempts,
+                kind = entry.kind().as_str(),
+                id = entry.id(),
+                attempt = entry.attempts(),
                 next = ?outcome,
-                "a server disappeared while filling in a draft"
+                "a server disappeared while processing a queue entry"
             );
             self.finish(&abandoned, outcome, stop).await?;
             return Ok(Progress::Processed);
         }
-        let Some(claim) = self.queue.claim_next_draft().await? else {
+        let Some(claim) = self.queue.claim_next().await? else {
             return Ok(Progress::NothingWaiting);
         };
         let outcome = tokio::select! {
             biased;
-            () = stopped(stop) => DraftOutcome::Interrupted,
+            () = stopped(stop) => QueueOutcome::Interrupted,
             () = self.lost(&claim) => {
                 tracing::warn!(
-                    draft = i64::from(claim.draft.id),
-                    "another server took over a draft, so its result is dropped"
+                    kind = claim.entry.kind().as_str(),
+                    id = claim.entry.id(),
+                    "another server took over a queue entry, so its result is dropped"
                 );
                 return Ok(Progress::Processed);
             }
-            outcome = self.suggest_apart(&claim.draft) => outcome,
+            outcome = self.process_apart(&claim.entry) => outcome,
         };
         let progress = match outcome {
-            DraftOutcome::Postponed(_) => Progress::ModelDown,
+            QueueOutcome::Postponed(_) => Progress::ModelDown,
             _ => Progress::Processed,
         };
         self.finish(&claim, outcome, stop).await?;
@@ -110,44 +112,59 @@ impl DraftWorker {
     }
 
     /// Keeps renewing the claim, and ends only once it is lost.
-    async fn lost(&self, claim: &DraftClaim) {
+    async fn lost(&self, claim: &QueueClaim) {
         loop {
             tokio::time::sleep(RENEW_CLAIM_EVERY).await;
             match self.queue.renew_claim(claim).await {
                 Ok(true) => {}
                 Ok(false) => return,
                 Err(err) => {
-                    tracing::error!(error = %err, "could not renew the claim on a draft");
+                    tracing::error!(error = %err, "could not renew the claim on a queue entry");
                 }
             }
         }
     }
 
     /// Runs in its own task, so a panic is one more failure instead of the end of the worker.
-    async fn suggest_apart(&self, draft: &Draft) -> DraftOutcome {
+    async fn process_apart(&self, entry: &QueueEntry) -> QueueOutcome {
         let mut task = JoinSet::new();
-        let (worker, own_draft) = (self.clone(), draft.clone());
-        task.spawn(async move { worker.suggest(&own_draft).await });
+        let (worker, own_entry) = (self.clone(), entry.clone());
+        task.spawn(async move { worker.process(&own_entry).await });
         match task.join_next().await {
             Some(Ok(outcome)) => outcome,
             _ => {
-                tracing::error!(draft = i64::from(draft.id), "filling in a draft panicked");
-                DraftOutcome::Failed(DraftFailure::after(draft.attempts))
+                tracing::error!(
+                    kind = entry.kind().as_str(),
+                    id = entry.id(),
+                    "processing a queue entry panicked"
+                );
+                QueueOutcome::Failed(FailedAttempt::after(entry.attempts()))
             }
         }
     }
 
+    async fn process(&self, entry: &QueueEntry) -> QueueOutcome {
+        match entry {
+            QueueEntry::Draft(draft) => self.suggest(draft).await,
+        }
+    }
+
     /// Saves the outcome, however long the database is down. A result that is refused while the
-    /// database is up counts as a failure, as it would hold up every other draft.
+    /// database is up counts as a failure, as it would hold up every other entry.
     async fn finish(
         &self,
-        claim: &DraftClaim,
-        mut outcome: DraftOutcome,
+        claim: &QueueClaim,
+        mut outcome: QueueOutcome,
         stop: &mut watch::Receiver<bool>,
     ) -> Result<(), DraftCommandError> {
         let mut refused = 0;
-        while let Err(err) = self.queue.finish_draft(claim, outcome.clone()).await {
-            tracing::error!(draft = i64::from(claim.draft.id), error = %err, "could not save a draft's result");
+        while let Err(err) = self.queue.finish(claim, outcome.clone()).await {
+            tracing::error!(
+                kind = claim.entry.kind().as_str(),
+                id = claim.entry.id(),
+                error = %err,
+                "could not save the result for a queue entry"
+            );
             tokio::select! {
                 biased;
                 () = stopped(stop) => return Err(err),
@@ -159,15 +176,15 @@ impl DraftWorker {
                 Err(_) => {}
             }
             if refused == MAX_REFUSED_SAVES {
-                outcome = DraftOutcome::Failed(DraftFailure::after(claim.draft.attempts));
+                outcome = QueueOutcome::Failed(FailedAttempt::after(claim.entry.attempts()));
             }
         }
         Ok(())
     }
 
-    async fn suggest(&self, draft: &Draft) -> DraftOutcome {
+    async fn suggest(&self, draft: &Draft) -> QueueOutcome {
         let Some(model) = &self.model else {
-            return DraftOutcome::Ready(None);
+            return QueueOutcome::DraftReady(None);
         };
         let suggested = suggest_for_draft(
             model.as_ref(),
@@ -178,11 +195,11 @@ impl DraftWorker {
         )
         .await;
         match suggested {
-            Ok(details) => DraftOutcome::Ready(details),
+            Ok(details) => QueueOutcome::DraftReady(details),
             Err(err) => {
                 let outcome = match err.model_problem() {
-                    Some(problem) => DraftOutcome::Postponed(problem),
-                    None => DraftOutcome::Failed(DraftFailure::after(draft.attempts)),
+                    Some(problem) => QueueOutcome::Postponed(problem),
+                    None => QueueOutcome::Failed(FailedAttempt::after(draft.attempts)),
                 };
                 tracing::warn!(
                     draft = i64::from(draft.id),

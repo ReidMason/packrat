@@ -9,10 +9,10 @@ pub use draft_with_author::DraftWithAuthor;
 pub use location_ranking::{AssetProfile, LocationReason, LocationSuggestion, rank_locations};
 pub use ports::{
     AssetCommandError, AssetCommandPort, AssetQueryError, AssetQueryPort, AssetSearchQuery,
-    AuthorizationQueryPort, DetailSuggestionError, DetailSuggestionPort, DraftApproval, DraftClaim,
-    DraftCommandError, DraftCommandPort, DraftFailure, DraftOutcome, DraftQueryError,
-    DraftQueryPort, DraftQueuePort, PasswordHasherPort, PhotoQueryError, PhotoQueryPort,
-    ReadinessPort, SuggestedDetails, SuggestionSource, TagCommandError, TagCommandPort,
+    AuthorizationQueryPort, DetailSuggestionError, DetailSuggestionPort, DraftApproval,
+    DraftCommandError, DraftCommandPort, DraftQueryError, DraftQueryPort, EntryKind, FailedAttempt,
+    PasswordHasherPort, PhotoQueryError, PhotoQueryPort, QueueClaim, QueueEntry, QueueOutcome,
+    QueuePort, ReadinessPort, SuggestedDetails, SuggestionSource, TagCommandError, TagCommandPort,
     TagQueryError, TagQueryPort, TenantCommandError, TenantCommandPort, TenantMembershipQueryPort,
     TypedDetails, TypedDetailsError, UserCommandError, UserCommandPort, UserQueryError,
     UserQueryPort, UserSessionCommandError, UserSessionCommandPort, UserSessionQueryError,

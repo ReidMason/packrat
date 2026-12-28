@@ -11,7 +11,7 @@ use axum::body::Body;
 use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
 use axum::response::Response;
 use http_body_util::BodyExt;
-use packrat_api::{AppState, DraftWorker, Progress, build_app};
+use packrat_api::{AppState, Progress, QueueWorker, build_app};
 use packrat_application::*;
 use packrat_domain::PermissionSlug;
 use packrat_domain::aggregates::partial_asset::PartialAsset;
@@ -246,7 +246,7 @@ impl TestApp {
 
     /// Runs the worker for one draft. Returns whether there was one to process.
     pub async fn process_next_draft(&self) -> bool {
-        DraftWorker::new(&self.state)
+        QueueWorker::new(&self.state)
             .process_next(&mut self.stop.subscribe())
             .await
             .unwrap()
@@ -255,7 +255,7 @@ impl TestApp {
 
     /// Runs the worker as the server does, until [`Self::stop_worker`].
     pub fn run_worker(&self) -> impl Future<Output = ()> + use<> {
-        DraftWorker::new(&self.state).run(self.stop.subscribe())
+        QueueWorker::new(&self.state).run(self.stop.subscribe())
     }
 
     /// Tells the worker the server is shutting down.
@@ -292,7 +292,7 @@ impl TestApp {
             tag_query: store.clone(),
             draft_command: store.clone(),
             draft_query: store.clone(),
-            draft_queue: store.clone(),
+            queue: store.clone(),
             photo_query: store.clone(),
             password_hasher: Arc::new(BlockingPasswordHasher::new(4)),
             model: model.map(|m| m as Arc<dyn DetailSuggestionPort>),
@@ -811,8 +811,8 @@ impl DraftCommandPort for InMemory {
 }
 
 #[async_trait]
-impl DraftQueuePort for InMemory {
-    async fn claim_next_draft(&self) -> Result<Option<DraftClaim>, DraftCommandError> {
+impl QueuePort for InMemory {
+    async fn claim_next(&self) -> Result<Option<QueueClaim>, DraftCommandError> {
         self.check(DraftCommandError::Persist)?;
         let mut claim = self.claim.lock().unwrap();
         if claim.is_some() {
@@ -833,14 +833,14 @@ impl DraftQueuePort for InMemory {
                 token,
                 renewed: Instant::now(),
             });
-            DraftClaim {
-                draft: draft.clone(),
+            QueueClaim {
+                entry: QueueEntry::Draft(draft.clone()),
                 token,
             }
         }))
     }
 
-    async fn renew_claim(&self, claim: &DraftClaim) -> Result<bool, DraftCommandError> {
+    async fn renew_claim(&self, claim: &QueueClaim) -> Result<bool, DraftCommandError> {
         self.check(DraftCommandError::Persist)?;
         let mut stored = self.claim.lock().unwrap();
         let held = stored.as_mut().filter(|held| held.token == claim.token);
@@ -850,7 +850,7 @@ impl DraftQueuePort for InMemory {
     async fn take_over_claim(
         &self,
         silence: Duration,
-    ) -> Result<Option<DraftClaim>, DraftCommandError> {
+    ) -> Result<Option<QueueClaim>, DraftCommandError> {
         self.check(DraftCommandError::Persist)?;
         let mut stored = self.claim.lock().unwrap();
         let Some(held) = stored.as_mut().filter(|c| c.renewed.elapsed() >= silence) else {
@@ -863,24 +863,24 @@ impl DraftQueuePort for InMemory {
         };
         held.token = self.next_id();
         held.renewed = Instant::now();
-        Ok(Some(DraftClaim {
-            draft,
+        Ok(Some(QueueClaim {
+            entry: QueueEntry::Draft(draft),
             token: held.token,
         }))
     }
 
-    async fn finish_draft(
+    async fn finish(
         &self,
-        claim: &DraftClaim,
-        outcome: DraftOutcome,
+        claim: &QueueClaim,
+        outcome: QueueOutcome,
     ) -> Result<(), DraftCommandError> {
         self.check(DraftCommandError::Persist)?;
-        if matches!(outcome, DraftOutcome::Ready(Some(_)))
+        if matches!(outcome, QueueOutcome::DraftReady(Some(_)))
             && self.refuse_results.load(Ordering::Relaxed)
         {
             return Err(DraftCommandError::Persist("invalid byte sequence".into()));
         }
-        let draft = &claim.draft;
+        let QueueEntry::Draft(draft) = &claim.entry;
         let mut stored = self.claim.lock().unwrap();
         if stored.as_ref().map(|held| held.token) != Some(claim.token) {
             return Ok(());
@@ -888,9 +888,9 @@ impl DraftQueuePort for InMemory {
         *stored = None;
         let mut drafts = self.drafts.lock().unwrap();
         if let Some(stored) = drafts.iter_mut().find(|d| d.id == draft.id) {
-            stored.state = outcome.state();
+            stored.state = outcome.draft_state();
             match outcome {
-                DraftOutcome::Ready(suggested) => {
+                QueueOutcome::DraftReady(suggested) => {
                     stored.model_problem = None;
                     let before = stored.details.clone();
                     if let Some(suggested) = suggested {
@@ -900,18 +900,18 @@ impl DraftQueuePort for InMemory {
                         stored.revision = stored.revision.next();
                     }
                 }
-                DraftOutcome::Failed(failure) => {
+                QueueOutcome::Failed(failure) => {
                     stored.model_problem = None;
                     if let Some(delay) = failure.retry_after {
                         let due = Instant::now() + delay;
                         self.due.lock().unwrap().insert(draft.id, due);
                     }
                 }
-                DraftOutcome::Postponed(problem) => {
+                QueueOutcome::Postponed(problem) => {
                     stored.model_problem = Some(problem);
                     stored.attempts -= 1;
                 }
-                DraftOutcome::Interrupted => stored.attempts -= 1,
+                QueueOutcome::Interrupted => stored.attempts -= 1,
             }
         }
         Ok(())

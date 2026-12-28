@@ -3,9 +3,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use jiff_sqlx::Timestamp;
 use packrat_application::{
-    AssetWithTags, DraftApproval, DraftClaim, DraftCommandError, DraftCommandPort, DraftOutcome,
-    DraftQueryError, DraftQueryPort, DraftQueuePort, DraftWithAuthor, PhotoQueryError,
-    PhotoQueryPort,
+    AssetWithTags, DraftApproval, DraftCommandError, DraftCommandPort, DraftQueryError,
+    DraftQueryPort, DraftWithAuthor, EntryKind, PhotoQueryError, PhotoQueryPort, QueueClaim,
+    QueueEntry, QueueOutcome, QueuePort,
 };
 use packrat_domain::asset::{AssetDescription, AssetId, AssetName};
 use packrat_domain::draft::{
@@ -203,7 +203,54 @@ async fn delete_draft(conn: &mut PgConnection, id: DraftId) -> Result<(), DraftC
     Ok(())
 }
 
-/// Drafts and the photos they were started from.
+/// Finds a claimed draft, whichever tenant it is in.
+async fn find_draft(
+    conn: &mut PgConnection,
+    id: DraftId,
+) -> Result<Option<Draft>, DraftCommandError> {
+    let tenant_id =
+        sqlx::query_scalar!("SELECT tenant_id FROM drafts WHERE id = $1", i64::from(id))
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(persist_error)?;
+    let Some(tenant_id) = tenant_id else {
+        return Ok(None);
+    };
+    let row = fetch_draft(conn, tenant_id.into(), id)
+        .await
+        .map_err(persist_error)?;
+    row.map(|row| DraftWithAuthor::try_from(row).map(|found| found.draft))
+        .transpose()
+        .map_err(DraftCommandError::Persist)
+}
+
+/// Takes the single claim and returns its token, or `None` if another server holds it.
+async fn hold_claim(
+    conn: &mut PgConnection,
+    kind: EntryKind,
+    entry_id: i64,
+) -> Result<Option<i64>, DraftCommandError> {
+    sqlx::query_scalar!(
+        "INSERT INTO queue_claim (kind, entry_id) VALUES ($1, $2)
+         ON CONFLICT DO NOTHING RETURNING token",
+        kind.as_str(),
+        entry_id,
+    )
+    .fetch_optional(conn)
+    .await
+    .map_err(persist_error)
+}
+
+/// Lets the next entry be claimed. Returns false if the claim was already lost.
+async fn release_claim(conn: &mut PgConnection, token: i64) -> Result<bool, DraftCommandError> {
+    let released = sqlx::query!("DELETE FROM queue_claim WHERE token = $1", token)
+        .execute(conn)
+        .await
+        .map_err(persist_error)?;
+    Ok(released.rows_affected() > 0)
+}
+
+/// Drafts, the photos they were started from, and the queue that processes them.
 pub struct PostgresDrafts {
     pool: PgPool,
 }
@@ -211,6 +258,49 @@ pub struct PostgresDrafts {
 impl PostgresDrafts {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    async fn finish_draft(
+        &self,
+        token: i64,
+        draft: &Draft,
+        outcome: QueueOutcome,
+    ) -> Result<(), DraftCommandError> {
+        let mut tx = self.pool.begin().await.map_err(persist_error)?;
+        let found = match lock_draft(&mut tx, draft.tenant_id, draft.id).await {
+            Err(DraftCommandError::NotFound) => None,
+            found => Some(found?),
+        };
+        if !release_claim(&mut tx, token).await? {
+            return Ok(());
+        }
+        if let Some(Draft { mut details, .. }) = found {
+            sqlx::query!(
+                "UPDATE drafts
+                 SET state = $1, attempts = attempts - $2,
+                     next_attempt = COALESCE(NOW() + make_interval(secs => $3), next_attempt),
+                     model_problem = $4
+                 WHERE id = $5",
+                outcome.draft_state().as_str(),
+                i32::from(!outcome.counts_as_attempt()),
+                outcome.retry_after().map(|delay| delay.as_secs_f64()),
+                outcome
+                    .model_problem(draft.model_problem)
+                    .map(ModelProblem::as_str),
+                i64::from(draft.id),
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(persist_error)?;
+            if let QueueOutcome::DraftReady(Some(suggested)) = outcome {
+                let before = details.clone();
+                details.fill_unedited(suggested.into());
+                if details != before {
+                    store_details(&mut tx, draft.id, &details).await?;
+                }
+            }
+        }
+        tx.commit().await.map_err(persist_error)
     }
 }
 
@@ -373,15 +463,15 @@ impl DraftCommandPort for PostgresDrafts {
 }
 
 #[async_trait]
-impl DraftQueuePort for PostgresDrafts {
-    async fn claim_next_draft(&self) -> Result<Option<DraftClaim>, DraftCommandError> {
+impl QueuePort for PostgresDrafts {
+    async fn claim_next(&self) -> Result<Option<QueueClaim>, DraftCommandError> {
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         let next = sqlx::query!(
             "UPDATE drafts SET state = 'processing', attempts = attempts + 1
              WHERE id = (
                  SELECT id FROM drafts
                  WHERE state = 'waiting' AND next_attempt <= NOW()
-                   AND NOT EXISTS (SELECT 1 FROM draft_claim)
+                   AND NOT EXISTS (SELECT 1 FROM queue_claim)
                  ORDER BY next_attempt, id
                  LIMIT 1
                  FOR UPDATE SKIP LOCKED
@@ -395,14 +485,7 @@ impl DraftQueuePort for PostgresDrafts {
             return Ok(None);
         };
         // Another server may have claimed a draft since the check above. The insert waits for it.
-        let token = sqlx::query_scalar!(
-            "INSERT INTO draft_claim (draft_id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING token",
-            next.id,
-        )
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(persist_error)?;
-        let Some(token) = token else {
+        let Some(token) = hold_claim(&mut tx, EntryKind::Draft, next.id).await? else {
             return Ok(None);
         };
         let row = fetch_draft(&mut *tx, next.tenant_id.into(), next.id.into())
@@ -411,15 +494,15 @@ impl DraftQueuePort for PostgresDrafts {
             .ok_or(DraftCommandError::NotFound)?;
         let found = DraftWithAuthor::try_from(row).map_err(DraftCommandError::Persist)?;
         tx.commit().await.map_err(persist_error)?;
-        Ok(Some(DraftClaim {
-            draft: found.draft,
+        Ok(Some(QueueClaim {
+            entry: QueueEntry::Draft(found.draft),
             token,
         }))
     }
 
-    async fn renew_claim(&self, claim: &DraftClaim) -> Result<bool, DraftCommandError> {
+    async fn renew_claim(&self, claim: &QueueClaim) -> Result<bool, DraftCommandError> {
         let renewed = sqlx::query!(
-            "UPDATE draft_claim SET renewed = NOW() WHERE token = $1",
+            "UPDATE queue_claim SET renewed = NOW() WHERE token = $1",
             claim.token,
         )
         .execute(&self.pool)
@@ -431,12 +514,12 @@ impl DraftQueuePort for PostgresDrafts {
     async fn take_over_claim(
         &self,
         silence: Duration,
-    ) -> Result<Option<DraftClaim>, DraftCommandError> {
+    ) -> Result<Option<QueueClaim>, DraftCommandError> {
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         let taken = sqlx::query!(
-            "UPDATE draft_claim SET token = DEFAULT, renewed = NOW()
+            "UPDATE queue_claim SET token = DEFAULT, renewed = NOW()
              WHERE renewed <= NOW() - make_interval(secs => $1)
-             RETURNING draft_id, token",
+             RETURNING kind, entry_id, token",
             silence.as_secs_f64(),
         )
         .fetch_optional(&mut *tx)
@@ -445,92 +528,32 @@ impl DraftQueuePort for PostgresDrafts {
         let Some(taken) = taken else {
             return Ok(None);
         };
-        let tenant_id =
-            sqlx::query_scalar!("SELECT tenant_id FROM drafts WHERE id = $1", taken.draft_id,)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(persist_error)?;
-        let row = match tenant_id {
-            Some(tenant_id) => fetch_draft(&mut *tx, tenant_id.into(), taken.draft_id.into())
-                .await
-                .map_err(persist_error)?,
-            None => None,
+        let kind = EntryKind::parse(&taken.kind).ok_or_else(|| {
+            DraftCommandError::Persist(format!("unknown queue entry kind {}", taken.kind))
+        })?;
+        let entry = match kind {
+            EntryKind::Draft => find_draft(&mut tx, taken.entry_id.into())
+                .await?
+                .map(QueueEntry::Draft),
         };
-        let claim = match row {
-            Some(row) => Some(DraftClaim {
-                draft: DraftWithAuthor::try_from(row)
-                    .map_err(DraftCommandError::Persist)?
-                    .draft,
-                token: taken.token,
-            }),
-            None => {
-                sqlx::query!("DELETE FROM draft_claim WHERE token = $1", taken.token)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(persist_error)?;
-                None
-            }
-        };
+        if entry.is_none() {
+            release_claim(&mut tx, taken.token).await?;
+        }
         tx.commit().await.map_err(persist_error)?;
-        Ok(claim)
+        Ok(entry.map(|entry| QueueClaim {
+            entry,
+            token: taken.token,
+        }))
     }
 
-    async fn finish_draft(
+    async fn finish(
         &self,
-        claim: &DraftClaim,
-        outcome: DraftOutcome,
+        claim: &QueueClaim,
+        outcome: QueueOutcome,
     ) -> Result<(), DraftCommandError> {
-        let draft = &claim.draft;
-        let mut tx = self.pool.begin().await.map_err(persist_error)?;
-        let found = match lock_draft(&mut tx, draft.tenant_id, draft.id).await {
-            Err(DraftCommandError::NotFound) => None,
-            found => Some(found?),
-        };
-        let released = sqlx::query!("DELETE FROM draft_claim WHERE token = $1", claim.token,)
-            .execute(&mut *tx)
-            .await
-            .map_err(persist_error)?;
-        if released.rows_affected() == 0 {
-            return Ok(());
+        match &claim.entry {
+            QueueEntry::Draft(draft) => self.finish_draft(claim.token, draft, outcome).await,
         }
-        if let Some(Draft { mut details, .. }) = found {
-            let uncounted = matches!(
-                outcome,
-                DraftOutcome::Postponed(_) | DraftOutcome::Interrupted
-            );
-            let delay = match &outcome {
-                DraftOutcome::Failed(failure) => failure.retry_after,
-                _ => None,
-            };
-            let model_problem = match &outcome {
-                DraftOutcome::Postponed(problem) => Some(*problem),
-                DraftOutcome::Interrupted => draft.model_problem,
-                DraftOutcome::Ready(_) | DraftOutcome::Failed(_) => None,
-            };
-            sqlx::query!(
-                "UPDATE drafts
-                 SET state = $1, attempts = attempts - $2,
-                     next_attempt = COALESCE(NOW() + make_interval(secs => $3), next_attempt),
-                     model_problem = $4
-                 WHERE id = $5",
-                outcome.state().as_str(),
-                i32::from(uncounted),
-                delay.map(|delay| delay.as_secs_f64()),
-                model_problem.map(ModelProblem::as_str),
-                i64::from(draft.id),
-            )
-            .execute(&mut *tx)
-            .await
-            .map_err(persist_error)?;
-            if let DraftOutcome::Ready(Some(suggested)) = outcome {
-                let before = details.clone();
-                details.fill_unedited(suggested.into());
-                if details != before {
-                    store_details(&mut tx, draft.id, &details).await?;
-                }
-            }
-        }
-        tx.commit().await.map_err(persist_error)
     }
 }
 
@@ -606,7 +629,7 @@ mod tests {
     use crate::postgres::{PostgresAssetCommand, PostgresAssetQuery, run_migrations};
     use crate::postgres_tags::PostgresTags;
     use packrat_application::{
-        AssetCommandError, AssetCommandPort, AssetQueryPort, DraftFailure, SuggestedDetails,
+        AssetCommandError, AssetCommandPort, AssetQueryPort, FailedAttempt, SuggestedDetails,
         TagCommandPort, TagQueryPort,
     };
     use packrat_domain::partial_asset::PartialAsset;
@@ -915,12 +938,12 @@ mod tests {
                 .await
         }
 
-        async fn claim(&self) -> Option<DraftClaim> {
-            self.drafts.claim_next_draft().await.unwrap()
+        async fn claim(&self) -> Option<QueueClaim> {
+            self.drafts.claim_next().await.unwrap()
         }
 
-        async fn finish(&self, claim: &DraftClaim, outcome: DraftOutcome) {
-            let finished = self.drafts.finish_draft(claim, outcome).await;
+        async fn finish(&self, claim: &QueueClaim, outcome: QueueOutcome) {
+            let finished = self.drafts.finish(claim, outcome).await;
             assert_eq!(finished, Ok(()));
         }
 
@@ -928,7 +951,7 @@ mod tests {
         async fn time_passes(&self, time: Duration) {
             for table in [
                 "drafts SET next_attempt = next_attempt",
-                "draft_claim SET renewed = renewed",
+                "queue_claim SET renewed = renewed",
             ] {
                 sqlx::query(&format!("UPDATE {table} - make_interval(secs => $1)"))
                     .bind(time.as_secs_f64())
@@ -1328,7 +1351,7 @@ mod tests {
                 improved,
                 retagged,
             ) = tokio::join!(
-                home.drafts.finish_draft(&claim, toolbox()),
+                home.drafts.finish(&claim, toolbox()),
                 home.drafts.renew_claim(&claim),
                 home.drafts.take_over_claim(Duration::ZERO),
                 home.drafts.retry_draft(home.id, own),
@@ -1387,14 +1410,14 @@ mod tests {
         assert!(home.photo_exists(first.photo_id).await);
     }
 
-    fn retry_after(delay: Duration) -> DraftOutcome {
-        DraftOutcome::Failed(DraftFailure {
+    fn retry_after(delay: Duration) -> QueueOutcome {
+        QueueOutcome::Failed(FailedAttempt {
             retry_after: Some(delay),
         })
     }
 
-    fn given_up() -> DraftOutcome {
-        DraftOutcome::Failed(DraftFailure { retry_after: None })
+    fn given_up() -> QueueOutcome {
+        QueueOutcome::Failed(FailedAttempt { retry_after: None })
     }
 
     #[sqlx::test]
@@ -1406,16 +1429,16 @@ mod tests {
         let refused = Some(ModelProblem::Refused);
         for (outcome, problem, attempts) in [
             (
-                DraftOutcome::Postponed(ModelProblem::Unreachable),
+                QueueOutcome::Postponed(ModelProblem::Unreachable),
                 unreachable,
                 0,
             ),
-            (DraftOutcome::Postponed(ModelProblem::Refused), refused, 0),
-            (DraftOutcome::Interrupted, refused, 0),
+            (QueueOutcome::Postponed(ModelProblem::Refused), refused, 0),
+            (QueueOutcome::Interrupted, refused, 0),
             (given_up(), None, 1),
         ] {
             let claim = home.claim().await.unwrap();
-            assert_eq!(claim.draft.id, first.id);
+            assert_eq!(claimed_draft(&claim).id, first.id);
             home.finish(&claim, outcome).await;
             let found = home.drafts.get_draft(home.id, first.id).await;
             let draft = found.unwrap().unwrap().draft;
@@ -1423,15 +1446,20 @@ mod tests {
         }
     }
 
-    fn toolbox() -> DraftOutcome {
+    fn toolbox() -> QueueOutcome {
         let suggested = SuggestedDetails::new("Toolbox", "Red", &["Storage"], true);
-        DraftOutcome::Ready(Some(suggested))
+        QueueOutcome::DraftReady(Some(suggested))
     }
 
     const MINUTE: Duration = Duration::from_secs(60);
 
-    fn claimed_id(claim: Option<DraftClaim>) -> Option<DraftId> {
-        claim.map(|claim| claim.draft.id)
+    fn claimed_draft(claim: &QueueClaim) -> &Draft {
+        let QueueEntry::Draft(draft) = &claim.entry;
+        draft
+    }
+
+    fn claimed_id(claim: Option<QueueClaim>) -> Option<DraftId> {
+        claim.map(|claim| claimed_draft(&claim).id)
     }
 
     #[sqlx::test]
@@ -1442,15 +1470,15 @@ mod tests {
         let second = home.waiting().await;
 
         let claim = home.claim().await.unwrap();
-        assert_eq!(claim.draft.state, DraftState::Processing);
-        assert_eq!(claim.draft.id, first.id);
+        assert_eq!(claimed_draft(&claim).state, DraftState::Processing);
+        assert_eq!(claimed_draft(&claim).id, first.id);
         assert_eq!(home.state(first.id).await, Some(DraftState::Processing));
         assert_eq!(home.claim().await, None);
 
         home.finish(&claim, toolbox()).await;
         assert_eq!(home.state(first.id).await, Some(DraftState::Ready));
         let claim = home.claim().await.unwrap();
-        assert_eq!(claim.draft.id, second.id);
+        assert_eq!(claimed_draft(&claim).id, second.id);
         home.finish(&claim, given_up()).await;
         assert_eq!(home.state(second.id).await, Some(DraftState::Failed));
         assert_eq!(home.claim().await, None);
@@ -1461,7 +1489,7 @@ mod tests {
         let home = Home::new(pool).await;
         let failing = home.waiting().await;
         let claim = home.claim().await.unwrap();
-        assert_eq!(claim.draft.attempts, 1);
+        assert_eq!(claimed_draft(&claim).attempts, 1);
         home.finish(&claim, retry_after(5 * MINUTE)).await;
         assert_eq!(home.state(failing.id).await, Some(DraftState::Waiting));
 
@@ -1469,11 +1497,14 @@ mod tests {
         let newer = home.waiting().await;
         home.time_passes(MINUTE).await;
         let claim = home.claim().await.unwrap();
-        assert_eq!(claim.draft.id, newer.id);
+        assert_eq!(claimed_draft(&claim).id, newer.id);
         home.finish(&claim, toolbox()).await;
 
         let claim = home.claim().await.unwrap();
-        assert_eq!((claim.draft.id, claim.draft.attempts), (failing.id, 2));
+        assert_eq!(
+            (claimed_draft(&claim).id, claimed_draft(&claim).attempts),
+            (failing.id, 2)
+        );
         home.finish(&claim, retry_after(MINUTE)).await;
         assert_eq!(home.claim().await, None);
     }
@@ -1500,8 +1531,11 @@ mod tests {
 
         assert_eq!(retry(home.id, failed[1].id).await, Ok(()));
         let claim = home.claim().await.unwrap();
-        assert_eq!((claim.draft.id, claim.draft.attempts), (failed[1].id, 1));
-        assert_eq!(claim.draft.details, failed[1].details);
+        assert_eq!(
+            (claimed_draft(&claim).id, claimed_draft(&claim).attempts),
+            (failed[1].id, 1)
+        );
+        assert_eq!(claimed_draft(&claim).details, failed[1].details);
         assert_eq!(retry(home.id, failed[1].id).await, Ok(()));
         assert_eq!(home.state(failed[1].id).await, Some(DraftState::Processing));
         home.finish(&claim, toolbox()).await;
@@ -1521,9 +1555,9 @@ mod tests {
 
         for _ in 0..40 {
             let (a, b, c) = tokio::join!(
-                home.drafts.claim_next_draft(),
-                other_server.claim_next_draft(),
-                home.drafts.claim_next_draft(),
+                home.drafts.claim_next(),
+                other_server.claim_next(),
+                home.drafts.claim_next(),
             );
             let claimed: Vec<_> = [a, b, c].into_iter().filter_map(Result::unwrap).collect();
             assert_eq!(claimed.len(), 1);
@@ -1538,7 +1572,7 @@ mod tests {
         let discarded = home.waiting().await;
         let next = home.waiting().await;
         let claim = home.claim().await.unwrap();
-        assert_eq!(claim.draft.id, discarded.id);
+        assert_eq!(claimed_draft(&claim).id, discarded.id);
 
         home.drafts
             .discard_draft(home.id, discarded.id)
@@ -1558,11 +1592,14 @@ mod tests {
         home.waiting().await;
         let claim = home.claim().await.unwrap();
 
-        home.finish(&claim, DraftOutcome::Interrupted).await;
+        home.finish(&claim, QueueOutcome::Interrupted).await;
 
         assert_eq!(home.state(draft.id).await, Some(DraftState::Waiting));
         let again = home.claim().await.unwrap();
-        assert_eq!((again.draft.id, again.draft.attempts), (draft.id, 1));
+        assert_eq!(
+            (claimed_draft(&again).id, claimed_draft(&again).attempts),
+            (draft.id, 1)
+        );
     }
 
     #[sqlx::test]
@@ -1586,7 +1623,7 @@ mod tests {
 
         let taken: Vec<_> = [a, b].into_iter().filter_map(Result::unwrap).collect();
         assert_eq!(taken.len(), 1);
-        assert_eq!(taken[0].draft, claim.draft);
+        assert_eq!(taken[0].entry, claim.entry);
         assert_eq!(home.drafts.renew_claim(&claim).await, Ok(false));
         assert_eq!(home.claim().await, None);
 
@@ -1637,7 +1674,7 @@ mod tests {
         let claim = home.claim().await.unwrap();
         let suggested = SuggestedDetails::new("Tool\0box", "Red\0\nSteel", &["Stor\0age"], true);
 
-        home.finish(&claim, DraftOutcome::Ready(Some(suggested)))
+        home.finish(&claim, QueueOutcome::DraftReady(Some(suggested)))
             .await;
 
         let details = home.details(draft.id).await.unwrap();
@@ -1651,9 +1688,9 @@ mod tests {
         for _ in 0..30 {
             let draft = home.waiting().await;
             let claim = home.claim().await.unwrap();
-            assert_eq!(claim.draft.id, draft.id);
+            assert_eq!(claimed_draft(&claim).id, draft.id);
             let (finished, edited) = tokio::join!(
-                home.drafts.finish_draft(&claim, toolbox()),
+                home.drafts.finish(&claim, toolbox()),
                 home.drafts.edit_draft(home.id, draft.id, named("Spanner")),
             );
             assert_eq!(finished, Ok(()));
@@ -1668,15 +1705,15 @@ mod tests {
         }
     }
 
+    async fn migrate_up_to(pool: &PgPool, excluded: i64) {
+        let mut before = sqlx::migrate!("./migrations");
+        before.migrations.to_mut().retain(|m| m.version < excluded);
+        before.run(pool).await.unwrap();
+    }
+
     #[sqlx::test(migrations = false)]
     async fn drafts_from_before_the_queue_are_ready(pool: PgPool) {
-        const QUEUE_MIGRATION: i64 = 20261228117000;
-        let mut before = sqlx::migrate!("./migrations");
-        before
-            .migrations
-            .to_mut()
-            .retain(|m| m.version < QUEUE_MIGRATION);
-        before.run(&pool).await.unwrap();
+        migrate_up_to(&pool, 20261228117000).await;
         let ada = insert_user(&pool, "ada@example.com").await;
         let home = insert_tenant(&pool).await;
         sqlx::query(
@@ -1698,6 +1735,37 @@ mod tests {
         let listed = drafts.list_drafts(home).await.unwrap();
         assert_eq!(listed[0].draft.state, DraftState::Ready);
         assert_eq!(listed[0].draft.details, DraftDetails::default());
-        assert_eq!(drafts.claim_next_draft().await, Ok(None));
+        assert_eq!(drafts.claim_next().await, Ok(None));
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn waiting_drafts_and_a_held_claim_survive_making_room_for_other_entries(pool: PgPool) {
+        migrate_up_to(&pool, 20261228180000).await;
+        let home = Home::new(pool).await;
+        let held = home.waiting().await;
+        let next = home.waiting().await;
+        sqlx::query("UPDATE drafts SET state = 'processing', attempts = 1 WHERE id = $1")
+            .bind(i64::from(held.id))
+            .execute(&home.pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO draft_claim (draft_id) VALUES ($1)")
+            .bind(i64::from(held.id))
+            .execute(&home.pool)
+            .await
+            .unwrap();
+
+        run_migrations(&home.pool).await.unwrap();
+
+        assert_eq!(home.state(next.id).await, Some(DraftState::Waiting));
+        assert_eq!(home.claim().await, None);
+        home.time_passes(MINUTE).await;
+        let taken = home.drafts.take_over_claim(MINUTE).await.unwrap().unwrap();
+        assert_eq!(taken.entry.kind(), EntryKind::Draft);
+        assert_eq!(claimed_draft(&taken).id, held.id);
+        home.finish(&taken, given_up()).await;
+        let claim = home.claim().await.unwrap();
+        assert_eq!(claim.entry.kind(), EntryKind::Draft);
+        assert_eq!(claimed_draft(&claim).id, next.id);
     }
 }

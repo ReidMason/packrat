@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE drafts SET state = 'processing', attempts = attempts + 1\n             WHERE id = (\n                 SELECT id FROM drafts\n                 WHERE state = 'waiting' AND next_attempt <= NOW()\n                   AND NOT EXISTS (SELECT 1 FROM queue_claim)\n                 ORDER BY next_attempt, id\n                 LIMIT 1\n                 FOR UPDATE SKIP LOCKED\n             )\n             RETURNING id, tenant_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "tenant_id",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "e666abb3180d274dea6e6ecf9a6fb0ce1abf75b137830d85666ee4110f25a292"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM draft_claim WHERE token = $1",
+  "query": "UPDATE queue_claim SET renewed = NOW() WHERE token = $1",
   "describe": {
     "columns": [],
     "parameters": {
@@ -10,5 +10,5 @@
     },
     "nullable": []
   },
-  "hash": "fa8bfc69cb20fab6e881769f041e3f019eab06ad9cde4ac1300562e303e12c16"
+  "hash": "26dd489d63f6b28d7b82d415507f100884f9ca8984b6b5cc0e4a210fc0cc7ae3"
 }
