@@ -83,12 +83,12 @@ pub(crate) async fn lock_parent(
     Ok(())
 }
 
-/// Checks that `container` holds nothing, and keeps it that way until the transaction ends.
-async fn ensure_empty(
+/// Says whether `container` holds any assets, and keeps others out until the transaction ends.
+async fn lock_and_check_holds_assets(
     conn: &mut PgConnection,
     tenant_id: i64,
     container: i64,
-) -> Result<(), AssetCommandError> {
+) -> Result<bool, AssetCommandError> {
     // Locked in its own statement, so the check below sees assets added while waiting.
     sqlx::query!(
         "SELECT id FROM assets
@@ -102,7 +102,7 @@ async fn ensure_empty(
     .map_err(persist_error)?
     .ok_or(AssetCommandError::NotFound)?;
 
-    let holds_assets = sqlx::query_scalar!(
+    sqlx::query_scalar!(
         r#"SELECT EXISTS (
                SELECT 1 FROM assets WHERE parent_id = $1 AND deleted IS NULL
            ) AS "exists!""#,
@@ -110,11 +110,7 @@ async fn ensure_empty(
     )
     .fetch_one(conn)
     .await
-    .map_err(persist_error)?;
-    if holds_assets {
-        return Err(AssetCommandError::ContainerNotEmpty);
-    }
-    Ok(())
+    .map_err(persist_error)
 }
 
 pub struct PostgresAssetCommand {
@@ -206,8 +202,10 @@ impl AssetCommandPort for PostgresAssetCommand {
             }
         }
 
-        if changes.is_container == Some(false) {
-            ensure_empty(&mut tx, tid, id).await?;
+        if changes.is_container == Some(false)
+            && lock_and_check_holds_assets(&mut tx, tid, id).await?
+        {
+            return Err(AssetCommandError::ContainerNotEmpty);
         }
 
         let result = sqlx::query!(
@@ -243,33 +241,16 @@ impl AssetCommandPort for PostgresAssetCommand {
         id: AssetId,
     ) -> Result<(), AssetCommandError> {
         let tid = i64::from(tenant_id);
-        let is_a_parent: bool = sqlx::query_scalar!(
-            "SELECT EXISTS (SELECT 1 FROM assets WHERE parent_id = $1 AND deleted IS NULL AND tenant_id = $2) as \"exists!\"",
-            i64::from(id),
-            tid,
-        )
-        .fetch_one(&self.pool)
-        .await
-        .map_err(persist_error)?;
-
-        if is_a_parent {
+        let id = i64::from(id);
+        let mut tx = self.pool.begin().await.map_err(persist_error)?;
+        if lock_and_check_holds_assets(&mut tx, tid, id).await? {
             return Err(AssetCommandError::HasChildren);
         }
-
-        let result = sqlx::query!(
-            "UPDATE assets SET deleted = NOW() WHERE id = $1 AND tenant_id = $2 AND deleted IS NULL",
-            i64::from(id),
-            tid,
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(persist_error)?;
-
-        if result.rows_affected() == 0 {
-            return Err(AssetCommandError::NotFound);
-        }
-
-        Ok(())
+        sqlx::query!("UPDATE assets SET deleted = NOW() WHERE id = $1", id)
+            .execute(&mut *tx)
+            .await
+            .map_err(persist_error)?;
+        tx.commit().await.map_err(persist_error)
     }
 }
 
@@ -862,6 +843,29 @@ mod postgres_tests {
                 command.update_asset(tenant_id, shelf, mark_container(false)),
             );
             assert!(unmarked.is_ok() != moved.is_ok());
+        }
+    }
+
+    #[sqlx::test]
+    async fn deleting_a_container_races_safely_with_filling_it(pool: PgPool) {
+        let tenant_id = insert_test_tenant(&pool).await;
+        let command = PostgresAssetCommand::new(pool);
+        let drill = create(&command, tenant_id, "Drill", None).await;
+
+        for _ in 0..20 {
+            let toolbox = create_container(&command, tenant_id, "Toolbox", None).await;
+            let (deleted, created) = tokio::join!(
+                command.delete_asset(tenant_id, toolbox),
+                command.create_asset(tenant_id, new_asset("Spanner", Some(toolbox))),
+            );
+            assert!(deleted.is_ok() != created.is_ok());
+
+            let shelf = create_container(&command, tenant_id, "Shelf", None).await;
+            let (moved, deleted) = tokio::join!(
+                command.update_asset(tenant_id, drill, move_to(Some(shelf))),
+                command.delete_asset(tenant_id, shelf),
+            );
+            assert!(deleted.is_ok() != moved.is_ok());
         }
     }
 
