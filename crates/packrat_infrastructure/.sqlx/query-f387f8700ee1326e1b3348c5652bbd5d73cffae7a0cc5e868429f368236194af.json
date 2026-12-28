@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE drafts\n         SET name = $1, description = $2, tags = $3, is_container = $4, location_id = $5,\n             edited_fields = $6\n         WHERE id = $7",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "TextArray",
+        "Bool",
+        "Int8",
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f387f8700ee1326e1b3348c5652bbd5d73cffae7a0cc5e868429f368236194af"
+}

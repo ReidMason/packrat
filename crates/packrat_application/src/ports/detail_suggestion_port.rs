@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use packrat_domain::asset::{AssetDescription, AssetName};
+use packrat_domain::draft::DraftDetails;
 use packrat_domain::photo::Photo;
 use packrat_domain::tag::TagName;
 
@@ -130,6 +131,18 @@ impl SuggestedDetails {
 
     pub fn is_container(&self) -> bool {
         self.is_container
+    }
+}
+
+impl From<SuggestedDetails> for DraftDetails {
+    fn from(suggested: SuggestedDetails) -> Self {
+        Self {
+            name: suggested.name,
+            description: suggested.description,
+            tags: suggested.tags,
+            is_container: suggested.is_container,
+            ..Self::default()
+        }
     }
 }
 

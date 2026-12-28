@@ -53,8 +53,10 @@ pub async fn suggest_details_handler(
     let details = suggest_details(
         model,
         state.tag_query.as_ref(),
+        state.draft_query.as_ref(),
         TenantId::from(tenant_id),
         &SuggestionSource::Text(typed),
+        None,
     )
     .await
     .map_err(suggestion_error)?;

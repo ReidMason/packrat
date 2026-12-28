@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH added AS (\n                   INSERT INTO drafts (tenant_id, photo_id, added_by, name, description, tags,\n                                       is_container, location_id, edited_fields)\n                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n                   RETURNING *\n               )\n               SELECT a.id, a.tenant_id, a.photo_id, a.added_by,\n                      a.created AS \"created: Timestamp\", a.name, a.description, a.tags,\n                      a.is_container, a.location_id, a.edited_fields, u.email AS author\n               FROM added a\n               INNER JOIN users u ON u.id = a.added_by",
+  "query": "SELECT d.id, d.tenant_id, d.photo_id, d.added_by,\n                  d.created AS \"created: Timestamp\", d.state, d.name, d.description, d.tags,\n                  d.is_container, d.location_id, d.edited_fields, u.email AS author\n           FROM drafts d\n           INNER JOIN users u ON u.id = d.added_by\n           WHERE d.tenant_id = $1 AND d.id = $2",
   "describe": {
     "columns": [
       {
@@ -30,36 +30,41 @@
       },
       {
         "ordinal": 5,
-        "name": "name",
+        "name": "state",
         "type_info": "Text"
       },
       {
         "ordinal": 6,
-        "name": "description",
+        "name": "name",
         "type_info": "Text"
       },
       {
         "ordinal": 7,
+        "name": "description",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
         "name": "tags",
         "type_info": "TextArray"
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "is_container",
         "type_info": "Bool"
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "location_id",
         "type_info": "Int8"
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "edited_fields",
         "type_info": "TextArray"
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "author",
         "type_info": "Text"
       }
@@ -67,17 +72,11 @@
     "parameters": {
       "Left": [
         "Int8",
-        "Int8",
-        "Int8",
-        "Text",
-        "Text",
-        "TextArray",
-        "Bool",
-        "Int8",
-        "TextArray"
+        "Int8"
       ]
     },
     "nullable": [
+      false,
       false,
       false,
       false,
@@ -92,5 +91,5 @@
       false
     ]
   },
-  "hash": "511efcf28a398ee50080de712bd77421ae46395e4e61593867b150f562659bbd"
+  "hash": "d6369048c534487d8bafadbef30724e3ef77398be2a206a4826798ededdb43bc"
 }

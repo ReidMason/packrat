@@ -11,8 +11,8 @@ pub use asset::{
     list_child_assets, search_assets, suggest_locations, update_asset,
 };
 pub use draft::{
-    GetDraftPhotoError, add_draft, approve_draft, discard_draft, edit_draft, get_draft,
-    get_draft_photo, list_drafts,
+    GetDraftPhotoError, SuggestForDraftError, add_draft, approve_draft, discard_draft, edit_draft,
+    get_draft, get_draft_photo, list_drafts, suggest_for_draft,
 };
 pub use health::check_readiness;
 pub use suggestion::{SuggestDetailsError, suggest_details};

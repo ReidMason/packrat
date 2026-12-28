@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use packrat_domain::draft::{DraftDetails, DraftEdits, DraftId};
+use packrat_domain::draft::{DraftDetails, DraftEdits, DraftId, DraftState};
 use packrat_domain::photo::Photo;
 use packrat_domain::tenant::TenantId;
 use packrat_domain::user::UserId;
@@ -59,6 +59,7 @@ pub trait DraftCommandPort: Send + Sync {
         added_by: UserId,
         photo: Photo,
         details: DraftDetails,
+        state: DraftState,
     ) -> Result<DraftWithAuthor, DraftCommandError>;
 
     /// Applies the edits, and records which fields they changed, as one step.

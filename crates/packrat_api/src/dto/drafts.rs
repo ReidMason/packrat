@@ -30,6 +30,8 @@ pub struct DraftDto {
     pub tenant_id: i64,
     pub added_by: String,
     pub created: String,
+    /// `waiting`, `processing`, `ready` or `failed`.
+    pub state: &'static str,
     pub name: Option<String>,
     pub description: Option<String>,
     pub tags: Vec<String>,
@@ -46,6 +48,7 @@ impl From<DraftWithAuthor> for DraftDto {
             tenant_id: i64::from(draft.tenant_id),
             added_by: author.as_str().to_string(),
             created: draft.created.to_string(),
+            state: draft.state.as_str(),
             name: details.name.map(String::from),
             description: details.description.map(String::from),
             tags: details.tags.into_iter().map(String::from).collect(),
