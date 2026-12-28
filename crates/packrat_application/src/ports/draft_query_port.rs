@@ -21,7 +21,7 @@ impl std::error::Error for DraftQueryError {}
 
 #[async_trait]
 pub trait DraftQueryPort: Send + Sync {
-    /// Every draft in the tenant's inbox, oldest first.
+    /// Every draft in the workspace's inbox, oldest first.
     async fn list_drafts(
         &self,
         tenant_id: TenantId,

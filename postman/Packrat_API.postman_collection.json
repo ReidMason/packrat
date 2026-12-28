@@ -295,6 +295,16 @@
             "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Proposes a name, description, tags and container setting from the typed text, and saves nothing. `name` and `description` are null when nothing usable was proposed. 400 if both are blank or longer than 4000 characters together, 404 if no model is set up, 502 if the model fails or its reply is unusable, 504 if it takes too long."
           },
           "response": []
+        },
+        {
+          "name": "Suggest details for an asset",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/assets/1/suggestions",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Suggests from the asset's photo, or from its details when it has none. Nothing is saved. **404** when the asset does not exist or the server has no model, **502** or **504** when the model fails."
+          },
+          "response": []
         }
       ]
     },
@@ -308,6 +318,16 @@
             "header": [],
             "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts",
             "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Every draft in the inbox, oldest first, without photos."
+          },
+          "response": []
+        },
+        {
+          "name": "Locate drafts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts/locations",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). The location each draft in the inbox would be approved into: the one a person chose, or the best match."
           },
           "response": []
         },
