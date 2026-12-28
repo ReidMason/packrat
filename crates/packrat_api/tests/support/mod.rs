@@ -1128,30 +1128,25 @@ impl QueuePort for InMemory {
         let mut drafts = self.drafts.lock().unwrap();
         if let Some(stored) = drafts.iter_mut().find(|d| d.id == draft.id) {
             stored.state = outcome.draft_state();
+            stored.model_problem = outcome.model_problem(stored.model_problem);
+            stored.attempts -= u32::from(!outcome.counts_as_attempt());
+            if let Some(delay) = outcome.retry_after() {
+                let mut due = self.due.lock().unwrap();
+                due.insert(draft_key(draft.id), Instant::now() + delay);
+            }
             match outcome {
-                QueueOutcome::DraftReady(suggested) => {
-                    stored.model_problem = None;
+                QueueOutcome::DraftReady(Some(suggested)) => {
                     let before = stored.details.clone();
-                    if let Some(suggested) = suggested {
-                        stored.details.fill_unedited(suggested.into());
-                    }
+                    stored.details.fill_unedited(suggested.into());
                     if stored.details != before {
                         stored.revision = stored.revision.next();
                     }
                 }
-                QueueOutcome::Failed(failure) => {
-                    stored.model_problem = None;
-                    if let Some(delay) = failure.retry_after {
-                        let due = Instant::now() + delay;
-                        self.due.lock().unwrap().insert(draft_key(draft.id), due);
-                    }
-                }
-                QueueOutcome::Postponed(problem) => {
-                    stored.model_problem = Some(problem);
-                    stored.attempts -= 1;
-                }
-                QueueOutcome::Interrupted => stored.attempts -= 1,
                 QueueOutcome::GroupPhotoSplit(_) => panic!("a draft can't be split"),
+                QueueOutcome::DraftReady(None)
+                | QueueOutcome::Failed(_)
+                | QueueOutcome::Postponed(_)
+                | QueueOutcome::Interrupted => {}
             }
         }
         Ok(())
