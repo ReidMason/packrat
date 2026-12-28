@@ -51,6 +51,8 @@ pub struct AssetDto {
     #[serde(default)]
     pub description: Option<String>,
     pub parent_id: Option<i64>,
+    #[serde(default)]
+    pub is_container: bool,
     pub created: String,
     pub deleted: Option<String>,
     #[serde(default)]
@@ -85,6 +87,7 @@ pub struct CreateAssetRequest {
     pub description: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<i64>,
+    pub is_container: bool,
 }
 
 /// `None` fields are left unchanged. A blank description clears it.
@@ -92,6 +95,8 @@ pub struct CreateAssetRequest {
 pub struct UpdateAssetRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_container: Option<bool>,
 }
 
 fn tenant_assets_base(base: &str, tenant_id: i64) -> String {

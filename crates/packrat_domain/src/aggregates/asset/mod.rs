@@ -15,6 +15,7 @@ pub struct Asset {
     pub name: AssetName,
     pub description: Option<AssetDescription>,
     pub parent: Option<AssetId>,
+    pub is_container: bool,
     pub created: AssetTimestamp,
     pub deleted: Option<AssetTimestamp>,
 }
@@ -25,6 +26,7 @@ pub struct NewAsset {
     pub name: AssetName,
     pub description: Option<AssetDescription>,
     pub parent: Option<AssetId>,
+    pub is_container: bool,
 }
 
 impl NewAsset {
@@ -35,6 +37,7 @@ impl NewAsset {
             name: self.name,
             description: self.description,
             parent: self.parent,
+            is_container: self.is_container,
             created,
             deleted: None,
         }
@@ -51,6 +54,9 @@ impl Asset {
         }
         if let Some(parent) = changes.parent {
             self.parent = parent;
+        }
+        if let Some(is_container) = changes.is_container {
+            self.is_container = is_container;
         }
     }
 

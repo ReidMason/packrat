@@ -12,8 +12,8 @@ use packrat_domain::asset::{
 };
 use packrat_domain::tag::{Tag, TagId, TagName};
 use packrat_domain::tenant::TenantId;
-use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use sqlx::{PgConnection, PgPool};
 
 use crate::timestamp::{from_db, to_db};
 
@@ -23,6 +23,7 @@ struct AssetRow {
     name: String,
     description: Option<String>,
     parent_id: Option<i64>,
+    is_container: bool,
     created: Timestamp,
     deleted: Option<Timestamp>,
 }
@@ -35,6 +36,7 @@ impl From<AssetRow> for Asset {
             name: AssetName::from(row.name),
             description: row.description.map(AssetDescription::from),
             parent: row.parent_id.map(AssetId::from),
+            is_container: row.is_container,
             created: from_db(row.created),
             deleted: row.deleted.map(from_db),
         }
@@ -57,6 +59,63 @@ fn query_error(err: sqlx::Error) -> AssetQueryError {
     AssetQueryError::Infrastructure(err.to_string())
 }
 
+/// Checks that `parent` can hold assets, and keeps it that way until the transaction ends.
+async fn lock_parent(
+    conn: &mut PgConnection,
+    tenant_id: i64,
+    parent: i64,
+) -> Result<(), AssetCommandError> {
+    let parent = sqlx::query!(
+        "SELECT tenant_id, is_container FROM assets WHERE id = $1 AND deleted IS NULL FOR SHARE",
+        parent,
+    )
+    .fetch_optional(conn)
+    .await
+    .map_err(persist_error)?
+    .ok_or(AssetCommandError::ParentNotFound)?;
+    if parent.tenant_id != tenant_id {
+        return Err(AssetCommandError::ParentInAnotherTenant);
+    }
+    if !parent.is_container {
+        return Err(AssetCommandError::ParentNotAContainer);
+    }
+    Ok(())
+}
+
+/// Checks that `container` holds nothing, and keeps it that way until the transaction ends.
+async fn ensure_empty(
+    conn: &mut PgConnection,
+    tenant_id: i64,
+    container: i64,
+) -> Result<(), AssetCommandError> {
+    // Locked in its own statement, so the check below sees assets added while waiting.
+    sqlx::query!(
+        "SELECT id FROM assets
+         WHERE id = $1 AND tenant_id = $2 AND deleted IS NULL
+         FOR NO KEY UPDATE",
+        container,
+        tenant_id,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(persist_error)?
+    .ok_or(AssetCommandError::NotFound)?;
+
+    let holds_assets = sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+               SELECT 1 FROM assets WHERE parent_id = $1 AND deleted IS NULL
+           ) AS "exists!""#,
+        container,
+    )
+    .fetch_one(conn)
+    .await
+    .map_err(persist_error)?;
+    if holds_assets {
+        return Err(AssetCommandError::ContainerNotEmpty);
+    }
+    Ok(())
+}
+
 pub struct PostgresAssetCommand {
     pool: PgPool,
 }
@@ -75,35 +134,27 @@ impl AssetCommandPort for PostgresAssetCommand {
         new_asset: NewAsset,
     ) -> Result<Asset, AssetCommandError> {
         let tid = i64::from(tenant_id);
-        if let Some(pid) = new_asset.parent {
-            let row_tid: Option<i64> = sqlx::query_scalar!(
-                "SELECT tenant_id FROM assets WHERE id = $1 AND deleted IS NULL",
-                i64::from(pid),
-            )
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(persist_error)?;
-            match row_tid {
-                Some(t) if t == tid => {}
-                Some(_) => return Err(AssetCommandError::ParentInAnotherTenant),
-                None => return Err(AssetCommandError::ParentNotFound),
-            }
+        let mut tx = self.pool.begin().await.map_err(persist_error)?;
+        if let Some(parent) = new_asset.parent {
+            lock_parent(&mut tx, tid, i64::from(parent)).await?;
         }
 
         let created = AssetTimestamp::now();
         let id: i64 = sqlx::query_scalar!(
-            r#"INSERT INTO assets (name, description, parent_id, created, tenant_id)
-               VALUES ($1, $2, $3, $4, $5)
+            r#"INSERT INTO assets (name, description, parent_id, is_container, created, tenant_id)
+               VALUES ($1, $2, $3, $4, $5, $6)
                RETURNING id"#,
             new_asset.name.as_str(),
             new_asset.description.as_ref().map(AssetDescription::as_str),
             new_asset.parent.map(i64::from),
+            new_asset.is_container,
             to_db(created) as _,
             tid,
         )
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *tx)
         .await
         .map_err(persist_error)?;
+        tx.commit().await.map_err(persist_error)?;
 
         Ok(new_asset.into_asset(AssetId::from(id), tenant_id, created))
     }
@@ -129,18 +180,7 @@ impl AssetCommandPort for PostgresAssetCommand {
             .await
             .map_err(persist_error)?;
 
-            let parent_tenant = sqlx::query_scalar!(
-                "SELECT tenant_id FROM assets WHERE id = $1 AND deleted IS NULL",
-                parent,
-            )
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(persist_error)?;
-            match parent_tenant {
-                Some(t) if t == tid => {}
-                Some(_) => return Err(AssetCommandError::ParentInAnotherTenant),
-                None => return Err(AssetCommandError::ParentNotFound),
-            }
+            lock_parent(&mut tx, tid, parent).await?;
 
             let parent_inside_asset = sqlx::query_scalar!(
                 r#"WITH RECURSIVE ancestors AS (
@@ -161,17 +201,23 @@ impl AssetCommandPort for PostgresAssetCommand {
             }
         }
 
+        if changes.is_container == Some(false) {
+            ensure_empty(&mut tx, tid, id).await?;
+        }
+
         let result = sqlx::query!(
             r#"UPDATE assets
                SET name = COALESCE($1, name),
                    description = CASE WHEN $2 THEN $3 ELSE description END,
-                   parent_id = CASE WHEN $4 THEN $5 ELSE parent_id END
-               WHERE id = $6 AND tenant_id = $7 AND deleted IS NULL"#,
+                   parent_id = CASE WHEN $4 THEN $5 ELSE parent_id END,
+                   is_container = COALESCE($6, is_container)
+               WHERE id = $7 AND tenant_id = $8 AND deleted IS NULL"#,
             changes.name.map(String::from),
             changes.description.is_some(),
             changes.description.flatten().map(String::from),
             changes.parent.is_some(),
             changes.parent.flatten().map(i64::from),
+            changes.is_container,
             id,
             tid,
         )
@@ -290,7 +336,7 @@ impl AssetQueryPort for PostgresAssetQuery {
     ) -> Result<Option<AssetWithTags>, AssetQueryError> {
         let Some(row) = sqlx::query_as!(
             AssetRow,
-            r#"SELECT id, tenant_id, name, description, parent_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE id = $1 AND tenant_id = $2"#,
+            r#"SELECT id, tenant_id, name, description, parent_id, is_container, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE id = $1 AND tenant_id = $2"#,
             i64::from(id),
             i64::from(tenant_id),
         )
@@ -313,7 +359,7 @@ impl AssetQueryPort for PostgresAssetQuery {
     ) -> Result<Vec<AssetWithTags>, AssetQueryError> {
         let rows = sqlx::query_as!(
             AssetRow,
-            r#"SELECT id, tenant_id, name, description, parent_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE deleted IS NULL AND tenant_id = $1 ORDER BY (parent_id IS NULL) DESC, LOWER(name) ASC"#,
+            r#"SELECT id, tenant_id, name, description, parent_id, is_container, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE deleted IS NULL AND tenant_id = $1 ORDER BY (parent_id IS NULL) DESC, LOWER(name) ASC"#,
             i64::from(tenant_id),
         )
         .fetch_all(&self.pool)
@@ -343,7 +389,7 @@ impl AssetQueryPort for PostgresAssetQuery {
 
         let rows = sqlx::query_as!(
             AssetRow,
-            r#"SELECT id, tenant_id, name, description, parent_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets
+            r#"SELECT id, tenant_id, name, description, parent_id, is_container, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets
                WHERE deleted IS NULL AND tenant_id = $1
                  AND ($2::text IS NULL OR name = $2)
                  AND ($3::text IS NULL OR strpos(lower(name), lower($3)) > 0)
@@ -370,7 +416,7 @@ impl AssetQueryPort for PostgresAssetQuery {
     ) -> Result<Vec<AssetWithTags>, AssetQueryError> {
         let rows = sqlx::query_as!(
             AssetRow,
-            r#"SELECT id, tenant_id, name, description, parent_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE deleted IS NULL AND tenant_id = $1 AND parent_id = $2 ORDER BY LOWER(name) ASC"#,
+            r#"SELECT id, tenant_id, name, description, parent_id, is_container, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE deleted IS NULL AND tenant_id = $1 AND parent_id = $2 ORDER BY LOWER(name) ASC"#,
             i64::from(tenant_id),
             i64::from(parent_id),
         )
@@ -424,7 +470,7 @@ mod postgres_tests {
         let tenant_id = insert_test_tenant(&pool).await;
         let command = PostgresAssetCommand::new(pool.clone());
 
-        let parent = create(&command, tenant_id, "Parent", None).await;
+        let parent = create_container(&command, tenant_id, "Parent", None).await;
 
         let _child = create(&command, tenant_id, "Child", Some(parent)).await;
 
@@ -527,6 +573,7 @@ mod postgres_tests {
             name: AssetName::from(name),
             description: None,
             parent,
+            is_container: false,
         }
     }
 
@@ -543,6 +590,26 @@ mod postgres_tests {
             .id
     }
 
+    async fn create_container(
+        command: &PostgresAssetCommand,
+        tenant_id: TenantId,
+        name: &str,
+        parent: Option<AssetId>,
+    ) -> AssetId {
+        let container = NewAsset {
+            is_container: true,
+            ..new_asset(name, parent)
+        };
+        command.create_asset(tenant_id, container).await.unwrap().id
+    }
+
+    fn mark_container(is_container: bool) -> PartialAsset {
+        PartialAsset {
+            is_container: Some(is_container),
+            ..Default::default()
+        }
+    }
+
     fn move_to(parent: Option<AssetId>) -> PartialAsset {
         PartialAsset {
             parent: Some(parent),
@@ -555,7 +622,7 @@ mod postgres_tests {
         let tenant_id = insert_test_tenant(&pool).await;
         let command = PostgresAssetCommand::new(pool.clone());
         let query = PostgresAssetQuery::new(pool);
-        let garage = create(&command, tenant_id, "Garage", None).await;
+        let garage = create_container(&command, tenant_id, "Garage", None).await;
         let toolbox = create(&command, tenant_id, "Toolbox", None).await;
 
         for parent in [Some(garage), None] {
@@ -579,7 +646,7 @@ mod postgres_tests {
         let tenant_id = insert_test_tenant(&pool).await;
         let command = PostgresAssetCommand::new(pool.clone());
         let query = PostgresAssetQuery::new(pool);
-        let garage = create(&command, tenant_id, "Garage", None).await;
+        let garage = create_container(&command, tenant_id, "Garage", None).await;
         let drill = command
             .create_asset(
                 tenant_id,
@@ -662,9 +729,9 @@ mod postgres_tests {
         let tenant_id = insert_test_tenant(&pool).await;
         let other_tenant = insert_test_tenant(&pool).await;
         let command = PostgresAssetCommand::new(pool);
-        let garage = create(&command, tenant_id, "Garage", None).await;
-        let toolbox = create(&command, tenant_id, "Toolbox", Some(garage)).await;
-        let spanner = create(&command, tenant_id, "Spanner", Some(toolbox)).await;
+        let garage = create_container(&command, tenant_id, "Garage", None).await;
+        let toolbox = create_container(&command, tenant_id, "Toolbox", Some(garage)).await;
+        let spanner = create_container(&command, tenant_id, "Spanner", Some(toolbox)).await;
         let foreign = create(&command, other_tenant, "Foreign", None).await;
 
         for (parent, expected) in [
@@ -685,8 +752,8 @@ mod postgres_tests {
     async fn opposing_moves_wait_for_each_other(pool: PgPool) {
         let tenant_id = insert_test_tenant(&pool).await;
         let command = PostgresAssetCommand::new(pool.clone());
-        let a = create(&command, tenant_id, "A", None).await;
-        let b = create(&command, tenant_id, "B", None).await;
+        let a = create_container(&command, tenant_id, "A", None).await;
+        let b = create_container(&command, tenant_id, "B", None).await;
 
         for _ in 0..20 {
             let (first, second) = tokio::join!(
@@ -701,6 +768,126 @@ mod postgres_tests {
                     .unwrap();
             }
         }
+    }
+
+    #[sqlx::test]
+    async fn only_containers_can_hold_assets(pool: PgPool) {
+        let tenant_id = insert_test_tenant(&pool).await;
+        let command = PostgresAssetCommand::new(pool);
+        let spanner = create(&command, tenant_id, "Spanner", None).await;
+        let drill = create(&command, tenant_id, "Drill", None).await;
+
+        let created = command
+            .create_asset(tenant_id, new_asset("Bolt", Some(spanner)))
+            .await;
+        let moved = command
+            .update_asset(tenant_id, drill, move_to(Some(spanner)))
+            .await;
+
+        assert_eq!(created, Err(AssetCommandError::ParentNotAContainer));
+        assert_eq!(moved, Err(AssetCommandError::ParentNotAContainer));
+    }
+
+    #[sqlx::test]
+    async fn the_container_setting_is_stored_and_changed_alone(pool: PgPool) {
+        let tenant_id = insert_test_tenant(&pool).await;
+        let command = PostgresAssetCommand::new(pool.clone());
+        let query = PostgresAssetQuery::new(pool);
+        let toolbox = create_container(&command, tenant_id, "Toolbox", None).await;
+
+        for (changes, expected) in [
+            (PartialAsset::default(), true),
+            (mark_container(false), false),
+            (mark_container(true), true),
+        ] {
+            command
+                .update_asset(tenant_id, toolbox, changes)
+                .await
+                .unwrap();
+            let listed = query.list_active_assets(tenant_id).await.unwrap();
+            assert_eq!(listed[0].asset.is_container, expected);
+            assert_eq!(listed[0].asset.name.as_str(), "Toolbox");
+        }
+    }
+
+    #[sqlx::test]
+    async fn a_container_can_be_unmarked_only_once_it_is_empty(pool: PgPool) {
+        let tenant_id = insert_test_tenant(&pool).await;
+        let other_tenant = insert_test_tenant(&pool).await;
+        let command = PostgresAssetCommand::new(pool);
+        let toolbox = create_container(&command, tenant_id, "Toolbox", None).await;
+        let spanner = create(&command, tenant_id, "Spanner", Some(toolbox)).await;
+        let unmark = |tenant| command.update_asset(tenant, toolbox, mark_container(false));
+
+        assert_eq!(
+            unmark(tenant_id).await,
+            Err(AssetCommandError::ContainerNotEmpty)
+        );
+        assert_eq!(unmark(other_tenant).await, Err(AssetCommandError::NotFound));
+        command.delete_asset(tenant_id, spanner).await.unwrap();
+        assert_eq!(unmark(tenant_id).await, Ok(()));
+    }
+
+    #[sqlx::test]
+    async fn unmarking_a_container_races_safely_with_filling_it(pool: PgPool) {
+        let tenant_id = insert_test_tenant(&pool).await;
+        let command = PostgresAssetCommand::new(pool);
+        let drill = create(&command, tenant_id, "Drill", None).await;
+
+        for _ in 0..20 {
+            let toolbox = create_container(&command, tenant_id, "Toolbox", None).await;
+            let (unmarked, created) = tokio::join!(
+                command.update_asset(tenant_id, toolbox, mark_container(false)),
+                command.create_asset(tenant_id, new_asset("Spanner", Some(toolbox))),
+            );
+            assert!(unmarked.is_ok() != created.is_ok());
+
+            let shelf = create_container(&command, tenant_id, "Shelf", None).await;
+            let (moved, unmarked) = tokio::join!(
+                command.update_asset(tenant_id, drill, move_to(Some(shelf))),
+                command.update_asset(tenant_id, shelf, mark_container(false)),
+            );
+            assert!(unmarked.is_ok() != moved.is_ok());
+        }
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn the_migration_marks_assets_that_hold_active_assets(pool: PgPool) {
+        const CONTAINER_MIGRATION: i64 = 20261228109000;
+        let mut before = sqlx::migrate!("./migrations");
+        before
+            .migrations
+            .to_mut()
+            .retain(|m| m.version < CONTAINER_MIGRATION);
+        before.run(&pool).await.unwrap();
+        let tenant_id = insert_test_tenant(&pool).await;
+        sqlx::query(
+            "INSERT INTO assets (id, tenant_id, name, parent_id, deleted) VALUES
+                (1, $1, 'Garage', NULL, NULL),
+                (2, $1, 'Toolbox', 1, NULL),
+                (3, $1, 'Spanner', 2, NULL),
+                (4, $1, 'Emptied box', NULL, NULL),
+                (5, $1, 'Lost bolt', 4, NOW())",
+        )
+        .bind(i64::from(tenant_id))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        run_migrations(&pool).await.unwrap();
+
+        let assets = PostgresAssetQuery::new(pool)
+            .list_active_assets(tenant_id)
+            .await
+            .unwrap();
+        let mut containers: Vec<_> = assets
+            .iter()
+            .filter(|a| a.asset.is_container)
+            .map(|a| a.asset.name.as_str())
+            .collect();
+        containers.sort_unstable();
+        assert_eq!(assets.len(), 4);
+        assert_eq!(containers, ["Garage", "Toolbox"]);
     }
 
     #[sqlx::test]

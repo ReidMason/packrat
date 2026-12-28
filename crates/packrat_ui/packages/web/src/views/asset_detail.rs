@@ -358,6 +358,7 @@ fn AssetDescriptionSection(
                         spawn(async move {
                             let changes = UpdateAssetRequest {
                                 description: Some(text),
+                                ..Default::default()
                             };
                             match api_client::update_asset(
                                 &base,
@@ -411,6 +412,79 @@ fn AssetDescriptionSection(
                 p { class: "text-sm text-ui-text-muted", "No description yet." }
             }
 
+            if let Some(e) = error() {
+                p { class: "text-sm text-ui-error", "{e}" }
+            }
+        }
+    }
+}
+
+#[component]
+fn AssetContainerSection(
+    tenant_id: i64,
+    asset_id: i64,
+    is_container: bool,
+    on_saved: EventHandler<()>,
+) -> Element {
+    let api_base = use_context::<Signal<String>>();
+    let auth_token = use_context::<Signal<Option<String>>>();
+
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| Option::<String>::None);
+
+    use_effect(use_reactive(&asset_id, move |_| error.set(None)));
+
+    rsx! {
+        div {
+            class: "pt-2 border-t border-ui-bg-dim space-y-2",
+            div {
+                class: "flex items-center justify-between gap-3",
+                h2 { class: "text-sm font-semibold text-ui-text", "Container" }
+                button {
+                    r#type: "button",
+                    class: "text-sm font-medium text-ui-primary hover:underline disabled:opacity-50",
+                    disabled: busy(),
+                    onclick: move |_| {
+                        let base = api_base();
+                        let token = auth_token();
+                        busy.set(true);
+                        error.set(None);
+                        spawn(async move {
+                            let changes = UpdateAssetRequest {
+                                is_container: Some(!is_container),
+                                ..Default::default()
+                            };
+                            match api_client::update_asset(
+                                &base,
+                                tenant_id,
+                                asset_id,
+                                &changes,
+                                token.as_deref(),
+                            )
+                            .await
+                            {
+                                Ok(()) => on_saved.call(()),
+                                Err(e) => error.set(Some(e)),
+                            }
+                            busy.set(false);
+                        });
+                    },
+                    if busy() {
+                        "Saving…"
+                    } else if is_container {
+                        "Unmark as container"
+                    } else {
+                        "Mark as container"
+                    }
+                }
+            }
+            p { class: "text-sm text-ui-text-muted",
+                if is_container {
+                    "Other assets can be stored in this."
+                } else {
+                    "Other assets can't be stored in this."
+                }
+            }
             if let Some(e) = error() {
                 p { class: "text-sm text-ui-error", "{e}" }
             }
@@ -512,6 +586,15 @@ pub fn AssetDetail(tenant_id: i64, id: i64) -> Element {
                                 tenant_id: route_tid,
                                 asset_id,
                                 description: asset.description.clone(),
+                                on_saved: move |_| {
+                                    refresh_gen.set(refresh_gen() + 1);
+                                },
+                            }
+
+                            AssetContainerSection {
+                                tenant_id: route_tid,
+                                asset_id,
+                                is_container: asset.is_container,
                                 on_saved: move |_| {
                                     refresh_gen.set(refresh_gen() + 1);
                                 },

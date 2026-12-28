@@ -11,6 +11,8 @@ pub struct CreateAssetDto {
     pub description: Option<String>,
     #[serde(default)]
     pub parent_id: Option<i64>,
+    #[serde(default)]
+    pub is_container: bool,
 }
 
 /// Omitted fields are unchanged. A `null` `parent_id` moves the asset to the top level, and a
@@ -23,6 +25,8 @@ pub struct UpdateAssetDto {
     pub description: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     pub parent_id: Option<Option<i64>>,
+    #[serde(default)]
+    pub is_container: Option<bool>,
 }
 
 fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
@@ -48,6 +52,7 @@ pub struct AssetDto {
     pub name: String,
     pub description: Option<String>,
     pub parent_id: Option<i64>,
+    pub is_container: bool,
     pub created: String,
     pub deleted: Option<String>,
     #[serde(default)]
@@ -62,6 +67,7 @@ impl AssetDto {
             name: e.asset.name.as_str().to_string(),
             description: e.asset.description.map(String::from),
             parent_id: e.asset.parent.map(i64::from),
+            is_container: e.asset.is_container,
             created: e.asset.created.to_string(),
             deleted: e.asset.deleted.map(|d| d.to_string()),
             tags: e.tags.into_iter().map(TagDto::from_tag).collect(),

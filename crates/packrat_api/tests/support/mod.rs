@@ -270,6 +270,25 @@ impl AuthorizationQueryPort for InMemory {
     }
 }
 
+fn check_parent(
+    assets: &[AssetWithTags],
+    tenant_id: TenantId,
+    parent: AssetId,
+) -> Result<(), AssetCommandError> {
+    let parent = assets
+        .iter()
+        .map(|a| &a.asset)
+        .find(|a| a.id == parent && !a.is_deleted())
+        .ok_or(AssetCommandError::ParentNotFound)?;
+    if parent.tenant_id != tenant_id {
+        return Err(AssetCommandError::ParentInAnotherTenant);
+    }
+    if !parent.is_container {
+        return Err(AssetCommandError::ParentNotAContainer);
+    }
+    Ok(())
+}
+
 #[async_trait]
 impl AssetCommandPort for InMemory {
     async fn create_asset(
@@ -280,13 +299,7 @@ impl AssetCommandPort for InMemory {
         self.check(AssetCommandError::Persist)?;
         let mut assets = self.assets.lock().unwrap();
         if let Some(parent) = new_asset.parent {
-            match assets.iter().find(|a| a.asset.id == parent) {
-                None => return Err(AssetCommandError::ParentNotFound),
-                Some(a) if a.asset.tenant_id != tenant_id => {
-                    return Err(AssetCommandError::ParentInAnotherTenant);
-                }
-                Some(_) => {}
-            }
+            check_parent(&assets, tenant_id, parent)?;
         }
         let id = AssetId::from(assets.len() as i64 + 1);
         let asset = new_asset.into_asset(id, tenant_id, AssetTimestamp::now());
@@ -309,13 +322,7 @@ impl AssetCommandPort for InMemory {
                 .find(|a| a.id == id && !a.is_deleted())
         };
         if let Some(Some(parent)) = changes.parent {
-            match find(parent) {
-                None => return Err(AssetCommandError::ParentNotFound),
-                Some(a) if a.tenant_id != tenant_id => {
-                    return Err(AssetCommandError::ParentInAnotherTenant);
-                }
-                Some(_) => {}
-            }
+            check_parent(&assets, tenant_id, parent)?;
             let mut ancestor = Some(parent);
             while let Some(current) = ancestor {
                 if current == id {
@@ -324,12 +331,18 @@ impl AssetCommandPort for InMemory {
                 ancestor = find(current).and_then(|a| a.parent);
             }
         }
-        assets
+        let holds_assets = assets
+            .iter()
+            .any(|a| a.asset.parent == Some(id) && !a.asset.is_deleted());
+        let asset = assets
             .iter_mut()
             .map(|a| &mut a.asset)
             .find(|a| a.id == id && a.tenant_id == tenant_id && !a.is_deleted())
-            .ok_or(AssetCommandError::NotFound)?
-            .apply_partial(changes);
+            .ok_or(AssetCommandError::NotFound)?;
+        if changes.is_container == Some(false) && holds_assets {
+            return Err(AssetCommandError::ContainerNotEmpty);
+        }
+        asset.apply_partial(changes);
         Ok(())
     }
 

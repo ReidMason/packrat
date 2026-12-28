@@ -12,18 +12,23 @@ pub fn NewAsset(tenant_id: i64) -> Element {
 
     let mut name = use_signal(String::new);
     let mut description = use_signal(String::new);
-    let mut parent_sel = use_signal(String::new);
+    let mut location_sel = use_signal(String::new);
+    let mut is_container = use_signal(|| false);
     let mut flash = use_signal(|| Option::<String>::None);
     let mut last_created = use_signal(|| Option::<(i64, i64)>::None);
     let mut busy = use_signal(|| false);
     let mut list_gen = use_signal(|| 0u32);
 
-    let assets = use_resource(move || {
+    let containers = use_resource(move || {
         let _ = list_gen();
         let base = api_base();
         let token = auth_token();
         let tid = tenant_id;
-        async move { api_client::list_assets(&base, tid, token.as_deref()).await }
+        async move {
+            let mut assets = api_client::list_assets(&base, tid, token.as_deref()).await?;
+            assets.retain(|asset| asset.is_container);
+            Ok::<_, String>(assets)
+        }
     });
 
     rsx! {
@@ -34,7 +39,7 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                 class: "space-y-1",
                 h1 { class: "text-2xl font-semibold text-ui-text tracking-tight", "New asset" }
                 p { class: "text-sm text-ui-text-muted",
-                    "Only the name is required. Pick a parent to nest the asset, or leave it at the top level."
+                    "Only the name is required. Pick the container it is stored in, or leave it at the top level."
                 }
             }
 
@@ -66,19 +71,20 @@ pub fn NewAsset(tenant_id: i64) -> Element {
 
                 div {
                     class: "flex flex-col gap-2 text-sm text-ui-text-muted",
-                    span { "Parent" }
-                    match assets() {
+                    span { "Location" }
+                    match containers() {
                         None => rsx! {
-                            p { class: "text-sm text-ui-text-dim", "Loading assets…" }
+                            p { class: "text-sm text-ui-text-dim", "Loading containers…" }
                         },
                         Some(Err(err)) => rsx! {
                             p { class: "text-sm text-ui-error", "{err}" }
                         },
                         Some(Ok(list)) => rsx! {
                             select {
+                                aria_label: "Location",
                                 class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-ui-text focus:outline-none focus:ring-2 focus:ring-ui-secondary",
-                                value: "{parent_sel}",
-                                onchange: move |e| *parent_sel.write() = e.value(),
+                                value: "{location_sel}",
+                                onchange: move |e| *location_sel.write() = e.value(),
                                 option { value: "", "— None (top level) —" }
                                 for row in list.iter() {
                                     option {
@@ -88,7 +94,27 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                                     }
                                 }
                             }
+                            if list.is_empty() {
+                                p { class: "text-xs text-ui-text-dim",
+                                    "No containers yet. Mark an asset as a container to store others in it."
+                                }
+                            }
                         },
+                    }
+                }
+
+                label {
+                    class: "flex items-start gap-3 text-sm text-ui-text",
+                    input {
+                        r#type: "checkbox",
+                        class: "mt-1 accent-ui-primary",
+                        checked: is_container(),
+                        onchange: move |e| is_container.set(e.checked()),
+                    }
+                    span {
+                        class: "flex flex-col",
+                        "This is a container"
+                        span { class: "text-xs text-ui-text-muted", "Other assets can be stored in it." }
                     }
                 }
 
@@ -104,12 +130,12 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                                 flash.set(Some("Name is required.".into()));
                                 return;
                             }
-                            let parent_id = match parent_sel().trim() {
+                            let parent_id = match location_sel().trim() {
                                 "" => None,
                                 s => match s.parse::<i64>() {
                                     Ok(id) => Some(id),
                                     Err(_) => {
-                                        flash.set(Some("Choose a parent from the list.".into()));
+                                        flash.set(Some("Choose a location from the list.".into()));
                                         return;
                                     }
                                 },
@@ -118,6 +144,7 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                                 name: n,
                                 description: description(),
                                 parent_id,
+                                is_container: is_container(),
                             };
                             let recent_sig = recent;
                             let token = auth_token();
@@ -145,7 +172,8 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                                         flash.set(Some(format!("Created “{}”.", asset.name)));
                                         name.write().clear();
                                         description.write().clear();
-                                        parent_sel.write().clear();
+                                        location_sel.write().clear();
+                                        is_container.set(false);
                                         *list_gen.write() += 1;
                                     }
                                     Err(err) => flash.set(Some(format!("Error: {err}"))),
