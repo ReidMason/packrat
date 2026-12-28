@@ -97,7 +97,7 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                 class: "space-y-1",
                 h1 { class: "text-2xl font-semibold text-ui-text tracking-tight", "Inbox" }
                 p { class: "text-sm text-ui-text-muted leading-relaxed",
-                    "Each photo becomes a draft here, shared with everyone who can edit assets in this workspace."
+                    "Photos become drafts here, shared with everyone who can edit assets in this workspace."
                 }
             }
 
@@ -138,12 +138,12 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                             match model_problem {
                                 Some(ModelProblem::Unreachable) => rsx! {
                                     p { role: "status", class: "text-sm text-ui-text-muted",
-                                        "The model is offline. Waiting drafts will be filled in once it's back, or you can fill them in yourself."
+                                        "The model is offline. Everything waiting will be processed once it's back. You can fill in drafts yourself in the meantime."
                                     }
                                 },
                                 Some(ModelProblem::Refused) => rsx! {
                                     p { role: "status", class: "text-sm text-ui-error",
-                                        "The model isn't working. Ask whoever hosts Packrat to check its model settings. Waiting drafts will be filled in once it works, or you can fill them in yourself."
+                                        "The model isn't working. Ask whoever hosts Packrat to check its model settings. Everything waiting will be processed once it works. You can fill in drafts yourself in the meantime."
                                     }
                                 },
                                 None => rsx! {},
