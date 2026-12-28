@@ -6189,11 +6189,13 @@ name = "web"
 version = "0.1.0"
 dependencies = [
  "dioxus",
+ "js-sys",
  "reqwest",
  "serde",
  "serde_json",
  "ui",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 

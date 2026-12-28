@@ -5,7 +5,7 @@ use std::time::Duration;
 use packrat_api::{AppState, build_app, parse_flag, parse_origins};
 use packrat_infrastructure::{
     BlockingPasswordHasher, PostgresAssetCommand, PostgresAssetQuery, PostgresAuthorizationQuery,
-    PostgresReadiness, PostgresTags, PostgresTenantCommand, PostgresTenantQuery,
+    PostgresDrafts, PostgresReadiness, PostgresTags, PostgresTenantCommand, PostgresTenantQuery,
     PostgresUserCommand, PostgresUserQuery, PostgresUserSessionCommand, PostgresUserSessionQuery,
     connect_pool, run_migrations,
 };
@@ -83,6 +83,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let static_ui = static_ui_dir();
 
     let tags = Arc::new(PostgresTags::new(pool.clone()));
+    let drafts = Arc::new(PostgresDrafts::new(pool.clone()));
     let state = AppState {
         readiness: Arc::new(PostgresReadiness::new(pool.clone())),
         command: Arc::new(PostgresAssetCommand::new(pool.clone())),
@@ -96,6 +97,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         authorization: Arc::new(PostgresAuthorizationQuery::new(pool)),
         tag_command: tags.clone(),
         tag_query: tags,
+        draft_command: drafts.clone(),
+        draft_query: drafts.clone(),
+        photo_query: drafts,
         password_hasher: Arc::new(BlockingPasswordHasher::new(
             std::thread::available_parallelism().map_or(1, usize::from),
         )),

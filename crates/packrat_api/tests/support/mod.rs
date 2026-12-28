@@ -1,12 +1,12 @@
 #![allow(dead_code)]
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use axum::Router;
 use axum::body::Body;
-use axum::http::{HeaderValue, Method, Request, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
 use axum::response::Response;
 use http_body_util::BodyExt;
 use packrat_api::{AppState, build_app};
@@ -15,6 +15,8 @@ use packrat_domain::PermissionSlug;
 use packrat_domain::aggregates::partial_asset::PartialAsset;
 use packrat_domain::aggregates::user_session::{TokenHash, UserSession};
 use packrat_domain::asset::{Asset, AssetId, AssetName, AssetTimestamp};
+use packrat_domain::draft::{Draft, DraftId};
+use packrat_domain::photo::{Photo, PhotoId};
 use packrat_domain::tag::{Tag, TagId, TagName};
 use packrat_domain::tenant::{Tenant, TenantId, TenantName};
 use packrat_domain::user::{Email, PasswordHash, User, UserId};
@@ -28,6 +30,9 @@ pub struct InMemory {
     sessions: Mutex<Vec<UserSession>>,
     assets: Mutex<Vec<AssetWithTags>>,
     tags: Mutex<Vec<Tag>>,
+    drafts: Mutex<Vec<Draft>>,
+    photos: Mutex<Vec<(PhotoId, TenantId, Photo)>>,
+    last_id: AtomicI64,
     hide_users_from_queries: AtomicBool,
     database_down: AtomicBool,
     denied: Mutex<Vec<PermissionSlug>>,
@@ -36,7 +41,7 @@ pub struct InMemory {
 pub const DATABASE_ERROR: &str = "connection to 10.0.0.5 refused";
 
 impl InMemory {
-    /// Fails every user, asset and tag operation. Sessions and permissions keep working.
+    /// Fails every user, asset, tag, draft and photo operation. Sessions and permissions keep working.
     pub fn take_database_down(&self) {
         self.database_down.store(true, Ordering::Relaxed);
     }
@@ -50,6 +55,16 @@ impl InMemory {
             return Err(error(DATABASE_ERROR.into()));
         }
         Ok(())
+    }
+
+    fn next_id(&self) -> i64 {
+        self.last_id.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    fn with_author(&self, draft: Draft) -> Option<DraftWithAuthor> {
+        let users = self.users.lock().unwrap();
+        let author = users.iter().find(|u| u.id == draft.added_by)?.email.clone();
+        Some(DraftWithAuthor { draft, author })
     }
 
     fn active_assets(&self, tenant_id: TenantId) -> Vec<AssetWithTags> {
@@ -100,6 +115,9 @@ impl TestApp {
             authorization: store.clone(),
             tag_command: store.clone(),
             tag_query: store.clone(),
+            draft_command: store.clone(),
+            draft_query: store.clone(),
+            photo_query: store.clone(),
             password_hasher: Arc::new(BlockingPasswordHasher::new(4)),
             signup_enabled,
         };
@@ -139,21 +157,35 @@ impl TestApp {
         token: Option<&str>,
         body: Value,
     ) -> (StatusCode, Value) {
-        let mut request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header(header::CONTENT_TYPE, "application/json");
-        if let Some(token) = token {
-            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
-        }
-        let request = request.body(Body::from(body.to_string())).unwrap();
-        let response = self.respond(request).await;
-        let status = response.status();
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let body = Body::from(body.to_string());
+        let (status, _, bytes) = self
+            .send_raw(method, path, token, "application/json", body)
+            .await;
         (
             status,
             serde_json::from_slice(&bytes).unwrap_or(Value::Null),
         )
+    }
+
+    pub async fn send_raw(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        content_type: &str,
+        body: Body,
+    ) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::CONTENT_TYPE, content_type);
+        if let Some(token) = token {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let response = self.respond(request.body(body).unwrap()).await;
+        let (parts, body) = response.into_parts();
+        let bytes = body.collect().await.unwrap().to_bytes();
+        (parts.status, parts.headers, bytes.to_vec())
     }
 }
 
@@ -458,5 +490,92 @@ impl TagQueryPort for InMemory {
         let mut tags = self.tags.lock().unwrap().clone();
         tags.retain(|t| t.tenant_id == tenant_id && t.name.normalized().starts_with(&prefix));
         Ok(tags)
+    }
+}
+
+#[async_trait]
+impl DraftCommandPort for InMemory {
+    async fn add_draft(
+        &self,
+        tenant_id: TenantId,
+        added_by: UserId,
+        photo: Photo,
+    ) -> Result<DraftWithAuthor, DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let draft = Draft {
+            id: DraftId::from(self.next_id()),
+            tenant_id,
+            photo_id: PhotoId::from(self.next_id()),
+            added_by,
+            created: AssetTimestamp::now(),
+        };
+        let added = self
+            .with_author(draft.clone())
+            .ok_or_else(|| DraftCommandError::Persist("unknown user".into()))?;
+        let mut photos = self.photos.lock().unwrap();
+        photos.push((draft.photo_id, tenant_id, photo));
+        self.drafts.lock().unwrap().push(draft);
+        Ok(added)
+    }
+
+    async fn discard_draft(
+        &self,
+        tenant_id: TenantId,
+        id: DraftId,
+    ) -> Result<(), DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut drafts = self.drafts.lock().unwrap();
+        let index = drafts
+            .iter()
+            .position(|d| d.id == id && d.tenant_id == tenant_id)
+            .ok_or(DraftCommandError::NotFound)?;
+        let photo_id = drafts.remove(index).photo_id;
+        if !drafts.iter().any(|d| d.photo_id == photo_id) {
+            self.photos.lock().unwrap().retain(|p| p.0 != photo_id);
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl DraftQueryPort for InMemory {
+    async fn list_drafts(
+        &self,
+        tenant_id: TenantId,
+    ) -> Result<Vec<DraftWithAuthor>, DraftQueryError> {
+        self.check(DraftQueryError::Infrastructure)?;
+        let drafts = self.drafts.lock().unwrap();
+        Ok(drafts
+            .iter()
+            .filter(|d| d.tenant_id == tenant_id)
+            .filter_map(|d| self.with_author(d.clone()))
+            .collect())
+    }
+
+    async fn get_draft(
+        &self,
+        tenant_id: TenantId,
+        id: DraftId,
+    ) -> Result<Option<DraftWithAuthor>, DraftQueryError> {
+        self.check(DraftQueryError::Infrastructure)?;
+        let drafts = self.drafts.lock().unwrap();
+        let draft = drafts
+            .iter()
+            .find(|d| d.id == id && d.tenant_id == tenant_id);
+        Ok(draft.cloned().and_then(|d| self.with_author(d)))
+    }
+}
+
+#[async_trait]
+impl PhotoQueryPort for InMemory {
+    async fn get_photo(
+        &self,
+        tenant_id: TenantId,
+        id: PhotoId,
+    ) -> Result<Option<Photo>, PhotoQueryError> {
+        self.check(PhotoQueryError::Infrastructure)?;
+        let photos = self.photos.lock().unwrap();
+        let found = photos.iter().find(|p| p.0 == id && p.1 == tenant_id);
+        Ok(found.map(|p| p.2.clone()))
     }
 }

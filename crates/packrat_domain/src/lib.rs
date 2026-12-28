@@ -2,7 +2,9 @@ pub mod aggregates;
 pub mod permission_slug;
 
 pub use aggregates::asset;
+pub use aggregates::draft;
 pub use aggregates::partial_asset;
+pub use aggregates::photo;
 pub use aggregates::tag;
 pub use aggregates::tenant;
 pub use aggregates::user;

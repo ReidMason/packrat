@@ -1,0 +1,151 @@
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
+use axum::extract::{Extension, Path, State};
+use axum::http::{StatusCode, header};
+use axum::response::IntoResponse;
+use packrat_application::{
+    DraftCommandError, add_draft, discard_draft, get_draft, get_draft_photo, list_drafts,
+};
+use packrat_domain::PermissionSlug;
+use packrat_domain::draft::DraftId;
+use packrat_domain::photo::{Photo, PhotoError};
+use packrat_domain::tenant::TenantId;
+
+use crate::authorization::ensure_tenant_permission;
+use crate::dto::{DraftDto, SuccessBody};
+use crate::error::{ApiError, api_error, internal_error};
+use crate::middleware::AuthSession;
+use crate::state::AppState;
+
+fn photo_error(err: PhotoError) -> ApiError {
+    let status = match err {
+        PhotoError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+        PhotoError::UnsupportedFormat => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+    };
+    api_error(status, err.to_string())
+}
+
+fn body_error(err: BytesRejection) -> ApiError {
+    match err.status() {
+        StatusCode::PAYLOAD_TOO_LARGE => photo_error(PhotoError::TooLarge),
+        status => api_error(status, "could not read the photo"),
+    }
+}
+
+fn command_error(err: DraftCommandError) -> ApiError {
+    match err {
+        DraftCommandError::NotFound => api_error(StatusCode::NOT_FOUND, err.to_string()),
+        DraftCommandError::Persist(_) => internal_error(err),
+    }
+}
+
+fn draft_not_found() -> ApiError {
+    command_error(DraftCommandError::NotFound)
+}
+
+async fn ensure_can_edit(
+    state: &AppState,
+    session: &AuthSession,
+    tenant_id: i64,
+) -> Result<(), ApiError> {
+    ensure_tenant_permission(state, session, tenant_id, PermissionSlug::AssetsWrite).await
+}
+
+pub async fn list_drafts_handler(
+    State(state): State<AppState>,
+    Extension(session): Extension<AuthSession>,
+    Path(tenant_id): Path<i64>,
+) -> Result<Json<SuccessBody<Vec<DraftDto>>>, ApiError> {
+    ensure_can_edit(&state, &session, tenant_id).await?;
+    let drafts = list_drafts(state.draft_query.as_ref(), TenantId::from(tenant_id))
+        .await
+        .map_err(internal_error)?;
+    Ok(Json(SuccessBody::new(
+        drafts.into_iter().map(DraftDto::from).collect(),
+    )))
+}
+
+pub async fn add_draft_handler(
+    State(state): State<AppState>,
+    Extension(session): Extension<AuthSession>,
+    Path(tenant_id): Path<i64>,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<(StatusCode, Json<SuccessBody<DraftDto>>), ApiError> {
+    ensure_can_edit(&state, &session, tenant_id).await?;
+    let photo = Photo::parse(body.map_err(body_error)?.into()).map_err(photo_error)?;
+    let draft = add_draft(
+        state.draft_command.as_ref(),
+        TenantId::from(tenant_id),
+        session.user_id,
+        photo,
+    )
+    .await
+    .map_err(command_error)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(SuccessBody::new(DraftDto::from(draft))),
+    ))
+}
+
+pub async fn get_draft_handler(
+    State(state): State<AppState>,
+    Extension(session): Extension<AuthSession>,
+    Path((tenant_id, id)): Path<(i64, i64)>,
+) -> Result<Json<SuccessBody<DraftDto>>, ApiError> {
+    ensure_can_edit(&state, &session, tenant_id).await?;
+    let draft = get_draft(
+        state.draft_query.as_ref(),
+        TenantId::from(tenant_id),
+        DraftId::from(id),
+    )
+    .await
+    .map_err(internal_error)?
+    .ok_or_else(draft_not_found)?;
+    Ok(Json(SuccessBody::new(DraftDto::from(draft))))
+}
+
+pub async fn get_draft_photo_handler(
+    State(state): State<AppState>,
+    Extension(session): Extension<AuthSession>,
+    Path((tenant_id, id)): Path<(i64, i64)>,
+) -> Result<impl IntoResponse, ApiError> {
+    ensure_can_edit(&state, &session, tenant_id).await?;
+    let photo = get_draft_photo(
+        state.draft_query.as_ref(),
+        state.photo_query.as_ref(),
+        TenantId::from(tenant_id),
+        DraftId::from(id),
+    )
+    .await
+    .map_err(internal_error)?
+    .ok_or_else(draft_not_found)?;
+    Ok(photo_response(photo))
+}
+
+pub async fn discard_draft_handler(
+    State(state): State<AppState>,
+    Extension(session): Extension<AuthSession>,
+    Path((tenant_id, id)): Path<(i64, i64)>,
+) -> Result<StatusCode, ApiError> {
+    ensure_can_edit(&state, &session, tenant_id).await?;
+    discard_draft(
+        state.draft_command.as_ref(),
+        TenantId::from(tenant_id),
+        DraftId::from(id),
+    )
+    .await
+    .map(|_| StatusCode::NO_CONTENT)
+    .map_err(command_error)
+}
+
+fn photo_response(photo: Photo) -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, photo.format().media_type()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        photo.into_bytes(),
+    )
+}
