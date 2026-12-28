@@ -38,6 +38,15 @@ pub fn DraftDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
                         }
                         dl {
                             class: "grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm text-ui-text-muted",
+                            dt { "Location" }
+                            dd { class: "min-w-0 break-words",
+                                match draft.location_id {
+                                    Some(location_id) => rsx! {
+                                        DraftLocation { tenant_id: draft.tenant_id, location_id }
+                                    },
+                                    None => rsx! { "Not chosen" },
+                                }
+                            }
                             dt { "Added by" }
                             dd { class: "min-w-0 break-words", "{draft.added_by}" }
                             dt { "Created" }
@@ -51,6 +60,36 @@ pub fn DraftDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
                 },
             }
         }
+    }
+}
+
+#[component]
+fn DraftLocation(tenant_id: ReadSignal<i64>, location_id: ReadSignal<i64>) -> Element {
+    let api_base = use_context::<Signal<String>>();
+    let auth_token = use_context::<Signal<Option<String>>>();
+
+    let location = use_resource(move || async move {
+        api_client::get_asset(
+            &api_base(),
+            tenant_id(),
+            location_id(),
+            auth_token().as_deref(),
+        )
+        .await
+    });
+
+    match location() {
+        None => rsx! { "Loading…" },
+        Some(Err(e)) => rsx! {
+            span { class: "text-ui-error", "{e}" }
+        },
+        Some(Ok(location)) => rsx! {
+            Link {
+                class: "font-medium text-ui-primary hover:underline",
+                to: Route::AssetDetail { tenant_id: location.tenant_id, id: location.id },
+                "{location.name}"
+            }
+        },
     }
 }
 
