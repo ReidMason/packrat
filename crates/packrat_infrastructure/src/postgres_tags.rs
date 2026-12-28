@@ -49,8 +49,8 @@ async fn find_or_create_tag(
     Ok(to_tag(existing.id, existing.name))
 }
 
-/// Tags an asset created in the same transaction, creating the tags that do not exist yet.
-pub(crate) async fn tag_new_asset(
+/// Adds tags to an asset, creating the ones that do not exist yet, and returns those named.
+pub(crate) async fn add_asset_tags(
     conn: &mut PgConnection,
     tenant_id: TenantId,
     asset_id: i64,
@@ -68,7 +68,8 @@ pub(crate) async fn tag_new_asset(
 
     let tag_ids: Vec<i64> = tags.iter().map(|tag| i64::from(tag.id)).collect();
     sqlx::query!(
-        "INSERT INTO asset_tags (asset_id, tag_id) SELECT $1, unnest($2::bigint[])",
+        "INSERT INTO asset_tags (asset_id, tag_id) SELECT $1, unnest($2::bigint[])
+         ON CONFLICT DO NOTHING",
         asset_id,
         &tag_ids,
     )

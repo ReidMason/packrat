@@ -6,7 +6,7 @@ use packrat_application::{
     AssetCommandError, AssetCommandPort, AssetQueryError, AssetQueryPort, AssetSearchQuery,
     AssetWithTags,
 };
-use packrat_domain::aggregates::partial_asset::PartialAsset;
+use packrat_domain::aggregates::partial_asset::{ExpectedAsset, PartialAsset};
 use packrat_domain::asset::{
     Asset, AssetDescription, AssetId, AssetName, AssetTimestamp, NewAsset,
 };
@@ -16,7 +16,7 @@ use packrat_domain::tenant::TenantId;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgConnection, PgPool};
 
-use crate::postgres_tags::tag_new_asset;
+use crate::postgres_tags::add_asset_tags;
 use crate::timestamp::{from_db, to_db};
 
 struct AssetRow {
@@ -145,7 +145,7 @@ pub(crate) async fn insert_asset(
     .fetch_one(&mut *conn)
     .await
     .map_err(persist_error)?;
-    let tags = tag_new_asset(conn, tenant_id, id, &new_asset.tags)
+    let tags = add_asset_tags(conn, tenant_id, id, &new_asset.tags)
         .await
         .map_err(persist_error)?;
 
@@ -224,6 +224,25 @@ impl AssetCommandPort for PostgresAssetCommand {
             return Err(AssetCommandError::ContainerNotEmpty);
         }
 
+        if changes.expected != ExpectedAsset::default() {
+            let current = sqlx::query!(
+                "SELECT description, parent_id FROM assets
+                 WHERE id = $1 AND tenant_id = $2 AND deleted IS NULL
+                 FOR NO KEY UPDATE",
+                id,
+                tid,
+            )
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(persist_error)?
+            .ok_or(AssetCommandError::NotFound)?;
+            let description = current.description.map(AssetDescription::from);
+            let parent = current.parent_id.map(AssetId::from);
+            if !changes.expected.matches(&description, parent) {
+                return Err(AssetCommandError::ChangedMeanwhile);
+            }
+        }
+
         let result = sqlx::query!(
             r#"UPDATE assets
                SET name = COALESCE($1, name),
@@ -247,6 +266,9 @@ impl AssetCommandPort for PostgresAssetCommand {
         if result.rows_affected() == 0 {
             return Err(AssetCommandError::NotFound);
         }
+        add_asset_tags(&mut tx, tenant_id, id, &changes.add_tags)
+            .await
+            .map_err(persist_error)?;
 
         tx.commit().await.map_err(persist_error)
     }
@@ -986,6 +1008,108 @@ mod postgres_tests {
         assert_eq!(asset_failure, Err(AssetCommandError::ParentNotFound));
         assert_eq!(query.list_active_assets(tenant_id).await.unwrap(), []);
         assert_eq!(tags.list_tags(tenant_id, None).await.unwrap(), []);
+    }
+
+    fn add_tags(names: &[&str]) -> PartialAsset {
+        PartialAsset {
+            add_tags: names.iter().copied().map(TagName::from).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[sqlx::test]
+    async fn added_tags_join_the_existing_ones_and_other_changes(pool: PgPool) {
+        let tenant_id = insert_test_tenant(&pool).await;
+        let command = PostgresAssetCommand::new(pool.clone());
+        let query = PostgresAssetQuery::new(pool);
+        let garage = create_container(&command, tenant_id, "Garage", None).await;
+        let spanner = command
+            .create_asset(tenant_id, tagged("Spanner", &["Tool"]))
+            .await
+            .unwrap()
+            .asset
+            .id;
+
+        let changes = PartialAsset {
+            description: Some(AssetDescription::parse("Chrome")),
+            parent: Some(Some(garage)),
+            ..add_tags(&["TOOL", "metal", "Metal"])
+        };
+        command
+            .update_asset(tenant_id, spanner, changes)
+            .await
+            .unwrap();
+
+        let found = query.get_asset_by_id(tenant_id, spanner).await;
+        let found = found.unwrap().unwrap();
+        assert_eq!(tag_names(&found.tags), ["metal", "Tool"]);
+        assert_eq!(found.asset.description, AssetDescription::parse("Chrome"));
+        assert_eq!(found.asset.parent, Some(garage));
+    }
+
+    #[sqlx::test]
+    async fn an_update_is_saved_whole_or_not_at_all(pool: PgPool) {
+        let tenant_id = insert_test_tenant(&pool).await;
+        let command = PostgresAssetCommand::new(pool.clone());
+        let query = PostgresAssetQuery::new(pool.clone());
+        let tags = PostgresTags::new(pool);
+        let spanner = create(&command, tenant_id, "Spanner", None).await;
+        let before = query.get_asset_by_id(tenant_id, spanner).await.unwrap();
+        let describe = |changes| PartialAsset {
+            description: Some(AssetDescription::parse("Chrome")),
+            ..changes
+        };
+
+        // Postgres rejects NUL in text, so the second tag fails after the update and first tag.
+        let bad_tag = describe(add_tags(&["metal", "tool\0"]));
+        let bad_parent = PartialAsset {
+            parent: Some(Some(AssetId::from(999))),
+            ..describe(add_tags(&["metal"]))
+        };
+        let outdated = PartialAsset {
+            expected: ExpectedAsset {
+                description: Some(AssetDescription::parse("Rusty")),
+                ..Default::default()
+            },
+            ..describe(add_tags(&["metal"]))
+        };
+        let tag_failure = command.update_asset(tenant_id, spanner, bad_tag).await;
+        let parent_failure = command.update_asset(tenant_id, spanner, bad_parent).await;
+        let outdated = command.update_asset(tenant_id, spanner, outdated).await;
+
+        assert!(matches!(tag_failure, Err(AssetCommandError::Persist(_))));
+        assert_eq!(parent_failure, Err(AssetCommandError::ParentNotFound));
+        assert_eq!(outdated, Err(AssetCommandError::ChangedMeanwhile));
+        assert_eq!(
+            query.get_asset_by_id(tenant_id, spanner).await.unwrap(),
+            before
+        );
+        assert_eq!(tags.list_tags(tenant_id, None).await.unwrap(), []);
+    }
+
+    #[sqlx::test]
+    async fn only_one_of_two_changes_based_on_the_same_location_is_saved(pool: PgPool) {
+        let tenant_id = insert_test_tenant(&pool).await;
+        let command = PostgresAssetCommand::new(pool.clone());
+        let garage = create_container(&command, tenant_id, "Garage", None).await;
+
+        for _ in 0..20 {
+            let spanner = create(&command, tenant_id, "Spanner", Some(garage)).await;
+            let take_out = || PartialAsset {
+                expected: ExpectedAsset {
+                    parent: Some(Some(garage)),
+                    ..Default::default()
+                },
+                ..move_to(None)
+            };
+            let (first, second) = tokio::join!(
+                command.update_asset(tenant_id, spanner, take_out()),
+                command.update_asset(tenant_id, spanner, take_out()),
+            );
+            let results = [first, second];
+            assert!(results.contains(&Ok(())));
+            assert!(results.contains(&Err(AssetCommandError::ChangedMeanwhile)));
+        }
     }
 
     #[sqlx::test]

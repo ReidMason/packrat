@@ -21,7 +21,7 @@ use crate::handlers::features::features_handler;
 use crate::handlers::health::health_handler;
 use crate::handlers::locations::suggest_locations_handler;
 use crate::handlers::ready::ready_handler;
-use crate::handlers::suggestions::suggest_details_handler;
+use crate::handlers::suggestions::{suggest_details_handler, suggest_for_asset_handler};
 use crate::handlers::tags::{ensure_tag_handler, search_tags_handler, set_asset_tags_handler};
 use crate::handlers::tenants::{create_tenant_handler, list_my_tenants_handler};
 use crate::handlers::users::create_user_handler;
@@ -73,6 +73,10 @@ fn api_router(state: AppState) -> Router {
         .route(
             "/tenants/{tenant_id}/assets/{id}/photo",
             get(get_asset_photo_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/assets/{id}/suggestions",
+            post(suggest_for_asset_handler),
         )
         .route(
             "/tenants/{tenant_id}/locations/suggestions",

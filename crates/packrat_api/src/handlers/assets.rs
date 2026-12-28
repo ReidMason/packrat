@@ -7,7 +7,7 @@ use packrat_application::{
     get_asset_photo, list_assets, list_child_assets, search_assets, update_asset,
 };
 use packrat_domain::PermissionSlug;
-use packrat_domain::aggregates::partial_asset::PartialAsset;
+use packrat_domain::aggregates::partial_asset::{ExpectedAsset, PartialAsset};
 use packrat_domain::asset::{AssetDescription, AssetId, AssetName, NewAsset};
 use packrat_domain::tag::TagName;
 use packrat_domain::tenant::TenantId;
@@ -34,7 +34,8 @@ fn command_error(err: AssetCommandError) -> ApiError {
         AssetCommandError::ParentInsideAsset
         | AssetCommandError::ParentNotAContainer
         | AssetCommandError::ContainerNotEmpty
-        | AssetCommandError::HasChildren => StatusCode::CONFLICT,
+        | AssetCommandError::HasChildren
+        | AssetCommandError::ChangedMeanwhile => StatusCode::CONFLICT,
         AssetCommandError::Persist(_) => return internal_error(err),
     };
     api_error(status, err.to_string())
@@ -204,6 +205,14 @@ pub async fn update_asset_handler(
         description: body.description.map(parse_description),
         parent: body.parent_id.map(|parent| parent.map(AssetId::from)),
         is_container: body.is_container,
+        add_tags: parse_tags(&body.add_tags)?,
+        expected: ExpectedAsset {
+            description: body.expected.description.map(parse_description),
+            parent: body
+                .expected
+                .parent_id
+                .map(|parent| parent.map(AssetId::from)),
+        },
     };
     update_asset(
         state.command.as_ref(),
