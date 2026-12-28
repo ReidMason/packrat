@@ -5,12 +5,13 @@ use super::recent_store::{remember_recent, RecentBrief};
 use super::suggest_details::{stop_suggesting, Edited, SuggestDetails};
 use super::tag_picker::{unfinished_tag, TagPicker};
 use crate::api_client::{self, CreateAssetRequest};
-use crate::Route;
+use crate::{AssetEditingRefused, Route};
 
 #[component]
 pub fn NewAsset(tenant_id: i64) -> Element {
     let api_base = use_context::<Signal<String>>();
     let auth_token = use_context::<Signal<Option<String>>>();
+    let AssetEditingRefused(refused) = use_context();
     let recent = use_context::<Signal<Vec<RecentBrief>>>();
 
     let mut name = use_signal(String::new);
@@ -25,6 +26,23 @@ pub fn NewAsset(tenant_id: i64) -> Element {
     let mut last_created = use_signal(|| Option::<(i64, i64)>::None);
     let mut busy = use_signal(|| false);
     let mut list_gen = use_signal(|| 0u32);
+
+    if refused() {
+        return rsx! {
+            div {
+                class: "max-w-lg mx-auto px-4 py-8 space-y-4",
+                h1 { class: "text-2xl font-semibold text-ui-text tracking-tight", "New asset" }
+                p { class: "text-sm text-ui-text-muted",
+                    "You can view this workspace, but you don't have permission to add assets to it."
+                }
+                Link {
+                    class: "inline-block text-sm font-medium text-ui-primary hover:underline",
+                    to: Route::Home {},
+                    "Back to dashboard"
+                }
+            }
+        };
+    }
 
     rsx! {
         div {
