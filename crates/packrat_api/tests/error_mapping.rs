@@ -159,6 +159,11 @@ async fn database_failures_return_a_generic_500() {
             "/api/tenants/1/assets",
             json!({ "name": "x" }),
         ),
+        (
+            Method::PATCH,
+            "/api/tenants/1/assets/1",
+            json!({ "name": "x" }),
+        ),
         (Method::DELETE, "/api/tenants/1/assets/1", json!({})),
         (Method::PUT, "/api/tenants/1/assets/1/tags", json!({})),
         (Method::POST, "/api/tenants/1/tags", json!({ "name": "x" })),

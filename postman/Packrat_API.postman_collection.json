@@ -190,6 +190,25 @@
           "response": []
         },
         {
+          "name": "Update asset",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Tool chest\",\n  \"parent_id\": null\n}"
+            },
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/assets/1",
+            "description": "Requires `Authorization: Bearer <token>`. Renames and/or moves an asset. Omitted fields are unchanged; a null `parent_id` moves it to the top level. 204 on success. 400 if the name is blank or the parent can't be used. 404 if not found. 409 if the parent is the asset itself or one of its descendants. **403** if the user lacks `assets.write` (or parent) for this tenant."
+          },
+          "response": []
+        },
+        {
           "name": "Delete asset",
           "request": {
             "method": "DELETE",

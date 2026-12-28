@@ -7,7 +7,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::handlers::assets::{
     create_asset_handler, delete_asset_handler, get_asset_handler, list_assets_handler,
-    list_child_assets_handler, search_assets_handler,
+    list_child_assets_handler, search_assets_handler, update_asset_handler,
 };
 use crate::handlers::auth::{login_handler, logout_handler};
 use crate::handlers::health::health_handler;
@@ -54,7 +54,9 @@ fn api_router(state: AppState) -> Router {
         )
         .route(
             "/tenants/{tenant_id}/assets/{id}",
-            get(get_asset_handler).delete(delete_asset_handler),
+            get(get_asset_handler)
+                .patch(update_asset_handler)
+                .delete(delete_asset_handler),
         )
         .layer(from_fn_with_state(state.clone(), require_session))
         .with_state(state.clone());

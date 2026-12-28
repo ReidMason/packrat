@@ -6,7 +6,7 @@ mod tags;
 mod tenants;
 mod users;
 
-pub use assets::{AssetDto, CreateAssetDto, SearchAssetsDto};
+pub use assets::{AssetDto, CreateAssetDto, SearchAssetsDto, UpdateAssetDto};
 pub use envelope::{ErrorBody, SuccessBody};
 pub use health::HealthDto;
 pub use readiness::ReadyDto;

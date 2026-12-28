@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE ancestors AS (\n                       SELECT id, parent_id FROM assets WHERE id = $1\n                       UNION\n                       SELECT a.id, a.parent_id FROM assets a\n                       INNER JOIN ancestors c ON a.id = c.parent_id\n                   )\n                   SELECT EXISTS (SELECT 1 FROM ancestors WHERE id = $2) AS \"exists!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "467481f5b498b966e64d8e99be18bbf8316ce2ab739c83b2580cbe17b4a5019e"
+}

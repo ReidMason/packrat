@@ -3,14 +3,15 @@ use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use packrat_application::{
     AssetCommandError, AssetQueryError, AssetSearchQuery, create_asset, delete_asset, get_asset,
-    list_assets, list_child_assets, search_assets,
+    list_assets, list_child_assets, search_assets, update_asset,
 };
 use packrat_domain::PermissionSlug;
+use packrat_domain::aggregates::partial_asset::PartialAsset;
 use packrat_domain::asset::{AssetId, AssetName};
 use packrat_domain::tenant::TenantId;
 
 use crate::authorization::ensure_tenant_permission;
-use crate::dto::{AssetDto, CreateAssetDto, SearchAssetsDto, SuccessBody};
+use crate::dto::{AssetDto, CreateAssetDto, SearchAssetsDto, SuccessBody, UpdateAssetDto};
 use crate::error::{ApiError, api_error, internal_error};
 use crate::middleware::AuthSession;
 use crate::state::AppState;
@@ -27,7 +28,9 @@ fn command_error(err: AssetCommandError) -> ApiError {
         AssetCommandError::ParentNotFound | AssetCommandError::ParentInAnotherTenant => {
             StatusCode::BAD_REQUEST
         }
-        AssetCommandError::HasChildren => StatusCode::CONFLICT,
+        AssetCommandError::ParentInsideAsset | AssetCommandError::HasChildren => {
+            StatusCode::CONFLICT
+        }
         AssetCommandError::Persist(_) => return internal_error(err),
     };
     api_error(status, err.to_string())
@@ -148,6 +151,31 @@ pub async fn get_asset_handler(
         Some(e) => Ok(Json(SuccessBody::new(AssetDto::from_asset_with_tags(e)))),
         None => Err(api_error(StatusCode::NOT_FOUND, "asset not found")),
     }
+}
+
+pub async fn update_asset_handler(
+    State(state): State<AppState>,
+    Extension(session): Extension<AuthSession>,
+    Path((tenant_id, id)): Path<(i64, i64)>,
+    Json(body): Json<UpdateAssetDto>,
+) -> Result<StatusCode, ApiError> {
+    ensure_tenant_permission(&state, &session, tenant_id, PermissionSlug::AssetsWrite).await?;
+    if body.name.as_ref().is_some_and(|n| n.trim().is_empty()) {
+        return Err(api_error(StatusCode::BAD_REQUEST, "name must not be empty"));
+    }
+    let changes = PartialAsset::new(
+        body.name.map(AssetName::from),
+        body.parent_id.map(|parent| parent.map(AssetId::from)),
+    );
+    update_asset(
+        state.command.as_ref(),
+        TenantId::from(tenant_id),
+        AssetId::from(id),
+        changes,
+    )
+    .await
+    .map(|_| StatusCode::NO_CONTENT)
+    .map_err(command_error)
 }
 
 pub async fn delete_asset_handler(
