@@ -1,40 +1,94 @@
 use dioxus::prelude::*;
+use ui::{
+    button_class, Alert, Button, ButtonSize, ButtonVariant, Card, Page, PageHeader, PageWidth,
+    SegmentedControl, Skeleton,
+};
 
-use crate::Route;
+use crate::theme::{self, Theme};
+use crate::{api_client, Route, SignOut};
+
+const THEME_CONTROL: &str = "theme";
 
 #[component]
 pub fn Account() -> Element {
-    let active_tenant = use_context::<Signal<Option<i64>>>();
+    let mut theme = use_context::<Signal<Theme>>();
+    let SignOut(sign_out) = use_context();
 
     rsx! {
-        div {
-            class: "max-w-lg mx-auto px-4 py-10 space-y-6",
-            h1 {
-                class: "text-2xl font-semibold text-ui-text tracking-tight",
-                "Account"
+        Page {
+            width: PageWidth::Narrow,
+            PageHeader { title: "Account" }
+            CurrentWorkspace {}
+            Card {
+                title: "Appearance",
+                SegmentedControl {
+                    name: THEME_CONTROL,
+                    label: "Appearance",
+                    options: Theme::ALL
+                        .map(|theme| (theme.slug().to_string(), theme.label().to_string()))
+                        .to_vec(),
+                    value: theme().slug(),
+                    onchange: move |slug: String| {
+                        let chosen = Theme::from_slug(&slug);
+                        theme.set(chosen);
+                        theme::change(chosen, THEME_CONTROL);
+                    },
+                }
             }
-            match active_tenant() {
-                Some(id) => rsx! {
-                    p { class: "text-sm text-ui-text-muted leading-relaxed",
-                        "Current workspace id: {id}."
-                    }
-                },
-                None => rsx! {
-                    p { class: "text-sm text-ui-text-muted leading-relaxed",
-                        "No workspace is selected. Choose or create one from the sign-in page if you need a workspace."
-                    }
-                },
-            }
-            div { class: "flex flex-wrap gap-3",
-                Link {
-                    class: "inline-flex rounded-lg bg-ui-secondary text-ui-bg px-4 py-2 text-sm font-medium hover:opacity-90",
-                    to: Route::Home {},
-                    "Back to dashboard"
+            div {
+                class: "flex flex-wrap items-center justify-between gap-2",
+                Button {
+                    variant: ButtonVariant::Outline,
+                    onclick: move |_| sign_out.call(()),
+                    "Sign out"
                 }
                 Link {
-                    class: "inline-flex rounded-lg border border-ui-bg-dim px-4 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-accent/60",
+                    class: button_class(ButtonVariant::Ghost, ButtonSize::Medium),
+                    to: Route::DebugPage {},
+                    "Debug"
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn CurrentWorkspace() -> Element {
+    let api_base = use_context::<Signal<String>>();
+    let auth_token = use_context::<Signal<Option<String>>>();
+    let active_tenant = use_context::<Signal<Option<i64>>>();
+    let workspaces = use_resource(move || async move {
+        api_client::list_my_tenants(&api_base(), auth_token().as_deref()).await
+    });
+
+    rsx! {
+        Card {
+            title: "Workspace",
+            match (active_tenant(), workspaces()) {
+                (None, _) => rsx! {
+                    p { class: "text-muted-foreground", "No workspace is selected." }
+                },
+                (Some(_), None) => rsx! {
+                    Skeleton { class: "h-7 w-40" }
+                },
+                (Some(_), Some(Err(e))) => rsx! {
+                    Alert { "{e}" }
+                },
+                (Some(id), Some(Ok(workspaces))) => {
+                    let name = workspaces
+                        .into_iter()
+                        .find(|workspace| workspace.id == id)
+                        .map_or_else(|| format!("Workspace {id}"), |workspace| workspace.name);
+                    rsx! {
+                        p { class: "text-xl font-semibold tracking-[-0.025em] break-words", "{name}" }
+                    }
+                }
+            }
+            div {
+                Link {
+                    class: button_class(ButtonVariant::Outline, ButtonSize::Medium),
                     to: Route::Login {},
-                    "Sign in again or add a workspace"
+                    "Change or add a workspace"
                 }
             }
         }

@@ -9,6 +9,7 @@ mod confirm_discard;
 mod dashboard;
 mod debug;
 mod draft_detail;
+mod gallery;
 mod home;
 mod improve_asset;
 mod inbox;

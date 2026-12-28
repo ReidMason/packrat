@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use ui::TailwindConfig;
+use ui::{Button, ButtonVariant, Dialog, Spinner, TailwindConfig};
 use views::recent_store;
 use views::{
     Account, AssetBrowse, AssetDetail, DebugPage, DraftDetail, Home, Inbox, Login, NewAsset,
@@ -9,10 +9,12 @@ mod api_base;
 mod api_client;
 mod draft_edits;
 mod features;
+mod nav;
 mod permissions;
 mod photo;
 mod polling;
 mod review;
+mod theme;
 mod timer;
 mod uploads;
 mod views;
@@ -54,6 +56,10 @@ impl Route {
     }
 }
 
+/// Signs out, first asking about drafts that are not saved yet.
+#[derive(Clone, Copy)]
+struct SignOut(Callback<()>);
+
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 
 fn main() {
@@ -66,6 +72,9 @@ fn App() -> Element {
     let recent = use_signal(recent_store::load_recent_disk);
     let auth_token = use_signal(crate::api_base::initial_auth_token);
     let active_tenant = use_signal(crate::api_base::initial_tenant_id);
+    let theme = use_signal(theme::stored);
+    use_hook(move || theme::apply(*theme.peek()));
+    use_context_provider(|| theme);
     use_context_provider(|| api_base);
     use_context_provider(|| recent);
     use_context_provider(|| auth_token);
@@ -105,9 +114,9 @@ fn AppShell() -> Element {
     // The links below lead to the active workspace, which need not be the one on screen.
     let can_edit_active =
         use_memo(move || !matches!(inbox_size().flatten(), None | Some(Ok(None))));
-    let inbox_label = match inbox_size().flatten() {
-        Some(Ok(Some(size))) if size > 0 => format!("Inbox ({size})"),
-        _ => "Inbox".to_string(),
+    let waiting = match inbox_size().flatten() {
+        Some(Ok(Some(size))) => size,
+        _ => 0,
     };
 
     let mut leaving = use_signal(|| false);
@@ -131,6 +140,7 @@ fn AppShell() -> Element {
         uploads.forget();
         nav.push(Route::Login {});
     };
+    use_context_provider(|| SignOut(Callback::new(move |()| leaving.set(true))));
     use_effect(move || {
         if leaving() && !edits.any_unsaved() {
             sign_out();
@@ -145,159 +155,46 @@ fn AppShell() -> Element {
         }
     });
 
+    let asking = use_memo(move || leaving() && edits.any_unsaved());
+
     if auth_token().is_none() {
         return rsx! {
             div {
-                class: "min-h-screen flex items-center justify-center bg-ui-bg text-ui-text",
-                p { class: "text-sm text-ui-text-muted", "Redirecting to sign in…" }
+                class: "flex min-h-dvh items-center justify-center",
+                Spinner { label: "Redirecting to sign in", class: "size-6 text-primary" }
             }
         };
     }
 
     rsx! {
         div {
-            class: "flex min-h-screen",
-            aside {
-                class: "hidden sm:flex w-52 shrink-0 flex-col border-r border-ui-bg-dim bg-ui-bg-dim/90 py-6 px-4",
-                div {
-                    class: "text-lg font-semibold text-ui-text tracking-tight",
-                    "Packrat"
-                }
-                p {
-                    class: "mt-1 text-xs text-ui-text-muted leading-snug",
-                    "Inventory"
-                }
-                nav {
-                    class: "mt-8 flex flex-col gap-1",
-                    Link {
-                        class: "rounded-lg px-3 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-accent/60",
-                        to: Route::Home {},
-                        "Dashboard"
-                    }
-                    {
-                        match active_tenant() {
-                            Some(tid) => rsx! {
-                                Link {
-                                    class: "rounded-lg px-3 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-accent/60",
-                                    to: Route::AssetBrowse { tenant_id: tid },
-                                    "Browse"
-                                }
-                                if can_edit_active() {
-                                    Link {
-                                        class: "rounded-lg px-3 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-accent/60",
-                                        to: Route::Inbox { tenant_id: tid },
-                                        "{inbox_label}"
-                                    }
-                                    Link {
-                                        class: "rounded-lg px-3 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-accent/60",
-                                        to: Route::NewAsset { tenant_id: tid },
-                                        "New asset"
-                                    }
-                                }
-                            },
-                            None => rsx! {
-                                p {
-                                    class: "rounded-lg px-3 py-2 text-sm text-ui-text-muted",
-                                    "New asset — add a workspace in Account"
-                                }
-                            },
-                        }
-                    }
-                    Link {
-                        class: "rounded-lg px-3 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-accent/60",
-                        to: Route::Account {},
-                        "Account"
-                    }
-                    Link {
-                        class: "rounded-lg px-3 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-accent/60",
-                        to: Route::DebugPage {},
-                        "Debug"
-                    }
-                    button {
-                        r#type: "button",
-                        class: "mt-4 rounded-lg px-3 py-2 text-sm font-medium text-ui-error hover:bg-ui-error/10 text-left",
-                        onclick: move |_| leaving.set(true),
-                        "Sign out"
-                    }
-                }
+            class: "md:flex",
+            nav::Nav {
+                tenant_id: active_tenant(),
+                can_edit: can_edit_active(),
+                inbox_size: waiting,
             }
-            div {
-                class: "flex-1 flex flex-col min-w-0",
-                header {
-                    class: "sm:hidden border-b border-ui-bg-dim bg-ui-bg-dim/80 px-4 py-3 flex flex-wrap gap-3",
-                    Link {
-                        class: "text-sm font-medium text-ui-primary",
-                        to: Route::Home {},
-                        "Dashboard"
+            main {
+                class: "min-w-0 flex-1 pb-24 md:pb-0",
+                Outlet::<Route> {}
+            }
+            Dialog {
+                open: asking,
+                on_close: move |()| leaving.set(false),
+                title: "Sign out before your edits are saved?",
+                actions: rsx! {
+                    Button {
+                        variant: ButtonVariant::Outline,
+                        onclick: move |_| leaving.set(false),
+                        "Stay signed in"
                     }
-                    {
-                        match active_tenant() {
-                            Some(tid) => rsx! {
-                                Link {
-                                    class: "text-sm font-medium text-ui-text-muted",
-                                    to: Route::AssetBrowse { tenant_id: tid },
-                                    "Browse"
-                                }
-                                if can_edit_active() {
-                                    Link {
-                                        class: "text-sm font-medium text-ui-text-muted",
-                                        to: Route::Inbox { tenant_id: tid },
-                                        "{inbox_label}"
-                                    }
-                                    Link {
-                                        class: "text-sm font-medium text-ui-text-muted",
-                                        to: Route::NewAsset { tenant_id: tid },
-                                        "New asset"
-                                    }
-                                }
-                            },
-                            None => rsx! {
-                                span { class: "text-sm text-ui-text-muted", "New asset" }
-                            },
-                        }
+                    Button {
+                        variant: ButtonVariant::Destructive,
+                        onclick: move |_| sign_out(),
+                        "Sign out anyway"
                     }
-                    Link {
-                        class: "text-sm font-medium text-ui-text-muted",
-                        to: Route::Account {},
-                        "Account"
-                    }
-                    Link {
-                        class: "text-sm font-medium text-ui-text-muted",
-                        to: Route::DebugPage {},
-                        "Debug"
-                    }
-                    button {
-                        r#type: "button",
-                        class: "text-sm font-medium text-ui-error",
-                        onclick: move |_| leaving.set(true),
-                        "Sign out"
-                    }
-                }
-                if leaving() && edits.any_unsaved() {
-                    div {
-                        role: "alert",
-                        class: "flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-ui-error/60 bg-ui-bg-accent px-4 py-3 text-sm",
-                        p { class: "text-ui-text",
-                            "Some of your edits to drafts are not saved yet. Signing out now may lose them."
-                        }
-                        button {
-                            r#type: "button",
-                            class: "font-medium text-ui-primary hover:underline",
-                            onclick: move |_| leaving.set(false),
-                            "Stay signed in"
-                        }
-                        button {
-                            r#type: "button",
-                            class: "font-medium text-ui-error hover:underline",
-                            onclick: move |_| sign_out(),
-                            "Sign out anyway"
-                        }
-                    }
-                }
-                main {
-                    class: "flex-1 overflow-y-auto",
-                    Outlet::<Route> {}
-                }
+                },
+                "Some of your edits to drafts are not saved yet. Signing out now may lose them."
             }
         }
     }
