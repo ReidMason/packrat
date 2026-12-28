@@ -109,6 +109,7 @@ pub async fn add_draft_handler(
         session.user_id,
         photo,
         query.location_id.map(AssetId::from),
+        state.model.is_some(),
     )
     .await
     .map_err(command_error)?;

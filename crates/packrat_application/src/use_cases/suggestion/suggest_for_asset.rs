@@ -4,8 +4,8 @@ use packrat_domain::tenant::TenantId;
 
 use super::suggest_details::{SuggestDetailsError, execute as suggest_details};
 use crate::ports::{
-    AssetQueryError, AssetQueryPort, DetailSuggestionPort, PhotoQueryError, PhotoQueryPort,
-    SuggestionSource, TagQueryPort, TypedDetails, TypedDetailsError,
+    AssetQueryError, AssetQueryPort, DetailSuggestionPort, DraftQueryPort, PhotoQueryError,
+    PhotoQueryPort, SuggestionSource, TagQueryPort, TypedDetails, TypedDetailsError,
 };
 
 /// What a model would change about an asset. Tags are only ever added.
@@ -44,6 +44,7 @@ pub async fn execute(
     assets: &dyn AssetQueryPort,
     photos: &dyn PhotoQueryPort,
     tags: &dyn TagQueryPort,
+    drafts: &dyn DraftQueryPort,
     tenant_id: TenantId,
     id: AssetId,
 ) -> Result<AssetImprovements, SuggestForAssetError> {
@@ -72,7 +73,7 @@ pub async fn execute(
         }
     };
 
-    let suggested = suggest_details(model, tags, tenant_id, &source)
+    let suggested = suggest_details(model, tags, drafts, tenant_id, &source, None)
         .await
         .map_err(SuggestForAssetError::Details)?;
     let has_tag = |name: &TagName| {

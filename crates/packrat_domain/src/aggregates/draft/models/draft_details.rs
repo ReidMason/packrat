@@ -95,6 +95,23 @@ impl DraftDetails {
         }
     }
 
+    /// Takes suggested details for the fields nobody has edited. Never takes a location.
+    pub fn fill_unedited(&mut self, suggested: Self) {
+        let edited = &self.edited;
+        if !edited.contains(&DraftField::Name) {
+            self.name = suggested.name;
+        }
+        if !edited.contains(&DraftField::Description) {
+            self.description = suggested.description;
+        }
+        if !edited.contains(&DraftField::Tags) {
+            self.tags = suggested.tags;
+        }
+        if !edited.contains(&DraftField::IsContainer) {
+            self.is_container = suggested.is_container;
+        }
+    }
+
     /// The asset these details describe, or `None` while they have no name.
     pub fn into_new_asset(self) -> Option<NewAsset> {
         Some(NewAsset {

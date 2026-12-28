@@ -4,8 +4,9 @@ use super::location_picker::{LocationChoice, LocationPicker};
 use super::photo_image::PhotoImage;
 use super::recent_store::{remember_recent, RecentBrief};
 use super::tag_picker::{unfinished_tag, TagPicker};
-use crate::api_client::{self, DraftChanges, DraftDto, DraftError};
+use crate::api_client::{self, DraftChanges, DraftDto, DraftError, DraftState};
 use crate::draft_edits::{DraftEdits, SaveState, SaveTo};
+use crate::polling::{use_polled, Polled};
 use crate::{review, Route};
 
 const FIELD: &str = "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-ui-text placeholder:text-ui-text-dim focus:outline-none focus:ring-2 focus:ring-ui-secondary disabled:opacity-50";
@@ -16,10 +17,31 @@ pub fn DraftDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
     let auth_token = use_context::<Signal<Option<String>>>();
     let edits = use_context::<DraftEdits>();
 
-    let draft = use_resource(move || async move {
+    let load = move || async move {
         // Edits may still be on their way from an earlier visit.
         edits.settled().await;
         api_client::get_draft(&api_base(), tenant_id(), id(), auth_token().as_deref()).await
+    };
+    let Polled {
+        loaded: draft,
+        gone,
+    } = use_polled(load, |draft: &DraftDto| draft.state.is_unfinished());
+
+    // The draft being approved or discarded here, which is not news when it is then gone.
+    let handling = use_signal(|| Option::<i64>::None);
+    use_effect(move || {
+        let (Some(message), Some(Ok(draft))) = (gone(), draft()) else {
+            return;
+        };
+        if handling() != Some(draft.id) {
+            let to = SaveTo {
+                api_base: api_base.peek().clone(),
+                token: auth_token.peek().clone(),
+                tenant_id: draft.tenant_id,
+                draft_id: draft.id,
+            };
+            edits.already_handled(to, message);
+        }
     });
 
     rsx! {
@@ -54,9 +76,12 @@ pub fn DraftDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
                                 class: "space-y-1",
                                 h1 { class: "text-2xl font-semibold text-ui-text tracking-tight", "Draft" }
                                 p { class: "text-sm text-ui-text-muted break-words", "Added by {draft.added_by}" }
+                                if gone().is_none() {
+                                    SuggestionStatus { state: draft.state }
+                                }
                             }
-                            DraftEditor { draft: draft.clone() }
-                            DiscardDraft { tenant_id: draft.tenant_id, id: draft.id }
+                            DraftEditor { draft: draft.clone(), handling }
+                            DiscardDraft { tenant_id: draft.tenant_id, id: draft.id, handling }
                         }
                     }
                 },
@@ -68,9 +93,26 @@ pub fn DraftDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
     }
 }
 
+#[component]
+fn SuggestionStatus(state: DraftState) -> Element {
+    let message = match state {
+        DraftState::Waiting => {
+            "Waiting for suggested details. You can fill it in yourself in the meantime."
+        }
+        DraftState::Processing => {
+            "Getting suggested details. Anything you fill in yourself is kept."
+        }
+        DraftState::Failed => "Details could not be suggested. Fill them in yourself.",
+        DraftState::Ready => "",
+    };
+    rsx! {
+        p { role: "status", class: "text-sm text-ui-text-muted", "{message}" }
+    }
+}
+
 /// Edits show over `draft`, so passing a newer `draft` updates only the untouched fields.
 #[component]
-fn DraftEditor(draft: ReadSignal<DraftDto>) -> Element {
+fn DraftEditor(draft: ReadSignal<DraftDto>, handling: Signal<Option<i64>>) -> Element {
     let api_base = use_context::<Signal<String>>();
     let auth_token = use_context::<Signal<Option<String>>>();
     let recent = use_context::<Signal<Vec<RecentBrief>>>();
@@ -130,6 +172,7 @@ fn DraftEditor(draft: ReadSignal<DraftDto>) -> Element {
         let to = save_to();
         let location_id = location().id();
         approving.set(true);
+        handling.set(Some(id));
         error.set(None);
         spawn(async move {
             let (base, token) = (to.api_base.clone(), to.token.clone());
@@ -152,6 +195,7 @@ fn DraftEditor(draft: ReadSignal<DraftDto>) -> Element {
                 Err(DraftError::Other(message)) => {
                     error.set(Some(message));
                     approving.set(false);
+                    handling.set(None);
                     // The location may be why it failed.
                     picker_version += 1;
                 }
@@ -319,7 +363,7 @@ fn NextDraft(tenant_id: i64, id: i64) -> Element {
 }
 
 #[component]
-fn DiscardDraft(tenant_id: i64, id: i64) -> Element {
+fn DiscardDraft(tenant_id: i64, id: i64, handling: Signal<Option<i64>>) -> Element {
     let api_base = use_context::<Signal<String>>();
     let auth_token = use_context::<Signal<Option<String>>>();
     let edits = use_context::<DraftEdits>();
@@ -333,6 +377,7 @@ fn DiscardDraft(tenant_id: i64, id: i64) -> Element {
         let base = api_base();
         let token = auth_token();
         busy.set(true);
+        handling.set(Some(id));
         error.set(None);
         spawn(async move {
             match api_client::discard_draft(&base, tenant_id, id, token.as_deref()).await {
@@ -352,6 +397,7 @@ fn DiscardDraft(tenant_id: i64, id: i64) -> Element {
                 Err(DraftError::Other(message)) => {
                     error.set(Some(message));
                     busy.set(false);
+                    handling.set(None);
                 }
             }
         });

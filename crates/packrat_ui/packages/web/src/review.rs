@@ -1,7 +1,7 @@
 //! Reviewing drafts one after another.
 use dioxus::prelude::*;
 
-use crate::api_client::{self, DraftDto};
+use crate::api_client::{self, DraftDto, DraftState};
 use crate::Route;
 
 /// Goes up when a draft is approved from the inbox, which stays open.
@@ -15,8 +15,35 @@ impl InboxVersion {
 }
 
 /// Whether a draft can be reviewed now, rather than once its details have been suggested.
-pub fn is_ready(_draft: &DraftDto) -> bool {
-    true
+pub fn is_ready(draft: &DraftDto) -> bool {
+    draft.state == DraftState::Ready
+}
+
+/// A draft as the inbox shows it.
+#[derive(Clone, PartialEq)]
+pub struct InboxRow {
+    pub draft: DraftDto,
+    /// Approved or discarded since it was first shown.
+    pub handled: bool,
+}
+
+/// Updates the rows on screen from the newest drafts. Handled drafts keep their place, so nothing
+/// moves under someone's finger.
+pub fn update_rows(shown: &[InboxRow], newest: Vec<DraftDto>) -> Vec<InboxRow> {
+    let handled = shown
+        .iter()
+        .filter(|row| !newest.iter().any(|draft| draft.id == row.draft.id))
+        .map(|row| InboxRow {
+            draft: row.draft.clone(),
+            handled: true,
+        });
+    let mut rows: Vec<InboxRow> = handled.collect();
+    rows.extend(newest.into_iter().map(|draft| InboxRow {
+        draft,
+        handled: false,
+    }));
+    rows.sort_by_key(|row| row.draft.id);
+    rows
 }
 
 /// The ready draft after this one, starting again from the oldest at the end of the inbox.
@@ -41,23 +68,60 @@ pub async fn after(base: &str, tenant_id: i64, id: i64, token: Option<&str>) -> 
 mod tests {
     use super::*;
 
+    fn draft(id: i64, state: DraftState) -> DraftDto {
+        DraftDto {
+            id,
+            tenant_id: 1,
+            added_by: "ada@example.com".into(),
+            created: String::new(),
+            state,
+            name: None,
+            description: None,
+            tags: vec![],
+            location_id: None,
+            is_container: false,
+            edited_fields: vec![],
+        }
+    }
+
     fn next_among(ids: &[i64], after: i64) -> Option<i64> {
-        let drafts: Vec<DraftDto> = ids
-            .iter()
-            .map(|id| DraftDto {
-                id: *id,
-                tenant_id: 1,
-                added_by: "ada@example.com".into(),
-                created: String::new(),
-                name: None,
-                description: None,
-                tags: vec![],
-                location_id: None,
-                is_container: false,
-                edited_fields: vec![],
-            })
-            .collect();
+        let drafts: Vec<DraftDto> = ids.iter().map(|id| draft(*id, DraftState::Ready)).collect();
         next_ready(&drafts, after)
+    }
+
+    #[test]
+    fn review_skips_drafts_that_are_not_ready() {
+        let drafts = [
+            draft(1, DraftState::Ready),
+            draft(2, DraftState::Failed),
+            draft(3, DraftState::Processing),
+            draft(4, DraftState::Waiting),
+        ];
+
+        assert_eq!(next_ready(&drafts, 1), None);
+        assert_eq!(next_ready(&drafts, 2), Some(1));
+    }
+
+    #[test]
+    fn handled_drafts_keep_their_place_when_the_inbox_is_read_again() {
+        let ready = |id| draft(id, DraftState::Ready);
+        let shown = update_rows(&[], vec![ready(1), draft(2, DraftState::Waiting), ready(3)]);
+
+        let rows = update_rows(&shown, vec![ready(2), ready(3), ready(4)]);
+
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|row| (row.draft.id, row.draft.state, row.handled))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (1, DraftState::Ready, true),
+                (2, DraftState::Ready, false),
+                (3, DraftState::Ready, false),
+                (4, DraftState::Ready, false),
+            ]
+        );
     }
 
     #[test]

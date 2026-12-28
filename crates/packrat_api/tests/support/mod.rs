@@ -9,19 +9,20 @@ use axum::body::Body;
 use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
 use axum::response::Response;
 use http_body_util::BodyExt;
-use packrat_api::{AppState, build_app};
+use packrat_api::{AppState, DraftWorker, build_app};
 use packrat_application::*;
 use packrat_domain::PermissionSlug;
 use packrat_domain::aggregates::partial_asset::PartialAsset;
 use packrat_domain::aggregates::user_session::{TokenHash, UserSession};
 use packrat_domain::asset::{AssetId, AssetTimestamp, NewAsset};
-use packrat_domain::draft::{Draft, DraftDetails, DraftEdits, DraftId};
+use packrat_domain::draft::{Draft, DraftDetails, DraftEdits, DraftId, DraftState};
 use packrat_domain::photo::{Photo, PhotoId};
 use packrat_domain::tag::{Tag, TagId, TagName};
 use packrat_domain::tenant::{Tenant, TenantId, TenantName};
 use packrat_domain::user::{Email, PasswordHash, User, UserId};
 use packrat_infrastructure::BlockingPasswordHasher;
 use serde_json::Value;
+use tokio::sync::{Notify, watch};
 use tower::ServiceExt;
 
 #[derive(Default)]
@@ -31,6 +32,7 @@ pub struct InMemory {
     assets: Mutex<Vec<AssetWithTags>>,
     tags: Mutex<Vec<Tag>>,
     drafts: Mutex<Vec<Draft>>,
+    claimed: Mutex<Option<DraftId>>,
     photos: Mutex<Vec<(PhotoId, TenantId, Photo)>>,
     last_id: AtomicI64,
     hide_users_from_queries: AtomicBool,
@@ -44,6 +46,10 @@ impl InMemory {
     /// Fails every user, asset, tag, draft and photo operation. Sessions and permissions keep working.
     pub fn take_database_down(&self) {
         self.database_down.store(true, Ordering::Relaxed);
+    }
+
+    pub fn bring_database_back(&self) {
+        self.database_down.store(false, Ordering::Relaxed);
     }
 
     pub fn deny(&self, permission: PermissionSlug) {
@@ -123,23 +129,30 @@ impl InMemory {
 
 type ModelReply = Result<SuggestedDetails, DetailSuggestionError>;
 
-/// Stands in for the host's model. Without a reply it never answers.
+/// Stands in for the host's model. Until it has a reply it does not answer.
 #[derive(Default)]
 pub struct FakeModel {
-    reply: Option<ModelReply>,
+    reply: Mutex<Option<ModelReply>>,
+    replied: Notify,
     asked: Mutex<Vec<(SuggestionSource, Vec<String>)>>,
 }
 
 impl FakeModel {
     pub fn replying(reply: ModelReply) -> Arc<Self> {
         Arc::new(Self {
-            reply: Some(reply),
+            reply: Mutex::new(Some(reply)),
             ..Self::default()
         })
     }
 
     pub fn never_replying() -> Arc<Self> {
         Arc::default()
+    }
+
+    /// Answers requests under way and later ones.
+    pub fn reply(&self, reply: ModelReply) {
+        *self.reply.lock().unwrap() = Some(reply);
+        self.replied.notify_waiters();
     }
 
     /// The sources and tag names received so far.
@@ -157,9 +170,12 @@ impl DetailSuggestionPort for FakeModel {
     ) -> ModelReply {
         let tags = known_tags.iter().cloned().map(String::from).collect();
         self.asked.lock().unwrap().push((source.clone(), tags));
-        match &self.reply {
-            Some(reply) => reply.clone(),
-            None => std::future::pending().await,
+        loop {
+            let replied = self.replied.notified();
+            if let Some(reply) = self.reply.lock().unwrap().clone() {
+                return reply;
+            }
+            replied.await;
         }
     }
 }
@@ -167,6 +183,8 @@ impl DetailSuggestionPort for FakeModel {
 pub struct TestApp {
     pub store: Arc<InMemory>,
     router: Router,
+    state: AppState,
+    stop: watch::Sender<bool>,
 }
 
 impl TestApp {
@@ -186,12 +204,43 @@ impl TestApp {
         Self::build(true, &[], Some(model))
     }
 
+    /// The same stored data after the host restarts the server with another model setting.
+    pub fn restarted(&self, model: Option<Arc<FakeModel>>) -> Self {
+        Self::over(self.store.clone(), true, &[], model)
+    }
+
+    /// Runs the worker for one draft. Returns whether there was one to process.
+    pub async fn process_next_draft(&self) -> bool {
+        DraftWorker::new(&self.state)
+            .process_next(&mut self.stop.subscribe())
+            .await
+            .unwrap()
+    }
+
+    /// Runs the worker as the server does, until [`Self::stop_worker`].
+    pub fn run_worker(&self) -> impl Future<Output = ()> + use<> {
+        DraftWorker::new(&self.state).run(self.stop.subscribe())
+    }
+
+    /// Tells the worker the server is shutting down.
+    pub fn stop_worker(&self) {
+        self.stop.send_replace(true);
+    }
+
     fn build(
         signup_enabled: bool,
         cors_origins: &[&'static str],
         model: Option<Arc<FakeModel>>,
     ) -> Self {
-        let store = Arc::new(InMemory::default());
+        Self::over(Arc::default(), signup_enabled, cors_origins, model)
+    }
+
+    fn over(
+        store: Arc<InMemory>,
+        signup_enabled: bool,
+        cors_origins: &[&'static str],
+        model: Option<Arc<FakeModel>>,
+    ) -> Self {
         let state = AppState {
             readiness: store.clone(),
             command: store.clone(),
@@ -207,6 +256,7 @@ impl TestApp {
             tag_query: store.clone(),
             draft_command: store.clone(),
             draft_query: store.clone(),
+            draft_queue: store.clone(),
             photo_query: store.clone(),
             password_hasher: Arc::new(BlockingPasswordHasher::new(4)),
             model: model.map(|m| m as Arc<dyn DetailSuggestionPort>),
@@ -214,6 +264,8 @@ impl TestApp {
         };
         Self {
             store,
+            state: state.clone(),
+            stop: watch::Sender::new(false),
             router: build_app(
                 state,
                 None,
@@ -604,6 +656,7 @@ impl DraftCommandPort for InMemory {
         added_by: UserId,
         photo: Photo,
         details: DraftDetails,
+        state: DraftState,
     ) -> Result<DraftWithAuthor, DraftCommandError> {
         self.check(DraftCommandError::Persist)?;
         if let Some(location) = details.location {
@@ -615,6 +668,7 @@ impl DraftCommandPort for InMemory {
             photo_id: PhotoId::from(self.next_id()),
             added_by,
             created: AssetTimestamp::now(),
+            state,
             details,
         };
         let added = self
@@ -687,6 +741,45 @@ impl DraftCommandPort for InMemory {
             || assets.iter().any(|a| a.asset.photo == Some(photo_id));
         if !in_use {
             self.photos.lock().unwrap().retain(|p| p.0 != photo_id);
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl DraftQueuePort for InMemory {
+    async fn claim_next_draft(&self) -> Result<Option<Draft>, DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut claimed = self.claimed.lock().unwrap();
+        if claimed.is_some() {
+            return Ok(None);
+        }
+        let mut drafts = self.drafts.lock().unwrap();
+        let next = drafts.iter_mut().find(|d| d.state == DraftState::Waiting);
+        Ok(next.map(|draft| {
+            draft.state = DraftState::Processing;
+            *claimed = Some(draft.id);
+            draft.clone()
+        }))
+    }
+
+    async fn finish_draft(
+        &self,
+        draft: &Draft,
+        outcome: DraftOutcome,
+    ) -> Result<(), DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut claimed = self.claimed.lock().unwrap();
+        if *claimed != Some(draft.id) {
+            return Ok(());
+        }
+        *claimed = None;
+        let mut drafts = self.drafts.lock().unwrap();
+        if let Some(stored) = drafts.iter_mut().find(|d| d.id == draft.id) {
+            stored.state = outcome.state();
+            if let DraftOutcome::Ready(Some(suggested)) = outcome {
+                stored.details.fill_unedited(suggested.into());
+            }
         }
         Ok(())
     }

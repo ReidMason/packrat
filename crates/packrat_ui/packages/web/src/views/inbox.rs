@@ -3,9 +3,12 @@ use dioxus::prelude::*;
 use super::add_photos::AddPhotos;
 use super::photo_image::PhotoImage;
 use super::recent_store::{remember_recent, RecentBrief};
-use crate::api_client::{self, AssetDto, DraftDto, DraftError, DraftLocationDto};
+use crate::api_client::{
+    self, AssetDto, DraftDto, DraftError, DraftLocationDto, DraftState, LocatedDraftDto,
+};
 use crate::draft_edits::{DraftEdits, SaveState, SaveTo};
-use crate::review::{is_ready, InboxVersion};
+use crate::polling::use_polled;
+use crate::review::{is_ready, update_rows, InboxRow, InboxVersion};
 use crate::uploads::Uploads;
 use crate::{CanEditAssets, Route};
 
@@ -18,27 +21,51 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
     let edits = use_context::<DraftEdits>();
     let CanEditAssets(can_edit) = use_context();
 
-    let drafts = use_resource(move || async move {
-        let _ = (uploads.batches_ended)();
-        edits.settled().await;
-        api_client::list_drafts(&api_base(), tenant_id(), auth_token().as_deref()).await
-    });
+    let mut locations = use_signal(|| None);
+    let mut locating = use_signal(|| 0);
+    let locate = move || async move {
+        let this_time = *locating.peek() + 1;
+        locating.set(this_time);
+        let located =
+            api_client::locate_drafts(&api_base(), tenant_id(), auth_token().as_deref()).await;
+        // An approval since then may have changed the best locations.
+        if *locating.peek() == this_time {
+            locations.set(Some(located));
+        }
+    };
+    let relocate = move || {
+        spawn(locate());
+    };
 
-    let mut locations = use_resource(move || async move {
+    let mut shown = use_signal(Vec::<InboxRow>::new);
+    let load = move || async move {
         let _ = (uploads.batches_ended)();
         edits.settled().await;
-        api_client::locate_drafts(&api_base(), tenant_id(), auth_token().as_deref()).await
-    });
+        let newest = api_client::list_drafts(&api_base(), tenant_id(), auth_token().as_deref())
+            .await
+            .map_err(DraftError::Other)?;
+        locate().await;
+        let mut rows = shown.take();
+        rows.retain(|row| row.draft.tenant_id == tenant_id());
+        let rows = update_rows(&rows, newest);
+        shown.set(rows.clone());
+        Ok(rows)
+    };
+    let rows = use_polled(load, |rows: &Vec<InboxRow>| {
+        rows.iter()
+            .any(|row| !row.handled && row.draft.state.is_unfinished())
+    })
+    .loaded;
     let mut approved = use_signal(Vec::<i64>::new);
     let InboxVersion(mut inbox_version) = use_context();
     let on_approved = move |id| {
         approved.write().push(id);
         inbox_version += 1;
-        locations.restart();
+        relocate();
     };
     let location_of = move |id| {
         let locations = locations.read();
-        let located = locations.as_ref()?.as_ref().ok()?;
+        let located: &Vec<LocatedDraftDto> = locations.as_ref()?.as_ref().ok()?;
         let found = located.iter().find(|located| located.draft_id == id)?;
         Some(found.location.clone())
     };
@@ -59,20 +86,23 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                 AddPhotos { tenant_id }
             }
 
-            match drafts() {
+            match rows() {
                 None => rsx! {
                     p { class: "text-sm text-ui-text-muted", "Loading…" }
                 },
-                Some(Err(e)) => rsx! {
+                Some(Err(DraftError::AlreadyHandled(e) | DraftError::Other(e))) => rsx! {
                     p { class: "text-sm text-ui-error", "{e}" }
                 },
-                Some(Ok(drafts)) if drafts.is_empty() => rsx! {
+                Some(Ok(rows)) if rows.is_empty() => rsx! {
                     p { class: "text-sm text-ui-text-muted",
                         if (uploads.progress)().is_some() { "Drafts will appear here once the photos are uploaded." } else { "The inbox is clear." }
                     }
                 },
-                Some(Ok(drafts)) => {
-                    let left = drafts.iter().filter(|d| !approved.read().contains(&d.id)).count();
+                Some(Ok(rows)) => {
+                    let left = rows
+                        .iter()
+                        .filter(|row| !row.handled && !approved.read().contains(&row.draft.id))
+                        .count();
                     rsx! {
                         section {
                             class: "space-y-3",
@@ -89,20 +119,21 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                                     button {
                                         r#type: "button",
                                         class: "font-medium text-ui-primary hover:underline",
-                                        onclick: move |_| locations.restart(),
+                                        onclick: move |_| relocate(),
                                         "Try again"
                                     }
                                 }
                             }
                             ul {
                                 class: "space-y-3",
-                                for draft in drafts {
+                                for InboxRow { draft , handled } in rows {
                                     li { key: "{draft.id}",
                                         DraftRow {
                                             location: location_of(draft.id),
                                             draft,
+                                            handled,
                                             on_approved,
-                                            on_refused: move |_| locations.restart(),
+                                            on_refused: move |_| relocate(),
                                         }
                                     }
                                 }
@@ -128,10 +159,12 @@ impl DraftLocationDto {
 }
 
 /// A draft that can be approved into the `location` it shows. Once approved it stays in place, so
-/// the next draft does not move under a second tap.
+/// the next draft does not move under a second tap. A draft that becomes ready keeps its height for
+/// the same reason.
 #[component]
 fn DraftRow(
     draft: DraftDto,
+    handled: bool,
     location: Option<DraftLocationDto>,
     on_approved: EventHandler<i64>,
     on_refused: EventHandler<()>,
@@ -152,7 +185,8 @@ fn DraftRow(
     let one_tap = location
         .clone()
         .filter(|location| {
-            is_ready(&draft)
+            (approving || !handled)
+                && is_ready(&draft)
                 && draft.name.is_some()
                 && state == SaveState::Saved
                 && location.usable().is_some()
@@ -222,40 +256,49 @@ fn DraftRow(
                     p { class: "text-sm font-medium text-ui-text truncate",
                         if let Some(name) = &draft.name { "{name}" } else { "No name yet" }
                     }
-                    match &location {
-                        None => rsx! {},
-                        Some(DraftLocationDto::Chosen { name, .. }) => rsx! {
-                            p { class: "text-sm text-ui-text break-words", "Location: {name}" }
-                        },
-                        Some(DraftLocationDto::Suggested(best)) => rsx! {
-                            p { class: "text-sm text-ui-text break-words", "Location: {best.name}" }
-                            p { class: "text-xs text-ui-text-muted break-words",
-                                {format!("Suggested · {}", best.reasons.join(" · "))}
-                            }
-                        },
-                        Some(DraftLocationDto::Unavailable) => rsx! {
-                            p { class: "text-sm text-ui-error", "Its location is no longer available. Open it to choose another." }
-                        },
-                        Some(DraftLocationDto::None) => rsx! {
-                            p { class: "text-sm text-ui-text-muted", "No location" }
-                        },
+                    div {
+                        class: "min-h-10 space-y-1",
+                        match &location {
+                            Some(DraftLocationDto::Chosen { name, .. }) => rsx! {
+                                p { class: "text-sm text-ui-text truncate", title: "{name}", "Location: {name}" }
+                            },
+                            Some(DraftLocationDto::Suggested(best)) => rsx! {
+                                p { class: "text-sm text-ui-text truncate", title: "{best.name}", "Location: {best.name}" }
+                                p { class: "text-xs text-ui-text-muted truncate",
+                                    {format!("Suggested · {}", best.reasons.join(" · "))}
+                                }
+                            },
+                            Some(DraftLocationDto::Unavailable) => rsx! {
+                                p { class: "text-sm text-ui-error", "Its location is no longer available. Open it to choose another." }
+                            },
+                            Some(DraftLocationDto::None) if !draft.state.is_unfinished() => rsx! {
+                                p { class: "text-sm text-ui-text-muted", "No location" }
+                            },
+                            Some(DraftLocationDto::None) | None => rsx! {},
+                        }
                     }
                     p { class: "text-xs text-ui-text-muted truncate", "Added by {draft.added_by}" }
                     p { class: "font-mono text-xs text-ui-text-muted truncate", "{draft.created}" }
                 }
             }
-            if let Some(location) = one_tap {
-                button {
-                    r#type: "button",
-                    class: "shrink-0 rounded-lg bg-ui-primary text-ui-bg px-4 py-2.5 text-sm font-medium hover:opacity-90 disabled:opacity-50",
-                    aria_label: format!("Approve {}", draft.name.as_deref().unwrap_or_default()),
-                    disabled: approving,
-                    onclick: move |_| approve(location.clone()),
-                    if approving { "Approving…" } else { "Approve" }
+            div {
+                class: "flex h-10 shrink-0 items-center sm:w-32 sm:justify-end",
+                if let Some(location) = one_tap {
+                    button {
+                        r#type: "button",
+                        class: "rounded-lg bg-ui-primary text-ui-bg px-4 py-2.5 text-sm font-medium hover:opacity-90 disabled:opacity-50",
+                        aria_label: format!("Approve {}", draft.name.as_deref().unwrap_or_default()),
+                        disabled: approving,
+                        onclick: move |_| approve(location.clone()),
+                        if approving { "Approving…" } else { "Approve" }
+                    }
+                } else if approved().is_some() {
+                    p { role: "status", class: "text-sm text-ui-text-muted", "Approved" }
+                } else if handled {
+                    p { class: "text-sm text-ui-text-muted", "Already handled" }
+                } else {
+                    StateBadge { state: draft.state }
                 }
-            }
-            if approved().is_some() {
-                p { role: "status", class: "shrink-0 px-4 py-2.5 text-sm text-ui-text-muted", "Approved" }
             }
         }
         match state {
@@ -269,6 +312,22 @@ fn DraftRow(
         }
         if let Some(message) = error() {
             p { role: "alert", class: "mt-1 text-sm text-ui-error", "{message}" }
+        }
+    }
+}
+
+#[component]
+fn StateBadge(state: DraftState) -> Element {
+    let (label, tone) = match state {
+        DraftState::Waiting => ("Waiting", "border-ui-text-dim text-ui-text-muted"),
+        DraftState::Processing => ("Processing", "border-ui-secondary text-ui-secondary"),
+        DraftState::Ready => ("Ready", "border-ui-success text-ui-success"),
+        DraftState::Failed => ("Failed", "border-ui-error text-ui-error"),
+    };
+    rsx! {
+        span {
+            class: "shrink-0 rounded-full border px-2 py-0.5 text-xs font-medium {tone}",
+            "{label}"
         }
     }
 }

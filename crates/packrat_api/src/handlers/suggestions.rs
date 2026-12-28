@@ -62,8 +62,10 @@ pub async fn suggest_details_handler(
     let details = suggest_details(
         model,
         state.tag_query.as_ref(),
+        state.draft_query.as_ref(),
         TenantId::from(tenant_id),
         &SuggestionSource::Text(typed),
+        None,
     )
     .await
     .map_err(suggestion_error)?;
@@ -81,6 +83,7 @@ pub async fn suggest_for_asset_handler(
         state.query.as_ref(),
         state.photo_query.as_ref(),
         state.tag_query.as_ref(),
+        state.draft_query.as_ref(),
         TenantId::from(tenant_id),
         AssetId::from(id),
     )

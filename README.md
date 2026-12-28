@@ -35,6 +35,8 @@ docker compose exec model ollama pull <model>
 
 To use a model server you already run, leave out `COMPOSE_PROFILES` and set the URL to match.
 
+Photos added to the inbox are filled in by the model in the background, one at a time across the whole server. Drafts can be edited, approved or discarded without waiting for it.
+
 Models are stored in `./data/ollama`. There is no recommended model yet; [#80](https://github.com/ReidMason/packrat/issues/80) will compare some.
 
 ### What is sent
@@ -42,7 +44,7 @@ Models are stored in `./data/ollama`. There is no recommended model yet; [#80](h
 Each request to the model server contains only:
 
 - the photo, or the name and description someone has typed or saved
-- the names of up to 300 of the workspace's tags, so the model can reuse them
+- the names of up to 300 tags from the workspace and the drafts in its inbox, so the model can reuse them
 - Packrat's fixed instructions, the model name and the API key, if you set one
 
 User details, workspace names, containers and locations are never sent. Requests go only to `PACKRAT_MODEL_URL`; redirects are not followed.

@@ -110,7 +110,7 @@ impl Client {
         let (status, body) = self.get(&format!("{DRAFTS}/{draft}")).await;
         assert_eq!(status, StatusCode::OK);
         let mut details = body["data"].clone();
-        for key in ["id", "tenant_id", "added_by", "created"] {
+        for key in ["id", "tenant_id", "added_by", "created", "state"] {
             details.as_object_mut().unwrap().remove(key);
         }
         details

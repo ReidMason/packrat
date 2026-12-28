@@ -5,6 +5,7 @@ mod authorization_query_port;
 mod detail_suggestion_port;
 mod draft_command_port;
 mod draft_query_port;
+mod draft_queue_port;
 mod password_hasher_port;
 mod photo_query_port;
 mod readiness_port;
@@ -27,6 +28,7 @@ pub use detail_suggestion_port::{
 };
 pub use draft_command_port::{DraftCommandError, DraftCommandPort};
 pub use draft_query_port::{DraftQueryError, DraftQueryPort};
+pub use draft_queue_port::{DraftOutcome, DraftQueuePort};
 pub use password_hasher_port::PasswordHasherPort;
 pub use photo_query_port::{PhotoQueryError, PhotoQueryPort};
 pub use readiness_port::ReadinessPort;

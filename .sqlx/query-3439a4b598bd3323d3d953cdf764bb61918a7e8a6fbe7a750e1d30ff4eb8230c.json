@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT d.id, d.tenant_id, d.photo_id, d.added_by,\n                      d.created AS \"created: Timestamp\", d.name, d.description, d.tags,\n                      d.is_container, d.location_id, d.edited_fields, u.email AS author\n               FROM drafts d\n               INNER JOIN users u ON u.id = d.added_by\n               WHERE d.tenant_id = $1\n               ORDER BY d.id",
+  "query": "SELECT d.id, d.tenant_id, d.photo_id, d.added_by,\n                      d.created AS \"created: Timestamp\", d.state, d.name, d.description, d.tags,\n                      d.is_container, d.location_id, d.edited_fields, u.email AS author\n               FROM drafts d\n               INNER JOIN users u ON u.id = d.added_by\n               WHERE d.tenant_id = $1\n               ORDER BY d.id",
   "describe": {
     "columns": [
       {
@@ -30,36 +30,41 @@
       },
       {
         "ordinal": 5,
-        "name": "name",
+        "name": "state",
         "type_info": "Text"
       },
       {
         "ordinal": 6,
-        "name": "description",
+        "name": "name",
         "type_info": "Text"
       },
       {
         "ordinal": 7,
+        "name": "description",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
         "name": "tags",
         "type_info": "TextArray"
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "is_container",
         "type_info": "Bool"
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "location_id",
         "type_info": "Int8"
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "edited_fields",
         "type_info": "TextArray"
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "author",
         "type_info": "Text"
       }
@@ -75,6 +80,7 @@
       false,
       false,
       false,
+      false,
       true,
       true,
       false,
@@ -84,5 +90,5 @@
       false
     ]
   },
-  "hash": "c16aab25e46858e9e5975cc30946c2dc53883e9a921cf3582d26e71979132892"
+  "hash": "3439a4b598bd3323d3d953cdf764bb61918a7e8a6fbe7a750e1d30ff4eb8230c"
 }

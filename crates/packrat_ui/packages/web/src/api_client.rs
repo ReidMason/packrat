@@ -63,6 +63,23 @@ pub struct AssetDto {
     pub tags: Vec<TagDto>,
 }
 
+/// How far the suggested details of a draft have got.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DraftState {
+    Waiting,
+    Processing,
+    Ready,
+    Failed,
+}
+
+impl DraftState {
+    /// Suggested details may still arrive.
+    pub fn is_unfinished(self) -> bool {
+        matches!(self, Self::Waiting | Self::Processing)
+    }
+}
+
 /// A draft in the inbox, without its photo.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct DraftDto {
@@ -70,6 +87,7 @@ pub struct DraftDto {
     pub tenant_id: i64,
     pub added_by: String,
     pub created: String,
+    pub state: DraftState,
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
