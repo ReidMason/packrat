@@ -105,6 +105,55 @@
   color-scheme: dark;
 }
 
+/* Always dark. After the light and dark rules so that these win. */
+:root[data-palette="catppuccin-mocha"],
+[data-palette="catppuccin-mocha"] {
+  color-scheme: dark;
+  --theme-hue: 284;
+  --background: #11111b;
+  --foreground: #cdd6f4;
+  --card: #1e1e2e;
+  --popover: #313244;
+  --well: #292a3c;
+  --field: #11111b;
+  --muted-foreground: #a6adc8;
+  --primary: #cba6f7;
+  --primary-foreground: #11111b;
+  --accent: #45475a;
+  --tint: #fab387;
+  --tint-foreground: #11111b;
+  --input: #7f849c;
+  --destructive: #f38ba8;
+  --destructive-foreground: #11111b;
+  --success: #a6e3a1;
+  --warning: #f9e2af;
+  --info: #74c7ec;
+}
+
+:root[data-palette="dracula"],
+[data-palette="dracula"] {
+  color-scheme: dark;
+  --theme-hue: 277;
+  --background: #191a21;
+  --foreground: #f8f8f2;
+  --card: #282a36;
+  --popover: #424450;
+  --well: #343746;
+  --field: #191a21;
+  --muted-foreground: #b6bbd6;
+  --primary: #ff79c6;
+  --primary-foreground: #191a21;
+  --accent: #4d5066;
+  --tint: #bd93f9;
+  --tint-foreground: #191a21;
+  --input: #8b93b8;
+  --destructive: #ff5555;
+  --destructive-foreground: #191a21;
+  --success: #50fa7b;
+  --warning: #f1fa8c;
+  --info: #8be9fd;
+}
+
 @theme {
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
 

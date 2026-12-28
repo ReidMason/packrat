@@ -9,6 +9,7 @@ How Packrat looks and moves. Tokens live in `input.css` and components in `src/`
 ## Colour
 
 - **Palettes.** People choose one in Account. Each `data-palette` block in `input.css` gives the page and neutrals, the primary, and the tint their own colours. Text and borders follow its `--theme-hue`, and status colours are the same in all of them.
+- **Borrowed palettes.** Catppuccin Mocha and Dracula use their own published colours, status colours included. They have no light version, so they set `color-scheme: dark` and Account hides the light and dark choice.
 - Crate (blue and label yellow) is the default. The others are Pine, Label, Blanket and Cardboard. Check a new one for contrast in light and dark, and add it to `Palette` in `theme.rs`.
 - **Solid primary means "current" or "the main action".** Never use it as decoration, and use one main action per view.
 - **Tone separates surfaces.** `background` is the page, `card` sits on it, `well` is set into either, and `popover` floats above. Cards and lists have no outline.

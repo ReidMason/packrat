@@ -51,15 +51,19 @@ pub enum Palette {
     Label,
     Blanket,
     Cardboard,
+    CatppuccinMocha,
+    Dracula,
 }
 
 impl Palette {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Crate,
         Self::Pine,
         Self::Label,
         Self::Blanket,
         Self::Cardboard,
+        Self::CatppuccinMocha,
+        Self::Dracula,
     ];
 
     pub fn slug(self) -> &'static str {
@@ -69,6 +73,8 @@ impl Palette {
             Self::Label => "label",
             Self::Blanket => "blanket",
             Self::Cardboard => "cardboard",
+            Self::CatppuccinMocha => "catppuccin-mocha",
+            Self::Dracula => "dracula",
         }
     }
 
@@ -79,7 +85,14 @@ impl Palette {
             Self::Label => "Label",
             Self::Blanket => "Blanket",
             Self::Cardboard => "Cardboard",
+            Self::CatppuccinMocha => "Catppuccin Mocha",
+            Self::Dracula => "Dracula",
         }
+    }
+
+    /// Whether the palette has no light version.
+    pub fn always_dark(self) -> bool {
+        matches!(self, Self::CatppuccinMocha | Self::Dracula)
     }
 
     /// Anything unknown gets the default palette.
@@ -208,7 +221,11 @@ mod tests {
     fn every_palette_has_colours() {
         let stylesheet = include_str!("../../ui/input.css");
         for palette in Palette::ALL {
-            assert!(stylesheet.contains(&format!("[data-palette=\"{}\"] {{", palette.slug())));
+            let selector = format!("[data-palette=\"{}\"] {{", palette.slug());
+            let (_, rules) = stylesheet.split_once(&selector).unwrap();
+            let (rules, _) = rules.split_once('}').unwrap();
+            assert!(rules.contains("--primary:"));
+            assert_eq!(rules.contains("color-scheme: dark;"), palette.always_dark());
         }
     }
 }

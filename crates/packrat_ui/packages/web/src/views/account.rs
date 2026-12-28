@@ -13,6 +13,7 @@ const PALETTE_CONTROL: &str = "palette";
 #[component]
 pub fn Account() -> Element {
     let mut theme = use_context::<Signal<Theme>>();
+    let palette = use_context::<Signal<Palette>>();
     let SignOut(sign_out) = use_context();
 
     rsx! {
@@ -22,18 +23,25 @@ pub fn Account() -> Element {
             CurrentWorkspace {}
             Card {
                 title: "Appearance",
-                SegmentedControl {
-                    name: THEME_CONTROL,
-                    label: "Appearance",
-                    options: Theme::ALL
-                        .map(|theme| (theme.slug().to_string(), theme.label().to_string()))
-                        .to_vec(),
-                    value: theme().slug(),
-                    onchange: move |slug: String| {
-                        let chosen = Theme::from_slug(&slug);
-                        theme.set(chosen);
-                        theme::change(chosen, THEME_CONTROL);
-                    },
+                if palette().always_dark() {
+                    p {
+                        class: "flex h-11 items-center justify-center rounded-full bg-well px-4 text-center text-sm text-muted-foreground",
+                        "{palette().label()} is always dark"
+                    }
+                } else {
+                    SegmentedControl {
+                        name: THEME_CONTROL,
+                        label: "Appearance",
+                        options: Theme::ALL
+                            .map(|theme| (theme.slug().to_string(), theme.label().to_string()))
+                            .to_vec(),
+                        value: theme().slug(),
+                        onchange: move |slug: String| {
+                            let chosen = Theme::from_slug(&slug);
+                            theme.set(chosen);
+                            theme::change(chosen, THEME_CONTROL);
+                        },
+                    }
                 }
                 PalettePicker {}
             }
