@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE draft_claim SET token = DEFAULT, renewed = NOW()\n             WHERE renewed <= NOW() - make_interval(secs => $1)\n             RETURNING draft_id, token",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "draft_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "token",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "27042de75a06089e82004045a722b40a22e20ca27e8a128869268eebea529e8f"
+}

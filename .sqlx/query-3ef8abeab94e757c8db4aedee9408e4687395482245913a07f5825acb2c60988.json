@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE drafts\n         SET name = $1, description = $2, tags = $3, is_container = $4, location_id = $5,\n             edited_fields = $6, revision = revision + 1\n         WHERE id = $7\n         RETURNING revision",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "revision",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "TextArray",
+        "Bool",
+        "Int8",
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3ef8abeab94e757c8db4aedee9408e4687395482245913a07f5825acb2c60988"
+}

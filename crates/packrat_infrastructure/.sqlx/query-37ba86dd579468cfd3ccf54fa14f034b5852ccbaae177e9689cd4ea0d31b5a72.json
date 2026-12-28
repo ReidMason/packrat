@@ -1,0 +1,113 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.id, d.tenant_id, d.photo_id, d.added_by,\n                  d.created AS \"created: Timestamp\", d.state, d.attempts,\n                  d.model_problem, d.revision, d.name, d.description, d.tags,\n                  d.is_container, d.location_id, d.edited_fields, u.email AS author\n           FROM drafts d\n           INNER JOIN users u ON u.id = d.added_by\n           WHERE d.tenant_id = $1 AND d.id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "tenant_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "photo_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "added_by",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "created: Timestamp",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 5,
+        "name": "state",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "attempts",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 7,
+        "name": "model_problem",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "revision",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 9,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "description",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 11,
+        "name": "tags",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 12,
+        "name": "is_container",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 13,
+        "name": "location_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 14,
+        "name": "edited_fields",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 15,
+        "name": "author",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "37ba86dd579468cfd3ccf54fa14f034b5852ccbaae177e9689cd4ea0d31b5a72"
+}

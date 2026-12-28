@@ -21,6 +21,12 @@
   --color-ui-info: #89b4fa;
 }
 
+@layer base {
+  html {
+    background-color: var(--color-ui-bg);
+  }
+}
+
 @source "./src/**/*.{rs,html,css}";
 @source "../desktop/src/**/*.rs";
 @source "../mobile/src/**/*.rs";

@@ -1,26 +1,38 @@
 #![allow(dead_code)]
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::Router;
 use axum::body::Body;
-use axum::http::{HeaderValue, Method, Request, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
 use axum::response::Response;
 use http_body_util::BodyExt;
-use packrat_api::{AppState, build_app};
+use packrat_api::{AppState, DraftWorker, Progress, build_app};
 use packrat_application::*;
 use packrat_domain::PermissionSlug;
 use packrat_domain::aggregates::partial_asset::PartialAsset;
 use packrat_domain::aggregates::user_session::{TokenHash, UserSession};
-use packrat_domain::asset::{Asset, AssetId, AssetName, AssetTimestamp};
+use packrat_domain::asset::{AssetId, AssetTimestamp, NewAsset};
+use packrat_domain::draft::{Draft, DraftDetails, DraftEdits, DraftId, DraftRevision, DraftState};
+use packrat_domain::photo::{Photo, PhotoId};
 use packrat_domain::tag::{Tag, TagId, TagName};
 use packrat_domain::tenant::{Tenant, TenantId, TenantName};
 use packrat_domain::user::{Email, PasswordHash, User, UserId};
 use packrat_infrastructure::BlockingPasswordHasher;
 use serde_json::Value;
+use tokio::sync::{Notify, watch};
+use tokio::time::Instant;
 use tower::ServiceExt;
+
+struct StoredClaim {
+    draft: DraftId,
+    token: i64,
+    renewed: Instant,
+}
 
 #[derive(Default)]
 pub struct InMemory {
@@ -28,17 +40,33 @@ pub struct InMemory {
     sessions: Mutex<Vec<UserSession>>,
     assets: Mutex<Vec<AssetWithTags>>,
     tags: Mutex<Vec<Tag>>,
+    drafts: Mutex<Vec<Draft>>,
+    claim: Mutex<Option<StoredClaim>>,
+    /// When each draft may next be claimed.
+    due: Mutex<HashMap<DraftId, Instant>>,
+    photos: Mutex<Vec<(PhotoId, TenantId, Photo)>>,
+    last_id: AtomicI64,
     hide_users_from_queries: AtomicBool,
     database_down: AtomicBool,
+    refuse_results: AtomicBool,
     denied: Mutex<Vec<PermissionSlug>>,
 }
 
 pub const DATABASE_ERROR: &str = "connection to 10.0.0.5 refused";
 
 impl InMemory {
-    /// Fails every user, asset and tag operation. Sessions and permissions keep working.
+    /// Fails every user, asset, tag, draft and photo operation. Sessions and permissions keep working.
     pub fn take_database_down(&self) {
         self.database_down.store(true, Ordering::Relaxed);
+    }
+
+    pub fn bring_database_back(&self) {
+        self.database_down.store(false, Ordering::Relaxed);
+    }
+
+    /// Fails to store suggested details, as Postgres does for text it can't hold.
+    pub fn refuse_results(&self) {
+        self.refuse_results.store(true, Ordering::Relaxed);
     }
 
     pub fn deny(&self, permission: PermissionSlug) {
@@ -52,6 +80,25 @@ impl InMemory {
         Ok(())
     }
 
+    fn next_id(&self) -> i64 {
+        self.last_id.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    fn with_author(&self, draft: Draft) -> Option<DraftWithAuthor> {
+        let users = self.users.lock().unwrap();
+        let author = users.iter().find(|u| u.id == draft.added_by)?.email.clone();
+        Some(DraftWithAuthor { draft, author })
+    }
+
+    fn requeue_if_failed(&self, draft: &mut Draft) {
+        if draft.state == DraftState::Failed {
+            draft.state = DraftState::Waiting;
+            draft.attempts = 0;
+            draft.model_problem = None;
+            self.due.lock().unwrap().insert(draft.id, Instant::now());
+        }
+    }
+
     fn active_assets(&self, tenant_id: TenantId) -> Vec<AssetWithTags> {
         let assets = self.assets.lock().unwrap();
         assets
@@ -61,32 +108,175 @@ impl InMemory {
             .collect()
     }
 
+    fn insert_asset(
+        &self,
+        tenant_id: TenantId,
+        new_asset: NewAsset,
+        photo: Option<PhotoId>,
+    ) -> Result<AssetWithTags, AssetCommandError> {
+        let mut assets = self.assets.lock().unwrap();
+        if let Some(parent) = new_asset.parent {
+            check_parent(&assets, tenant_id, parent)?;
+        }
+        let id = AssetId::from(assets.len() as i64 + 1);
+        let mut tags: Vec<Tag> = Vec::new();
+        for name in &new_asset.tags {
+            let tag = self.find_or_create_tag(tenant_id, name);
+            if !tags.contains(&tag) {
+                tags.push(tag);
+            }
+        }
+        tags.sort_by_key(|tag| tag.name.normalized());
+        let asset = new_asset.into_asset(id, tenant_id, photo, AssetTimestamp::now());
+        let created = AssetWithTags::new(asset, tags);
+        assets.push(created.clone());
+        Ok(created)
+    }
+
+    fn find_or_create_tag(&self, tenant_id: TenantId, name: &TagName) -> Tag {
+        let mut tags = self.tags.lock().unwrap();
+        let existing = tags
+            .iter()
+            .find(|t| t.tenant_id == tenant_id && t.name.normalized() == name.normalized());
+        if let Some(tag) = existing {
+            return tag.clone();
+        }
+        let id = TagId::from(tags.len() as i64 + 1);
+        let tag = Tag::new(id, tenant_id, name.clone());
+        tags.push(tag.clone());
+        tag
+    }
+
     /// Makes email lookups miss, as they do when two signups race.
     pub fn hide_users_from_queries(&self) {
         self.hide_users_from_queries.store(true, Ordering::Relaxed);
     }
 }
 
+type ModelReply = Result<SuggestedDetails, DetailSuggestionError>;
+
+/// Stands in for the host's model. Until it has a reply it does not answer.
+#[derive(Default)]
+pub struct FakeModel {
+    reply: Mutex<Option<ModelReply>>,
+    replied: Notify,
+    asked: Mutex<Vec<(SuggestionSource, Vec<String>)>>,
+    panics: bool,
+}
+
+impl FakeModel {
+    pub fn replying(reply: ModelReply) -> Arc<Self> {
+        Arc::new(Self {
+            reply: Mutex::new(Some(reply)),
+            ..Self::default()
+        })
+    }
+
+    pub fn panicking() -> Arc<Self> {
+        Arc::new(Self {
+            panics: true,
+            ..Self::default()
+        })
+    }
+
+    pub fn never_replying() -> Arc<Self> {
+        Arc::default()
+    }
+
+    /// Answers requests under way and later ones.
+    pub fn reply(&self, reply: ModelReply) {
+        *self.reply.lock().unwrap() = Some(reply);
+        self.replied.notify_waiters();
+    }
+
+    /// The sources and tag names received so far.
+    pub fn asked(&self) -> Vec<(SuggestionSource, Vec<String>)> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl DetailSuggestionPort for FakeModel {
+    async fn suggest_details(
+        &self,
+        source: &SuggestionSource,
+        known_tags: &[TagName],
+    ) -> ModelReply {
+        let tags = known_tags.iter().cloned().map(String::from).collect();
+        self.asked.lock().unwrap().push((source.clone(), tags));
+        assert!(!self.panics, "the model adapter broke");
+        loop {
+            let replied = self.replied.notified();
+            if let Some(reply) = self.reply.lock().unwrap().clone() {
+                return reply;
+            }
+            replied.await;
+        }
+    }
+}
+
 pub struct TestApp {
     pub store: Arc<InMemory>,
     router: Router,
+    state: AppState,
+    stop: watch::Sender<bool>,
 }
 
 impl TestApp {
     pub fn new() -> Self {
-        Self::build(true, &[])
+        Self::build(true, &[], None)
     }
 
     pub fn with_signup_disabled() -> Self {
-        Self::build(false, &[])
+        Self::build(false, &[], None)
     }
 
     pub fn with_cors_origins(origins: &[&'static str]) -> Self {
-        Self::build(true, origins)
+        Self::build(true, origins, None)
     }
 
-    fn build(signup_enabled: bool, cors_origins: &[&'static str]) -> Self {
-        let store = Arc::new(InMemory::default());
+    pub fn with_model(model: Arc<FakeModel>) -> Self {
+        Self::build(true, &[], Some(model))
+    }
+
+    /// The same stored data after the host restarts the server with another model setting.
+    pub fn restarted(&self, model: Option<Arc<FakeModel>>) -> Self {
+        Self::over(self.store.clone(), true, &[], model)
+    }
+
+    /// Runs the worker for one draft. Returns whether there was one to process.
+    pub async fn process_next_draft(&self) -> bool {
+        DraftWorker::new(&self.state)
+            .process_next(&mut self.stop.subscribe())
+            .await
+            .unwrap()
+            != Progress::NothingWaiting
+    }
+
+    /// Runs the worker as the server does, until [`Self::stop_worker`].
+    pub fn run_worker(&self) -> impl Future<Output = ()> + use<> {
+        DraftWorker::new(&self.state).run(self.stop.subscribe())
+    }
+
+    /// Tells the worker the server is shutting down.
+    pub fn stop_worker(&self) {
+        self.stop.send_replace(true);
+    }
+
+    fn build(
+        signup_enabled: bool,
+        cors_origins: &[&'static str],
+        model: Option<Arc<FakeModel>>,
+    ) -> Self {
+        Self::over(Arc::default(), signup_enabled, cors_origins, model)
+    }
+
+    fn over(
+        store: Arc<InMemory>,
+        signup_enabled: bool,
+        cors_origins: &[&'static str],
+        model: Option<Arc<FakeModel>>,
+    ) -> Self {
         let state = AppState {
             readiness: store.clone(),
             command: store.clone(),
@@ -100,11 +290,18 @@ impl TestApp {
             authorization: store.clone(),
             tag_command: store.clone(),
             tag_query: store.clone(),
+            draft_command: store.clone(),
+            draft_query: store.clone(),
+            draft_queue: store.clone(),
+            photo_query: store.clone(),
             password_hasher: Arc::new(BlockingPasswordHasher::new(4)),
+            model: model.map(|m| m as Arc<dyn DetailSuggestionPort>),
             signup_enabled,
         };
         Self {
             store,
+            state: state.clone(),
+            stop: watch::Sender::new(false),
             router: build_app(
                 state,
                 None,
@@ -139,21 +336,35 @@ impl TestApp {
         token: Option<&str>,
         body: Value,
     ) -> (StatusCode, Value) {
-        let mut request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header(header::CONTENT_TYPE, "application/json");
-        if let Some(token) = token {
-            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
-        }
-        let request = request.body(Body::from(body.to_string())).unwrap();
-        let response = self.respond(request).await;
-        let status = response.status();
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let body = Body::from(body.to_string());
+        let (status, _, bytes) = self
+            .send_raw(method, path, token, "application/json", body)
+            .await;
         (
             status,
             serde_json::from_slice(&bytes).unwrap_or(Value::Null),
         )
+    }
+
+    pub async fn send_raw(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        content_type: &str,
+        body: Body,
+    ) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::CONTENT_TYPE, content_type);
+        if let Some(token) = token {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let response = self.respond(request.body(body).unwrap()).await;
+        let (parts, body) = response.into_parts();
+        let bytes = body.collect().await.unwrap().to_bytes();
+        (parts.status, parts.headers, bytes.to_vec())
     }
 }
 
@@ -270,29 +481,34 @@ impl AuthorizationQueryPort for InMemory {
     }
 }
 
+fn check_parent(
+    assets: &[AssetWithTags],
+    tenant_id: TenantId,
+    parent: AssetId,
+) -> Result<(), AssetCommandError> {
+    let parent = assets
+        .iter()
+        .map(|a| &a.asset)
+        .find(|a| a.id == parent && !a.is_deleted())
+        .ok_or(AssetCommandError::ParentNotFound)?;
+    if parent.tenant_id != tenant_id {
+        return Err(AssetCommandError::ParentInAnotherTenant);
+    }
+    if !parent.is_container {
+        return Err(AssetCommandError::ParentNotAContainer);
+    }
+    Ok(())
+}
+
 #[async_trait]
 impl AssetCommandPort for InMemory {
     async fn create_asset(
         &self,
         tenant_id: TenantId,
-        name: AssetName,
-        parent: Option<AssetId>,
-    ) -> Result<Asset, AssetCommandError> {
+        new_asset: NewAsset,
+    ) -> Result<AssetWithTags, AssetCommandError> {
         self.check(AssetCommandError::Persist)?;
-        let mut assets = self.assets.lock().unwrap();
-        if let Some(parent) = parent {
-            match assets.iter().find(|a| a.asset.id == parent) {
-                None => return Err(AssetCommandError::ParentNotFound),
-                Some(a) if a.asset.tenant_id != tenant_id => {
-                    return Err(AssetCommandError::ParentInAnotherTenant);
-                }
-                Some(_) => {}
-            }
-        }
-        let id = AssetId::from(assets.len() as i64 + 1);
-        let asset = Asset::new(id, tenant_id, name, parent, AssetTimestamp::now(), None);
-        assets.push(AssetWithTags::new(asset.clone(), vec![]));
-        Ok(asset)
+        self.insert_asset(tenant_id, new_asset, None)
     }
 
     async fn update_asset(
@@ -310,13 +526,7 @@ impl AssetCommandPort for InMemory {
                 .find(|a| a.id == id && !a.is_deleted())
         };
         if let Some(Some(parent)) = changes.parent {
-            match find(parent) {
-                None => return Err(AssetCommandError::ParentNotFound),
-                Some(a) if a.tenant_id != tenant_id => {
-                    return Err(AssetCommandError::ParentInAnotherTenant);
-                }
-                Some(_) => {}
-            }
+            check_parent(&assets, tenant_id, parent)?;
             let mut ancestor = Some(parent);
             while let Some(current) = ancestor {
                 if current == id {
@@ -325,12 +535,27 @@ impl AssetCommandPort for InMemory {
                 ancestor = find(current).and_then(|a| a.parent);
             }
         }
-        assets
+        let holds_assets = assets
+            .iter()
+            .any(|a| a.asset.parent == Some(id) && !a.asset.is_deleted());
+        let AssetWithTags { asset, tags } = assets
             .iter_mut()
-            .map(|a| &mut a.asset)
-            .find(|a| a.id == id && a.tenant_id == tenant_id && !a.is_deleted())
-            .ok_or(AssetCommandError::NotFound)?
-            .apply_partial(changes);
+            .find(|a| a.asset.id == id && a.asset.tenant_id == tenant_id && !a.asset.is_deleted())
+            .ok_or(AssetCommandError::NotFound)?;
+        if !changes.expected.matches(&asset.description, asset.parent) {
+            return Err(AssetCommandError::ChangedMeanwhile);
+        }
+        if changes.is_container == Some(false) && holds_assets {
+            return Err(AssetCommandError::ContainerNotEmpty);
+        }
+        for name in &changes.add_tags {
+            let tag = self.find_or_create_tag(tenant_id, name);
+            if !tags.contains(&tag) {
+                tags.push(tag);
+            }
+        }
+        tags.sort_by_key(|tag| tag.name.normalized());
+        asset.apply_partial(changes);
         Ok(())
     }
 
@@ -385,11 +610,13 @@ impl AssetQueryPort for InMemory {
         let mut assets = self.active_assets(tenant_id);
         assets.retain(|a| {
             let name = a.asset.name.as_str();
+            let description = a.asset.description.as_ref().map(|d| d.as_str());
+            let contains = |field: &str, n: &str| field.to_lowercase().contains(&n.to_lowercase());
             query.name.as_deref().is_none_or(|n| name == n)
-                && query
-                    .fuzzyname
-                    .as_deref()
-                    .is_none_or(|n| name.to_lowercase().contains(&n.to_lowercase()))
+                && query.fuzzyname.as_deref().is_none_or(|n| contains(name, n))
+                && query.text.as_deref().is_none_or(|n| {
+                    contains(name, n) || description.is_some_and(|d| contains(d, n))
+                })
         });
         Ok(assets)
     }
@@ -410,11 +637,7 @@ impl AssetQueryPort for InMemory {
 impl TagCommandPort for InMemory {
     async fn ensure_tag(&self, tenant_id: TenantId, name: TagName) -> Result<Tag, TagCommandError> {
         self.check(TagCommandError::Persist)?;
-        let mut tags = self.tags.lock().unwrap();
-        let id = TagId::from(tags.len() as i64 + 1);
-        let tag = Tag::new(id, tenant_id, name);
-        tags.push(tag.clone());
-        Ok(tag)
+        Ok(self.find_or_create_tag(tenant_id, &name))
     }
 
     async fn set_asset_tags(
@@ -458,5 +681,282 @@ impl TagQueryPort for InMemory {
         let mut tags = self.tags.lock().unwrap().clone();
         tags.retain(|t| t.tenant_id == tenant_id && t.name.normalized().starts_with(&prefix));
         Ok(tags)
+    }
+}
+
+#[async_trait]
+impl DraftCommandPort for InMemory {
+    async fn add_draft(
+        &self,
+        tenant_id: TenantId,
+        added_by: UserId,
+        photo: Photo,
+        details: DraftDetails,
+        state: DraftState,
+    ) -> Result<DraftWithAuthor, DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        if let Some(location) = details.location {
+            check_parent(&self.assets.lock().unwrap(), tenant_id, location)?;
+        }
+        let draft = Draft {
+            id: DraftId::from(self.next_id()),
+            tenant_id,
+            photo_id: PhotoId::from(self.next_id()),
+            added_by,
+            created: AssetTimestamp::now(),
+            state,
+            attempts: 0,
+            model_problem: None,
+            revision: DraftRevision::FIRST,
+            details,
+        };
+        let added = self
+            .with_author(draft.clone())
+            .ok_or_else(|| DraftCommandError::Persist("unknown user".into()))?;
+        let mut photos = self.photos.lock().unwrap();
+        photos.push((draft.photo_id, tenant_id, photo));
+        self.due.lock().unwrap().insert(draft.id, Instant::now());
+        self.drafts.lock().unwrap().push(draft);
+        Ok(added)
+    }
+
+    async fn edit_draft(
+        &self,
+        tenant_id: TenantId,
+        id: DraftId,
+        edits: DraftEdits,
+    ) -> Result<DraftRevision, DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut drafts = self.drafts.lock().unwrap();
+        let draft = drafts
+            .iter_mut()
+            .find(|d| d.id == id && d.tenant_id == tenant_id)
+            .ok_or(DraftCommandError::NotFound)?;
+        if let Some(Some(location)) = edits.location {
+            check_parent(&self.assets.lock().unwrap(), tenant_id, location)?;
+        }
+        draft.details.edit(edits);
+        draft.revision = draft.revision.next();
+        Ok(draft.revision)
+    }
+
+    async fn approve_draft(
+        &self,
+        tenant_id: TenantId,
+        id: DraftId,
+        approval: DraftApproval,
+    ) -> Result<AssetWithTags, DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut drafts = self.drafts.lock().unwrap();
+        let index = drafts
+            .iter()
+            .position(|d| d.id == id && d.tenant_id == tenant_id)
+            .ok_or(DraftCommandError::NotFound)?;
+        let mut draft = drafts[index].clone();
+        if approval.revision.is_some_and(|seen| seen != draft.revision) {
+            return Err(DraftCommandError::ChangedMeanwhile);
+        }
+        if let Some(location) = approval.location {
+            draft.details.location = location;
+        }
+        let new_asset = draft
+            .details
+            .into_new_asset()
+            .ok_or(DraftCommandError::NameMissing)?;
+        let approved = self.insert_asset(tenant_id, new_asset, Some(draft.photo_id))?;
+        drafts.remove(index);
+        Ok(approved)
+    }
+
+    async fn retry_draft(&self, tenant_id: TenantId, id: DraftId) -> Result<(), DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut drafts = self.drafts.lock().unwrap();
+        let draft = drafts
+            .iter_mut()
+            .find(|d| d.tenant_id == tenant_id && d.id == id)
+            .ok_or(DraftCommandError::NotFound)?;
+        self.requeue_if_failed(draft);
+        Ok(())
+    }
+
+    async fn retry_failed_drafts(&self, tenant_id: TenantId) -> Result<(), DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut drafts = self.drafts.lock().unwrap();
+        for draft in drafts.iter_mut().filter(|d| d.tenant_id == tenant_id) {
+            self.requeue_if_failed(draft);
+        }
+        Ok(())
+    }
+
+    async fn discard_draft(
+        &self,
+        tenant_id: TenantId,
+        id: DraftId,
+    ) -> Result<(), DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut drafts = self.drafts.lock().unwrap();
+        let index = drafts
+            .iter()
+            .position(|d| d.id == id && d.tenant_id == tenant_id)
+            .ok_or(DraftCommandError::NotFound)?;
+        let photo_id = drafts.remove(index).photo_id;
+        let assets = self.assets.lock().unwrap();
+        let in_use = drafts.iter().any(|d| d.photo_id == photo_id)
+            || assets.iter().any(|a| a.asset.photo == Some(photo_id));
+        if !in_use {
+            self.photos.lock().unwrap().retain(|p| p.0 != photo_id);
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl DraftQueuePort for InMemory {
+    async fn claim_next_draft(&self) -> Result<Option<DraftClaim>, DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut claim = self.claim.lock().unwrap();
+        if claim.is_some() {
+            return Ok(None);
+        }
+        let mut drafts = self.drafts.lock().unwrap();
+        let due = self.due.lock().unwrap();
+        let next = drafts
+            .iter_mut()
+            .filter(|d| d.state == DraftState::Waiting && due[&d.id] <= Instant::now())
+            .min_by_key(|d| (due[&d.id], i64::from(d.id)));
+        Ok(next.map(|draft| {
+            draft.attempts += 1;
+            draft.state = DraftState::Processing;
+            let token = self.next_id();
+            *claim = Some(StoredClaim {
+                draft: draft.id,
+                token,
+                renewed: Instant::now(),
+            });
+            DraftClaim {
+                draft: draft.clone(),
+                token,
+            }
+        }))
+    }
+
+    async fn renew_claim(&self, claim: &DraftClaim) -> Result<bool, DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut stored = self.claim.lock().unwrap();
+        let held = stored.as_mut().filter(|held| held.token == claim.token);
+        Ok(held.map(|held| held.renewed = Instant::now()).is_some())
+    }
+
+    async fn take_over_claim(
+        &self,
+        silence: Duration,
+    ) -> Result<Option<DraftClaim>, DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut stored = self.claim.lock().unwrap();
+        let Some(held) = stored.as_mut().filter(|c| c.renewed.elapsed() >= silence) else {
+            return Ok(None);
+        };
+        let drafts = self.drafts.lock().unwrap();
+        let Some(draft) = drafts.iter().find(|d| d.id == held.draft).cloned() else {
+            *stored = None;
+            return Ok(None);
+        };
+        held.token = self.next_id();
+        held.renewed = Instant::now();
+        Ok(Some(DraftClaim {
+            draft,
+            token: held.token,
+        }))
+    }
+
+    async fn finish_draft(
+        &self,
+        claim: &DraftClaim,
+        outcome: DraftOutcome,
+    ) -> Result<(), DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        if matches!(outcome, DraftOutcome::Ready(Some(_)))
+            && self.refuse_results.load(Ordering::Relaxed)
+        {
+            return Err(DraftCommandError::Persist("invalid byte sequence".into()));
+        }
+        let draft = &claim.draft;
+        let mut stored = self.claim.lock().unwrap();
+        if stored.as_ref().map(|held| held.token) != Some(claim.token) {
+            return Ok(());
+        }
+        *stored = None;
+        let mut drafts = self.drafts.lock().unwrap();
+        if let Some(stored) = drafts.iter_mut().find(|d| d.id == draft.id) {
+            stored.state = outcome.state();
+            match outcome {
+                DraftOutcome::Ready(suggested) => {
+                    stored.model_problem = None;
+                    let before = stored.details.clone();
+                    if let Some(suggested) = suggested {
+                        stored.details.fill_unedited(suggested.into());
+                    }
+                    if stored.details != before {
+                        stored.revision = stored.revision.next();
+                    }
+                }
+                DraftOutcome::Failed(failure) => {
+                    stored.model_problem = None;
+                    if let Some(delay) = failure.retry_after {
+                        let due = Instant::now() + delay;
+                        self.due.lock().unwrap().insert(draft.id, due);
+                    }
+                }
+                DraftOutcome::Postponed(problem) => {
+                    stored.model_problem = Some(problem);
+                    stored.attempts -= 1;
+                }
+                DraftOutcome::Interrupted => stored.attempts -= 1,
+            }
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl DraftQueryPort for InMemory {
+    async fn list_drafts(
+        &self,
+        tenant_id: TenantId,
+    ) -> Result<Vec<DraftWithAuthor>, DraftQueryError> {
+        self.check(DraftQueryError::Infrastructure)?;
+        let drafts = self.drafts.lock().unwrap();
+        Ok(drafts
+            .iter()
+            .filter(|d| d.tenant_id == tenant_id)
+            .filter_map(|d| self.with_author(d.clone()))
+            .collect())
+    }
+
+    async fn get_draft(
+        &self,
+        tenant_id: TenantId,
+        id: DraftId,
+    ) -> Result<Option<DraftWithAuthor>, DraftQueryError> {
+        self.check(DraftQueryError::Infrastructure)?;
+        let drafts = self.drafts.lock().unwrap();
+        let draft = drafts
+            .iter()
+            .find(|d| d.id == id && d.tenant_id == tenant_id);
+        Ok(draft.cloned().and_then(|d| self.with_author(d)))
+    }
+}
+
+#[async_trait]
+impl PhotoQueryPort for InMemory {
+    async fn get_photo(
+        &self,
+        tenant_id: TenantId,
+        id: PhotoId,
+    ) -> Result<Option<Photo>, PhotoQueryError> {
+        self.check(PhotoQueryError::Infrastructure)?;
+        let photos = self.photos.lock().unwrap();
+        let found = photos.iter().find(|p| p.0 == id && p.1 == tenant_id);
+        Ok(found.map(|p| p.2.clone()))
     }
 }

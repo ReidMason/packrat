@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE drafts\n                 SET state = $1, attempts = attempts - $2,\n                     next_attempt = COALESCE(NOW() + make_interval(secs => $3), next_attempt),\n                     model_problem = $4\n                 WHERE id = $5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4",
+        "Float8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "98a5ea3c223ffdc9b51199ee091328b97c1f9277161bb0c5b201fa27c8ba7e1a"
+}

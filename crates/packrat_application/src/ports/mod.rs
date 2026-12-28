@@ -2,7 +2,12 @@ mod asset_command_port;
 mod asset_query_port;
 mod asset_search_query;
 mod authorization_query_port;
+mod detail_suggestion_port;
+mod draft_command_port;
+mod draft_query_port;
+mod draft_queue_port;
 mod password_hasher_port;
+mod photo_query_port;
 mod readiness_port;
 mod tag_command_port;
 mod tag_query_port;
@@ -17,7 +22,15 @@ pub use asset_command_port::{AssetCommandError, AssetCommandPort};
 pub use asset_query_port::{AssetQueryError, AssetQueryPort};
 pub use asset_search_query::AssetSearchQuery;
 pub use authorization_query_port::AuthorizationQueryPort;
+pub use detail_suggestion_port::{
+    DetailSuggestionError, DetailSuggestionPort, SuggestedDetails, SuggestionSource, TypedDetails,
+    TypedDetailsError,
+};
+pub use draft_command_port::{DraftApproval, DraftCommandError, DraftCommandPort};
+pub use draft_query_port::{DraftQueryError, DraftQueryPort};
+pub use draft_queue_port::{DraftClaim, DraftFailure, DraftOutcome, DraftQueuePort};
 pub use password_hasher_port::PasswordHasherPort;
+pub use photo_query_port::{PhotoQueryError, PhotoQueryPort};
 pub use readiness_port::ReadinessPort;
 pub use tag_command_port::{TagCommandError, TagCommandPort};
 pub use tag_query_port::{TagQueryError, TagQueryPort};

@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "a1b2c3d4-packrat-api",
     "name": "Packrat API",
-    "description": "REST API for Packrat inventory (`packrat_api`). Set `base_url` if you use another host/port (`LISTEN_ADDR`).\n\nSuccessful JSON responses use `{ \"data\": ... }`. Error JSON uses `{ \"error\": { \"message\": \"...\" } }`. DELETE success is 204 with no body.\n\n**Auth:** after `POST /api/login`, send `Authorization: Bearer <token>` on all routes except `/api/health`, `/api/ready`, `/api/users`, and `/api/login`. Set collection variable `auth_token` from the login response.\n\n**Workspaces:** `GET /api/me/tenants` lists tenants where the session user has a **`user_roles`** row for that workspace. `POST /api/tenants` creates a tenant and assigns the creator the **Owner** role.\n\n**Assets** are under `/api/tenants/{{tenant_id}}/assets/...`. Tenant-scoped asset routes return **403** when the authenticated user lacks the required permission for that tenant (see each request description).\n\n- **GET /api/health** — liveness (no DB).\n- **GET /api/ready** — readiness (`SELECT 1` on Postgres).\n- **POST /api/users** — register: `email` + `password`; returns `UserDto` (201).\n- **POST /api/login** — email/password; returns `user_id` and opaque `token` on success.\n- **GET /api/me/tenants** — list workspaces for the authenticated user.\n- **GET /api/tenants/:tenant_id/assets** — list active (non-deleted) assets for that tenant.\n- **POST /api/tenants/:tenant_id/assets/search** — search by `name` (exact) and/or `fuzzyname` (case-insensitive substring).\n- **GET /api/tenants/:tenant_id/assets/:id/children** — active rows whose `parent_id` is that id.",
+    "description": "REST API for Packrat inventory (`packrat_api`). Set `base_url` if you use another host/port (`LISTEN_ADDR`).\n\nSuccessful JSON responses use `{ \"data\": ... }`. Error JSON uses `{ \"error\": { \"message\": \"...\" } }`. DELETE success is 204 with no body.\n\n**Auth:** after `POST /api/login`, send `Authorization: Bearer <token>` on all routes except `/api/health`, `/api/ready`, `/api/users`, and `/api/login`. Set collection variable `auth_token` from the login response.\n\n**Workspaces:** `GET /api/me/tenants` lists tenants where the session user has a **`user_roles`** row for that workspace. `POST /api/tenants` creates a tenant and assigns the creator the **Owner** role.\n\n**Assets** are under `/api/tenants/{{tenant_id}}/assets/...`. Tenant-scoped asset routes return **403** when the authenticated user lacks the required permission for that tenant (see each request description).\n\n- **GET /api/health** — liveness (no DB).\n- **GET /api/ready** — readiness (`SELECT 1` on Postgres).\n- **POST /api/users** — register: `email` + `password`; returns `UserDto` (201).\n- **POST /api/login** — email/password; returns `user_id` and opaque `token` on success.\n- **GET /api/me/tenants** — list workspaces for the authenticated user.\n- **GET /api/tenants/:tenant_id/assets** — list active (non-deleted) assets for that tenant.\n- **POST /api/tenants/:tenant_id/assets/search** — search by `name` (exact) and/or `fuzzyname` (case-insensitive substring of the name) and/or `text` (case-insensitive substring of the name or description).\n- **GET /api/tenants/:tenant_id/assets/:id/children** — active rows whose `parent_id` is that id.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -115,12 +115,37 @@
             "description": "Requires `Authorization: Bearer <token>`. Returns `{ \"data\": [ TenantDto, ... ] }` for tenants where the session user has at least one `user_roles` row (workspace membership via roles)."
           },
           "response": []
+        },
+        {
+          "name": "List my permissions in a workspace",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/permissions",
+            "description": "Requires `Authorization: Bearer <token>`. What the session user may do in the workspace, such as `[\"assets.read\", \"assets.write\"]`. Empty for someone who is not a member."
+          },
+          "response": []
         }
       ]
     },
     {
       "name": "Assets",
       "item": [
+        {
+          "name": "Get asset photo",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/assets/1/photo",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.read` for this tenant (**403** otherwise). Returns the image bytes, or **404** when the asset has no photo."
+          },
+          "response": []
+        },
         {
           "name": "List assets",
           "request": {
@@ -143,10 +168,29 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": null,\n  \"fuzzyname\": \"tool\"\n}"
+              "raw": "{\n  \"text\": \"tool\"\n}"
             },
             "url": "{{base_url}}/api/tenants/{{tenant_id}}/assets/search",
-            "description": "Requires `Authorization: Bearer <token>`. Body JSON: optional `name` (exact match on stored name, case-sensitive) and optional `fuzzyname` (case-insensitive substring). At least one must be non-empty. **403** if the user lacks `assets.read` (or parent) for this tenant."
+            "description": "Requires `Authorization: Bearer <token>`. Body JSON: optional `name` (exact match on stored name, case-sensitive), optional `fuzzyname` (case-insensitive substring of the name) and optional `text` (case-insensitive substring of the name or description). At least one must be non-empty. **403** if the user lacks `assets.read` (or parent) for this tenant."
+          },
+          "response": []
+        },
+        {
+          "name": "Suggest locations",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Camping stove\",\n  \"description\": \"Runs on gas\",\n  \"tags\": [\"Camping\"]\n}"
+            },
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/locations/suggestions",
+            "description": "Requires `Authorization: Bearer <token>`. Returns up to three containers that suit the asset described, best first, each with `reasons`. An empty list means there is no good match. All body fields are optional and nothing is saved. Set `asset_id` for an existing asset, so that it is not suggested itself or anything inside it. **403** if the user lacks `assets.read` (or parent) for this tenant."
           },
           "response": []
         },
@@ -162,10 +206,10 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Toolbox\",\n  \"parent_id\": null\n}"
+              "raw": "{\n  \"name\": \"Toolbox\",\n  \"description\": \"Red metal, two trays\",\n  \"parent_id\": null,\n  \"is_container\": true,\n  \"tags\": [\"Tool\", \"Metal\"]\n}"
             },
             "url": "{{base_url}}/api/tenants/{{tenant_id}}/assets",
-            "description": "Requires `Authorization: Bearer <token>`. Creates a root asset when `parent_id` is null. Set `parent_id` to an existing asset id in the same tenant to nest. **403** if the user lacks `assets.write` (or parent) for this tenant."
+            "description": "Requires `Authorization: Bearer <token>`. Creates a root asset when `parent_id` is null. Set `parent_id` to a container in the same tenant to nest; 409 if that asset is not a container. `is_container` defaults to false. `tags` are names: ones that match an existing tag, ignoring case, use it, and the rest are created with the asset. 400 if a tag is blank. `description` is optional; blank text is stored as null. **403** if the user lacks `assets.write` (or parent) for this tenant."
           },
           "response": []
         },
@@ -201,10 +245,10 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Tool chest\",\n  \"parent_id\": null\n}"
+              "raw": "{\n  \"name\": \"Tool chest\",\n  \"description\": \"Red metal, three trays\",\n  \"parent_id\": null,\n  \"is_container\": true\n}"
             },
             "url": "{{base_url}}/api/tenants/{{tenant_id}}/assets/1",
-            "description": "Requires `Authorization: Bearer <token>`. Renames and/or moves an asset. Omitted fields are unchanged; a null `parent_id` moves it to the top level. 204 on success. 400 if the name is blank or the parent can't be used. 404 if not found. 409 if the parent is the asset itself or one of its descendants. **403** if the user lacks `assets.write` (or parent) for this tenant."
+            "description": "Requires `Authorization: Bearer <token>`. Renames, describes and/or moves an asset. Omitted fields are unchanged; a null `parent_id` moves it to the top level, and a null or blank `description` clears it. 204 on success. 400 if the name is blank or the parent can't be used. 404 if not found. 409 if the parent is not a container, or is the asset itself or one of its descendants, or if `is_container` is set to false while the asset still holds others. **403** if the user lacks `assets.write` (or parent) for this tenant."
           },
           "response": []
         },
@@ -215,6 +259,184 @@
             "header": [],
             "url": "{{base_url}}/api/tenants/{{tenant_id}}/assets/1",
             "description": "Requires `Authorization: Bearer <token>`. 204 on success. 404 if not found. 409 if the asset still has children. **403** if the user lacks `assets.delete` (or parent) for this tenant."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Suggestions",
+      "item": [
+        {
+          "name": "List optional features",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/features",
+            "description": "Requires `Authorization: Bearer <token>`. `suggest_details` is false when the host has not set up a model."
+          },
+          "response": []
+        },
+        {
+          "name": "Suggest details",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"tool box\",\n  \"description\": \"red, two trays\"\n}"
+            },
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/suggestions",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Proposes a name, description, tags and container setting from the typed text, and saves nothing. `name` and `description` are null when nothing usable was proposed. 400 if both are blank or longer than 4000 characters together, 404 if no model is set up, 502 if the model fails or its reply is unusable, 504 if it takes too long."
+          },
+          "response": []
+        },
+        {
+          "name": "Suggest details for an asset",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/assets/1/suggestions",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Suggests from the asset's photo, or from its details when it has none. Nothing is saved. **404** when the asset does not exist or the server has no model, **502** or **504** when the model fails."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Drafts",
+      "item": [
+        {
+          "name": "List drafts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Every draft in the inbox, oldest first, without photos."
+          },
+          "response": []
+        },
+        {
+          "name": "Locate drafts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts/locations",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). The location each draft in the inbox would be approved into: the one a person chose, or the best match."
+          },
+          "response": []
+        },
+        {
+          "name": "Upload a photo as a draft",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "image/jpeg"
+              }
+            ],
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": ""
+              }
+            },
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). The body is the photo itself: a JPEG, PNG or WebP image of at most 5 MB. **415** for other types, **413** when too large. Optional `?location_id=` sets the draft's location, which counts as chosen by a person: **400** when it does not exist, **409** when it is not a container."
+          },
+          "response": []
+        },
+        {
+          "name": "Get draft by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts/1",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). **404** when the draft was already handled."
+          },
+          "response": []
+        },
+        {
+          "name": "Get draft photo",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts/1/photo",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Returns the image bytes."
+          },
+          "response": []
+        },
+        {
+          "name": "Edit draft",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Toolbox\",\n  \"description\": \"Red\",\n  \"tags\": [\"Tool\"],\n  \"location_id\": null,\n  \"is_container\": true\n}"
+            },
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts/1",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Omitted fields are unchanged; `null` or blank clears one. Every field sent is recorded in the draft's `edited_fields`. **200** with `{ \"data\": { \"revision\" } }`, the revision this edit made, **400** or **409** when the location can't be used, **404** when the draft was already handled."
+          },
+          "response": []
+        },
+        {
+          "name": "Approve draft",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts/1/approve",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Replaces the draft with an asset that keeps its photo. Send the `revision` the person was looking at, so that changes they have not seen are not approved; without it any revision is approved. An optional `location_id` replaces the draft's location. **201** with the AssetDto. **409** when the draft changed since that revision, when it has no name or its location is not a container, **400** when the location is gone, **404** when the draft was already handled.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"revision\": 1\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Retry draft",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts/1/retry",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Puts a failed draft back in the queue for suggested details and keeps its edits. **204** on success, also when it had not failed. **404** when the draft was already handled."
+          },
+          "response": []
+        },
+        {
+          "name": "Retry all failed drafts",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts/retry",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Does the same for every failed draft in the inbox. **204** on success."
+          },
+          "response": []
+        },
+        {
+          "name": "Discard draft",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts/1",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Permanently deletes the draft and its photo. **204** on success."
           },
           "response": []
         }

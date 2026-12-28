@@ -1,24 +1,37 @@
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderValue, Method, header};
 use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post, put};
+use packrat_domain::photo::Photo;
 use std::path::PathBuf;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
 use crate::handlers::assets::{
-    create_asset_handler, delete_asset_handler, get_asset_handler, list_assets_handler,
-    list_child_assets_handler, search_assets_handler, update_asset_handler,
+    create_asset_handler, delete_asset_handler, get_asset_handler, get_asset_photo_handler,
+    list_assets_handler, list_child_assets_handler, search_assets_handler, update_asset_handler,
 };
 use crate::handlers::auth::{login_handler, logout_handler};
+use crate::handlers::drafts::{
+    add_draft_handler, approve_draft_handler, discard_draft_handler, edit_draft_handler,
+    get_draft_handler, get_draft_photo_handler, list_drafts_handler, locate_drafts_handler,
+    retry_draft_handler, retry_failed_drafts_handler,
+};
+use crate::handlers::features::features_handler;
 use crate::handlers::health::health_handler;
+use crate::handlers::locations::suggest_locations_handler;
+use crate::handlers::permissions::list_permissions_handler;
 use crate::handlers::ready::ready_handler;
+use crate::handlers::suggestions::{suggest_details_handler, suggest_for_asset_handler};
 use crate::handlers::tags::{ensure_tag_handler, search_tags_handler, set_asset_tags_handler};
 use crate::handlers::tenants::{create_tenant_handler, list_my_tenants_handler};
 use crate::handlers::users::create_user_handler;
 use crate::middleware::require_session;
 use crate::state::AppState;
 use crate::static_ui;
+
+const MAX_TYPED_BODY: usize = 64 * 1024;
 
 fn api_router(state: AppState) -> Router {
     let public = Router::new()
@@ -32,6 +45,10 @@ fn api_router(state: AppState) -> Router {
         .route("/logout", post(logout_handler))
         .route("/tenants", post(create_tenant_handler))
         .route("/me/tenants", get(list_my_tenants_handler))
+        .route(
+            "/tenants/{tenant_id}/permissions",
+            get(list_permissions_handler),
+        )
         .route(
             "/tenants/{tenant_id}/tags/search",
             post(search_tags_handler),
@@ -58,6 +75,55 @@ fn api_router(state: AppState) -> Router {
             get(get_asset_handler)
                 .patch(update_asset_handler)
                 .delete(delete_asset_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/assets/{id}/photo",
+            get(get_asset_photo_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/assets/{id}/suggestions",
+            post(suggest_for_asset_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/locations/suggestions",
+            post(suggest_locations_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/drafts",
+            get(list_drafts_handler)
+                .post(add_draft_handler)
+                .layer(DefaultBodyLimit::max(Photo::MAX_BYTES)),
+        )
+        .route(
+            "/tenants/{tenant_id}/drafts/locations",
+            get(locate_drafts_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/drafts/{id}",
+            get(get_draft_handler)
+                .patch(edit_draft_handler)
+                .delete(discard_draft_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/drafts/{id}/approve",
+            post(approve_draft_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/drafts/{id}/retry",
+            post(retry_draft_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/drafts/retry",
+            post(retry_failed_drafts_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/drafts/{id}/photo",
+            get(get_draft_photo_handler),
+        )
+        .route("/features", get(features_handler))
+        .route(
+            "/tenants/{tenant_id}/suggestions",
+            post(suggest_details_handler).layer(DefaultBodyLimit::max(MAX_TYPED_BODY)),
         )
         .layer(from_fn_with_state(state.clone(), require_session))
         .with_state(state.clone());

@@ -24,7 +24,7 @@ impl Client {
     }
 
     async fn create_asset(&self, tenant: &str, parent_id: Option<i64>) -> (StatusCode, Value) {
-        let body = json!({ "name": "Toolbox", "parent_id": parent_id });
+        let body = json!({ "name": "Toolbox", "parent_id": parent_id, "is_container": true });
         self.send(Method::POST, format!("{tenant}/assets"), body)
             .await
     }
@@ -168,6 +168,10 @@ async fn database_failures_return_a_generic_500() {
         (Method::PUT, "/api/tenants/1/assets/1/tags", json!({})),
         (Method::POST, "/api/tenants/1/tags", json!({ "name": "x" })),
         (Method::POST, "/api/tenants/1/tags/search", json!({})),
+        (Method::GET, "/api/tenants/1/drafts", json!({})),
+        (Method::GET, "/api/tenants/1/drafts/1", json!({})),
+        (Method::GET, "/api/tenants/1/drafts/1/photo", json!({})),
+        (Method::DELETE, "/api/tenants/1/drafts/1", json!({})),
         (Method::POST, "/api/users", credentials.clone()),
         (Method::POST, "/api/login", credentials),
     ] {

@@ -2,12 +2,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use packrat_api::{AppState, build_app, parse_flag, parse_origins};
+use packrat_api::{
+    AppState, DraftWorker, ModelVars, build_app, parse_flag, parse_model, parse_origins,
+};
+use packrat_application::DetailSuggestionPort;
 use packrat_infrastructure::{
-    BlockingPasswordHasher, PostgresAssetCommand, PostgresAssetQuery, PostgresAuthorizationQuery,
-    PostgresReadiness, PostgresTags, PostgresTenantCommand, PostgresTenantQuery,
-    PostgresUserCommand, PostgresUserQuery, PostgresUserSessionCommand, PostgresUserSessionQuery,
-    connect_pool, run_migrations,
+    BlockingPasswordHasher, ChatApiModel, PostgresAssetCommand, PostgresAssetQuery,
+    PostgresAuthorizationQuery, PostgresDrafts, PostgresReadiness, PostgresTags,
+    PostgresTenantCommand, PostgresTenantQuery, PostgresUserCommand, PostgresUserQuery,
+    PostgresUserSessionCommand, PostgresUserSessionQuery, connect_pool, run_migrations,
 };
 
 /// Must stay below Docker's default 10-second stop timeout.
@@ -77,12 +80,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         setting("PACKRAT_CORS_ORIGINS").as_deref(),
     )?;
 
+    let model = parse_model(ModelVars {
+        url: setting("PACKRAT_MODEL_URL"),
+        name: setting("PACKRAT_MODEL_NAME"),
+        api_key: setting("PACKRAT_MODEL_API_KEY"),
+        timeout_seconds: setting("PACKRAT_MODEL_TIMEOUT_SECONDS"),
+    })?
+    .map(ChatApiModel::new)
+    .transpose()?
+    .map(|model| Arc::new(model) as Arc<dyn DetailSuggestionPort>);
+
     let pool = connect_pool(&database_url).await?;
     run_migrations(&pool).await?;
 
     let static_ui = static_ui_dir();
 
     let tags = Arc::new(PostgresTags::new(pool.clone()));
+    let drafts = Arc::new(PostgresDrafts::new(pool.clone()));
     let state = AppState {
         readiness: Arc::new(PostgresReadiness::new(pool.clone())),
         command: Arc::new(PostgresAssetCommand::new(pool.clone())),
@@ -96,11 +110,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         authorization: Arc::new(PostgresAuthorizationQuery::new(pool)),
         tag_command: tags.clone(),
         tag_query: tags,
+        draft_command: drafts.clone(),
+        draft_query: drafts.clone(),
+        draft_queue: drafts.clone(),
+        photo_query: drafts,
         password_hasher: Arc::new(BlockingPasswordHasher::new(
             std::thread::available_parallelism().map_or(1, usize::from),
         )),
+        model,
         signup_enabled,
     };
+
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let worker = tokio::spawn(DraftWorker::new(&state).run(stop_rx));
 
     let app = build_app(state, static_ui, cors_origins);
 
@@ -108,10 +130,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tracing::info!("listening on http://{}", listen);
 
     let (draining_tx, draining_rx) = tokio::sync::oneshot::channel();
+    let stop_worker = stop_tx.clone();
     let shutdown = async move {
         shutdown_signal().await;
         tracing::info!("shutdown signal received, finishing in-flight requests");
         let _ = draining_tx.send(());
+        stop_worker.send_replace(true);
     };
     let drain_deadline = async move {
         if draining_rx.await.is_err() {
@@ -120,8 +144,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         tokio::time::sleep(DRAIN_TIMEOUT).await;
     };
 
+    let serve = async move {
+        let result = axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown)
+            .await;
+        stop_tx.send_replace(true);
+        if let Err(err) = worker.await {
+            tracing::error!(error = %err, "the draft worker ended early");
+        }
+        result
+    };
+
     tokio::select! {
-        result = axum::serve(listener, app).with_graceful_shutdown(shutdown) => result?,
+        result = serve => result?,
         () = drain_deadline => {
             tracing::warn!("drain timeout reached, dropping remaining requests");
         }

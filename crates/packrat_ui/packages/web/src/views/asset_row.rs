@@ -18,6 +18,9 @@ pub fn AssetCard(asset: AssetDto) -> Element {
         div {
             class: "rounded-lg border border-ui-bg-dim bg-ui-bg-dim/40 p-4 space-y-2 text-sm cursor-pointer hover:opacity-95 transition-opacity",
             p { class: "text-base font-medium text-ui-text", "{asset.name}" }
+            if let Some(description) = &asset.description {
+                p { class: "line-clamp-2 text-ui-text-muted", "{description}" }
+            }
             dl {
                 class: "grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-ui-text-muted text-xs",
                 dt { "Placement" }

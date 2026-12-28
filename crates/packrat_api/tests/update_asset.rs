@@ -23,7 +23,7 @@ impl Client {
 
     async fn asset_in(&self, tenant: i64, name: &str, parent_id: Option<i64>) -> i64 {
         let path = format!("/api/tenants/{tenant}/assets");
-        let body = json!({ "name": name, "parent_id": parent_id });
+        let body = json!({ "name": name, "parent_id": parent_id, "is_container": true });
         let (status, body) = self.send(Method::POST, &path, body).await;
         assert_eq!(status, StatusCode::CREATED);
         body["data"]["id"].as_i64().unwrap()

@@ -1,8 +1,10 @@
 use dioxus::prelude::*;
 
+use super::add_photos::AddPhotos;
 use super::asset_row::AssetCard;
 use super::recent_store::{remember_recent, save_recent_disk, RecentBrief};
 use crate::api_client::{self, AssetDto};
+use crate::permissions::CanEditAssets;
 use crate::Route;
 
 fn spawn_search(
@@ -37,6 +39,7 @@ pub fn Dashboard() -> Element {
     let auth_token = use_context::<Signal<Option<String>>>();
     let active_tenant = use_context::<Signal<Option<i64>>>();
     let mut recent = use_context::<Signal<Vec<RecentBrief>>>();
+    let CanEditAssets(can_edit) = use_context();
 
     let mut search_term = use_signal(String::new);
     let mut search_results = use_signal(|| Option::<Result<Vec<AssetDto>, String>>::None);
@@ -50,18 +53,20 @@ pub fn Dashboard() -> Element {
                 class: "space-y-1",
                 h1 { class: "text-2xl font-semibold text-ui-text tracking-tight", "Dashboard" }
                 p { class: "text-sm text-ui-text-muted max-w-2xl leading-relaxed",
-                    "Search assets by name. Recent opens stay in this browser only. ",
+                    "Search assets by name or description. Recent opens stay in this browser only. ",
                     "API URL and health checks are under Debug."
                 }
                 {
                     match active_tenant() {
-                        Some(tid) => rsx! {
+                        Some(tid) if can_edit() => rsx! {
                             Link {
                                 class: "inline-flex mt-4 rounded-lg bg-ui-primary text-ui-bg px-4 py-2.5 text-sm font-medium hover:opacity-90",
                                 to: Route::NewAsset { tenant_id: tid },
                                 "Add new asset"
                             }
+                            div { class: "mt-3", AddPhotos { tenant_id: tid } }
                         },
+                        Some(_) => rsx! {},
                         None => rsx! {
                             p { class: "mt-4 text-sm text-ui-text-muted",
                                 "Create a workspace in Account to add assets."
@@ -75,7 +80,7 @@ pub fn Dashboard() -> Element {
                 class: "rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-5 space-y-4 max-w-2xl",
                 h2 { class: "text-lg font-medium text-ui-text", "Search assets" }
                 p { class: "text-sm text-ui-text-muted",
-                    "Case-insensitive partial match on the asset name. Click a result to open its page."
+                    "Case-insensitive partial match on the name or description. Click a result to open its page."
                 }
                 div {
                     class: "flex flex-col sm:flex-row gap-3 sm:items-end",

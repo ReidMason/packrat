@@ -1,8 +1,10 @@
 //! Adapters: persistence, APIs, OS. Implements ports from `packrat_application`.
 
+mod chat_api_model;
 mod password_hasher;
 mod postgres;
 mod postgres_authorization;
+mod postgres_drafts;
 mod postgres_tags;
 mod postgres_tenant;
 mod postgres_user;
@@ -10,11 +12,13 @@ mod postgres_user_session;
 mod readiness;
 mod timestamp;
 
+pub use chat_api_model::{ChatApiModel, ChatApiSettings};
 pub use password_hasher::BlockingPasswordHasher;
 pub use postgres::{
     PostgresAssetCommand, PostgresAssetQuery, connect_pool, ping_database, run_migrations,
 };
 pub use postgres_authorization::PostgresAuthorizationQuery;
+pub use postgres_drafts::PostgresDrafts;
 pub use postgres_tags::PostgresTags;
 pub use postgres_tenant::{PostgresTenantCommand, PostgresTenantQuery};
 pub use postgres_user::{PostgresUserCommand, PostgresUserQuery};

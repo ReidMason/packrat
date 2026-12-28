@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO asset_tags (asset_id, tag_id)\n         SELECT $1, tag_id FROM unnest($2::bigint[]) AS tag_id ORDER BY tag_id\n         ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a4d3c38b718253d66886f8266479dbafd8f5059f55b128b8124a6f644e8494c0"
+}

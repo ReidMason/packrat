@@ -1,7 +1,9 @@
 //! HTTP client for the Packrat Axum API (`/api/*`).
-use reqwest::header::AUTHORIZATION;
-use reqwest::RequestBuilder;
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
+use reqwest::{RequestBuilder, StatusCode};
 use serde::{Deserialize, Serialize};
+
+use crate::photo::Photo;
 
 fn with_bearer(req: RequestBuilder, token: Option<&str>) -> RequestBuilder {
     if let Some(t) = token.map(str::trim).filter(|s| !s.is_empty()) {
@@ -48,11 +50,118 @@ pub struct AssetDto {
     pub id: i64,
     pub tenant_id: i64,
     pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
     pub parent_id: Option<i64>,
+    #[serde(default)]
+    pub is_container: bool,
+    #[serde(default)]
+    pub has_photo: bool,
     pub created: String,
     pub deleted: Option<String>,
     #[serde(default)]
     pub tags: Vec<TagDto>,
+}
+
+/// How far the suggested details of a draft have got.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DraftState {
+    Waiting,
+    Processing,
+    Ready,
+    Failed,
+}
+
+impl DraftState {
+    /// Suggested details may still arrive.
+    pub fn is_unfinished(self) -> bool {
+        matches!(self, Self::Waiting | Self::Processing)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelProblem {
+    Unreachable,
+    Refused,
+}
+
+/// A draft in the inbox, without its photo.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct DraftDto {
+    pub id: i64,
+    pub tenant_id: i64,
+    pub added_by: String,
+    pub created: String,
+    pub state: DraftState,
+    /// Suggesting details failed, but the server will try again by itself.
+    #[serde(default)]
+    pub retrying: bool,
+    /// Why the model can't be used at the moment, which keeps every draft waiting.
+    #[serde(default)]
+    pub model_problem: Option<ModelProblem>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub location_id: Option<i64>,
+    #[serde(default)]
+    pub is_container: bool,
+    /// The fields a person chose, including any they left empty on purpose.
+    #[serde(default)]
+    pub edited_fields: Vec<String>,
+    /// Goes up with every change to the details above.
+    pub revision: i64,
+}
+
+/// Where a draft would go if approved now.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum DraftLocationDto {
+    Chosen { id: i64, name: String },
+    Suggested(LocationSuggestionDto),
+    Unavailable,
+    None,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct LocatedDraftDto {
+    pub draft_id: i64,
+    #[serde(flatten)]
+    pub location: DraftLocationDto,
+}
+
+/// Changes to a draft. `None` leaves a field alone; a blank or `null` one is cleared on purpose.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct DraftChanges {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location_id: Option<Option<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_container: Option<bool>,
+}
+
+/// Why a request about a draft failed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DraftError {
+    /// Someone approved or discarded it.
+    AlreadyHandled(String),
+    Other(String),
+}
+
+impl DraftError {
+    fn other(error: impl std::fmt::Display) -> Self {
+        Self::Other(error.to_string())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -78,14 +187,108 @@ pub struct LoginDto {
 }
 
 #[derive(Debug, Serialize)]
-struct CreateAssetRequest {
-    name: String,
+pub struct CreateAssetRequest {
+    pub name: String,
+    pub description: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    parent_id: Option<i64>,
+    pub parent_id: Option<i64>,
+    pub is_container: bool,
+    /// Names of existing or new tags.
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct FeaturesDto {
+    pub suggest_details: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SuggestDetailsRequest {
+    pub name: String,
+    pub description: String,
+}
+
+/// `None` and empty fields have nothing suggested for them.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SuggestedDetailsDto {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub tags: Vec<String>,
+    pub is_container: Option<bool>,
+}
+
+/// What a model would change about an asset. Its tags are all missing from the asset.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct AssetImprovementsDto {
+    pub description: Option<String>,
+    pub tags: Vec<String>,
+}
+
+/// `None` fields are left unchanged. A blank description clears it. `add_tags` keeps the tags the
+/// asset has.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct UpdateAssetRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<Option<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_container: Option<bool>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub add_tags: Vec<String>,
+    pub expected: ExpectedAsset,
+}
+
+/// Values an asset must still have for an update to be saved. `None` fields are not checked.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ExpectedAsset {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<Option<i64>>,
+}
+
+/// What is known so far about an asset that needs a location.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SuggestLocationsRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asset_id: Option<i64>,
+    pub name: String,
+    pub description: String,
+    pub tags: Vec<String>,
+}
+
+impl SuggestLocationsRequest {
+    pub fn is_blank(&self) -> bool {
+        self.name.is_empty() && self.description.is_empty() && self.tags.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct LocationSuggestionDto {
+    pub id: i64,
+    pub name: String,
+    pub reasons: Vec<String>,
 }
 
 fn tenant_assets_base(base: &str, tenant_id: i64) -> String {
     format!("{}/api/tenants/{tenant_id}/assets", http_base(base))
+}
+
+fn tenant_drafts_url(base: &str, tenant_id: i64) -> String {
+    format!("{}/api/tenants/{tenant_id}/drafts", http_base(base))
+}
+
+fn draft_url(base: &str, tenant_id: i64, id: i64) -> String {
+    format!("{}/{id}", tenant_drafts_url(base, tenant_id))
+}
+
+pub fn asset_photo_url(base: &str, tenant_id: i64, id: i64) -> String {
+    format!("{}/{id}/photo", tenant_assets_base(base, tenant_id))
+}
+
+pub fn draft_photo_url(base: &str, tenant_id: i64, id: i64) -> String {
+    format!("{}/photo", draft_url(base, tenant_id, id))
 }
 
 fn tenant_tags_search_url(base: &str, tenant_id: i64) -> String {
@@ -198,26 +401,22 @@ pub async fn fetch_api_status(base: &str) -> (Result<HealthDto, String>, Result<
 
 #[derive(Debug, Serialize)]
 struct SearchAssetsRequest {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    fuzzyname: Option<String>,
+    text: String,
 }
 
 pub async fn search_assets(
     base: &str,
     tenant_id: i64,
-    fuzzyname: &str,
+    text: &str,
     token: Option<&str>,
 ) -> Result<Vec<AssetDto>, String> {
-    let needle = fuzzyname.trim();
+    let needle = text.trim();
     if needle.is_empty() {
         return Err("Search text must not be empty.".into());
     }
     let url = format!("{}/search", tenant_assets_base(base, tenant_id));
     let body = SearchAssetsRequest {
-        name: None,
-        fuzzyname: Some(needle.to_string()),
+        text: needle.to_string(),
     };
     let resp = with_bearer(reqwest::Client::new().post(&url).json(&body), token)
         .send()
@@ -290,13 +489,11 @@ pub async fn list_child_assets(
 pub async fn create_asset(
     base: &str,
     tenant_id: i64,
-    name: String,
-    parent_id: Option<i64>,
+    body: &CreateAssetRequest,
     token: Option<&str>,
 ) -> Result<AssetDto, String> {
     let url = tenant_assets_base(base, tenant_id);
-    let body = CreateAssetRequest { name, parent_id };
-    let resp = with_bearer(reqwest::Client::new().post(&url).json(&body), token)
+    let resp = with_bearer(reqwest::Client::new().post(&url).json(body), token)
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -305,6 +502,24 @@ pub async fn create_asset(
     }
     let wrapped: SuccessBody<AssetDto> = resp.json().await.map_err(|e| e.to_string())?;
     Ok(wrapped.data)
+}
+
+pub async fn update_asset(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    body: &UpdateAssetRequest,
+    token: Option<&str>,
+) -> Result<(), String> {
+    let url = format!("{}/{}", tenant_assets_base(base, tenant_id), id);
+    let resp = with_bearer(reqwest::Client::new().patch(&url).json(body), token)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(map_api_error(resp).await);
+    }
+    Ok(())
 }
 
 pub async fn delete_asset(
@@ -496,4 +711,261 @@ pub async fn create_tenant(
     }
     let wrapped: SuccessBody<TenantDto> = resp.json().await.map_err(|e| e.to_string())?;
     Ok(wrapped.data)
+}
+
+async fn send(req: RequestBuilder, token: Option<&str>) -> Result<reqwest::Response, String> {
+    let resp = with_bearer(req, token)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(map_api_error(resp).await);
+    }
+    Ok(resp)
+}
+
+/// Slugs such as `assets.write`, for what the signed-in person may do in the workspace.
+pub async fn list_permissions(
+    base: &str,
+    tenant_id: i64,
+    token: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let url = format!("{}/api/tenants/{tenant_id}/permissions", http_base(base));
+    let resp = send(reqwest::Client::new().get(url), token).await?;
+    let body: SuccessBody<Vec<String>> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
+}
+
+/// Best first. Empty when there is no good match.
+pub async fn suggest_locations(
+    base: &str,
+    tenant_id: i64,
+    body: &SuggestLocationsRequest,
+    token: Option<&str>,
+) -> Result<Vec<LocationSuggestionDto>, String> {
+    let url = format!(
+        "{}/api/tenants/{tenant_id}/locations/suggestions",
+        http_base(base)
+    );
+    let resp = send(reqwest::Client::new().post(&url).json(body), token).await?;
+    let body: SuccessBody<Vec<LocationSuggestionDto>> =
+        resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
+}
+
+pub async fn list_drafts(
+    base: &str,
+    tenant_id: i64,
+    token: Option<&str>,
+) -> Result<Vec<DraftDto>, String> {
+    let req = reqwest::Client::new().get(tenant_drafts_url(base, tenant_id));
+    let resp = send(req, token).await?;
+    let body: SuccessBody<Vec<DraftDto>> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
+}
+
+/// How many drafts are in the inbox, or `None` for someone who can't edit assets.
+pub async fn inbox_size(
+    base: &str,
+    tenant_id: i64,
+    token: Option<&str>,
+) -> Result<Option<usize>, String> {
+    let req = reqwest::Client::new().get(tenant_drafts_url(base, tenant_id));
+    let resp = with_bearer(req, token)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if resp.status() == StatusCode::FORBIDDEN {
+        return Ok(None);
+    }
+    if !resp.status().is_success() {
+        return Err(map_api_error(resp).await);
+    }
+    let body: SuccessBody<Vec<DraftDto>> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(Some(body.data.len()))
+}
+
+pub async fn get_draft(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    token: Option<&str>,
+) -> Result<DraftDto, DraftError> {
+    let req = reqwest::Client::new().get(draft_url(base, tenant_id, id));
+    let resp = send_about_draft(req, token).await?;
+    let body: SuccessBody<DraftDto> = resp.json().await.map_err(DraftError::other)?;
+    Ok(body.data)
+}
+
+/// Where each draft in the inbox would go if approved now.
+pub async fn locate_drafts(
+    base: &str,
+    tenant_id: i64,
+    token: Option<&str>,
+) -> Result<Vec<LocatedDraftDto>, String> {
+    let url = format!("{}/locations", tenant_drafts_url(base, tenant_id));
+    let resp = send(reqwest::Client::new().get(url), token).await?;
+    let body: SuccessBody<Vec<LocatedDraftDto>> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
+}
+
+/// Uploads a photo, which becomes a draft in the inbox.
+pub async fn add_draft(
+    base: &str,
+    tenant_id: i64,
+    photo: Photo,
+    location_id: Option<i64>,
+    token: Option<&str>,
+) -> Result<DraftDto, String> {
+    let mut url = tenant_drafts_url(base, tenant_id);
+    if let Some(location) = location_id {
+        url.push_str(&format!("?location_id={location}"));
+    }
+    let req = reqwest::Client::new()
+        .post(url)
+        .header(CONTENT_TYPE, photo.media_type)
+        .body(photo.bytes);
+    let resp = send(req, token).await?;
+    let body: SuccessBody<DraftDto> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
+}
+
+#[derive(Debug, Deserialize)]
+struct EditedDraftDto {
+    revision: i64,
+}
+
+/// Returns the revision this made.
+pub async fn edit_draft(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    changes: &DraftChanges,
+    token: Option<&str>,
+) -> Result<i64, DraftError> {
+    let req = reqwest::Client::new()
+        .patch(draft_url(base, tenant_id, id))
+        .json(changes);
+    let resp = send_about_draft(req, token).await?;
+    let body: SuccessBody<EditedDraftDto> = resp.json().await.map_err(DraftError::other)?;
+    Ok(body.data.revision)
+}
+
+async fn send_about_draft(
+    req: RequestBuilder,
+    token: Option<&str>,
+) -> Result<reqwest::Response, DraftError> {
+    let resp = with_bearer(req, token)
+        .send()
+        .await
+        .map_err(DraftError::other)?;
+    match resp.status() {
+        status if status.is_success() => Ok(resp),
+        StatusCode::NOT_FOUND => Err(DraftError::AlreadyHandled(map_api_error(resp).await)),
+        _ => Err(DraftError::Other(map_api_error(resp).await)),
+    }
+}
+
+/// What a person saw when they approved a draft.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct DraftApproval {
+    pub location_id: Option<i64>,
+    pub revision: i64,
+}
+
+/// Turns the draft into an asset in the location shown, unless the draft has changed since.
+pub async fn approve_draft(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    approval: DraftApproval,
+    token: Option<&str>,
+) -> Result<AssetDto, DraftError> {
+    let req = reqwest::Client::new()
+        .post(format!("{}/approve", draft_url(base, tenant_id, id)))
+        .json(&approval);
+    let resp = send_about_draft(req, token).await?;
+    let body: SuccessBody<AssetDto> = resp.json().await.map_err(DraftError::other)?;
+    Ok(body.data)
+}
+
+pub async fn discard_draft(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    token: Option<&str>,
+) -> Result<(), DraftError> {
+    let req = reqwest::Client::new().delete(draft_url(base, tenant_id, id));
+    send_about_draft(req, token).await.map(|_| ())
+}
+
+/// Asks for details again after every automatic attempt failed.
+pub async fn retry_draft(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    token: Option<&str>,
+) -> Result<(), DraftError> {
+    let url = format!("{}/retry", draft_url(base, tenant_id, id));
+    let req = reqwest::Client::new().post(url);
+    send_about_draft(req, token).await.map(|_| ())
+}
+
+pub async fn retry_failed_drafts(
+    base: &str,
+    tenant_id: i64,
+    token: Option<&str>,
+) -> Result<(), String> {
+    let url = format!("{}/retry", tenant_drafts_url(base, tenant_id));
+    send(reqwest::Client::new().post(url), token)
+        .await
+        .map(|_| ())
+}
+
+pub async fn fetch_photo(url: &str, token: Option<&str>) -> Result<Photo, String> {
+    let resp = send(reqwest::Client::new().get(url), token).await?;
+    let media_type = resp
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    Ok(Photo {
+        media_type,
+        bytes: bytes.into(),
+    })
+}
+
+pub async fn fetch_features(base: &str, token: Option<&str>) -> Result<FeaturesDto, String> {
+    let url = format!("{}/api/features", http_base(base));
+    let resp = send(reqwest::Client::new().get(url), token).await?;
+    let body: SuccessBody<FeaturesDto> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
+}
+
+/// Asks the host's model for details based on typed text. Saves nothing.
+pub async fn suggest_details(
+    base: &str,
+    tenant_id: i64,
+    body: &SuggestDetailsRequest,
+    token: Option<&str>,
+) -> Result<SuggestedDetailsDto, String> {
+    let url = format!("{}/api/tenants/{tenant_id}/suggestions", http_base(base));
+    let resp = send(reqwest::Client::new().post(url).json(body), token).await?;
+    let body: SuccessBody<SuggestedDetailsDto> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
+}
+
+/// Asks the host's model how to improve an asset, from its photo or its text. Saves nothing.
+pub async fn suggest_for_asset(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    token: Option<&str>,
+) -> Result<AssetImprovementsDto, String> {
+    let url = format!("{}/{id}/suggestions", tenant_assets_base(base, tenant_id));
+    let resp = send(reqwest::Client::new().post(url), token).await?;
+    let body: SuccessBody<AssetImprovementsDto> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
 }

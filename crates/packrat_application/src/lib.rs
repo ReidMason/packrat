@@ -1,18 +1,30 @@
 pub mod asset_with_tags;
+pub mod draft_with_author;
+pub mod location_ranking;
 pub mod ports;
 pub mod use_cases;
 
 pub use asset_with_tags::AssetWithTags;
+pub use draft_with_author::DraftWithAuthor;
+pub use location_ranking::{AssetProfile, LocationReason, LocationSuggestion, rank_locations};
 pub use ports::{
     AssetCommandError, AssetCommandPort, AssetQueryError, AssetQueryPort, AssetSearchQuery,
-    AuthorizationQueryPort, PasswordHasherPort, ReadinessPort, TagCommandError, TagCommandPort,
+    AuthorizationQueryPort, DetailSuggestionError, DetailSuggestionPort, DraftApproval, DraftClaim,
+    DraftCommandError, DraftCommandPort, DraftFailure, DraftOutcome, DraftQueryError,
+    DraftQueryPort, DraftQueuePort, PasswordHasherPort, PhotoQueryError, PhotoQueryPort,
+    ReadinessPort, SuggestedDetails, SuggestionSource, TagCommandError, TagCommandPort,
     TagQueryError, TagQueryPort, TenantCommandError, TenantCommandPort, TenantMembershipQueryPort,
-    UserCommandError, UserCommandPort, UserQueryError, UserQueryPort, UserSessionCommandError,
-    UserSessionCommandPort, UserSessionQueryError, UserSessionQueryPort,
+    TypedDetails, TypedDetailsError, UserCommandError, UserCommandPort, UserQueryError,
+    UserQueryPort, UserSessionCommandError, UserSessionCommandPort, UserSessionQueryError,
+    UserSessionQueryPort,
 };
 pub use use_cases::{
-    CreateUserError, CreateUserUseCase, LoginError, LoginResponse, LoginUseCase, check_readiness,
-    create_asset, create_tenant, delete_asset, ensure_tag, get_asset, list_assets,
-    list_child_assets, list_tags, list_tenants_for_user, logout, search_assets, set_asset_tags,
-    update_asset,
+    AssetImprovements, CreateUserError, CreateUserUseCase, DraftLocation, GetAssetPhotoError,
+    GetDraftPhotoError, LocateDraftsError, LoginError, LoginResponse, LoginUseCase,
+    SuggestDetailsError, SuggestForAssetError, SuggestForDraftError, add_draft, approve_draft,
+    check_readiness, create_asset, create_tenant, delete_asset, discard_draft, edit_draft,
+    ensure_tag, get_asset, get_asset_photo, get_draft, get_draft_photo, list_assets,
+    list_child_assets, list_drafts, list_permissions, list_tags, list_tenants_for_user,
+    locate_drafts, logout, retry_draft, retry_failed_drafts, search_assets, set_asset_tags,
+    suggest_details, suggest_for_asset, suggest_for_draft, suggest_locations, update_asset,
 };
