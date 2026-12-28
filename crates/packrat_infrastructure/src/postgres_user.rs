@@ -1,9 +1,11 @@
 use async_trait::async_trait;
+use jiff_sqlx::Timestamp;
 use sqlx::PgPool;
 
 use packrat_application::{UserCommandError, UserCommandPort, UserQueryError, UserQueryPort};
-use packrat_domain::asset::AssetTimestamp;
 use packrat_domain::user::{Email, PasswordHash, User, UserId};
+
+use crate::timestamp::from_db;
 
 #[derive(Clone)]
 pub struct PostgresUserCommand {
@@ -28,7 +30,7 @@ impl UserCommandPort for PostgresUserCommand {
             r#"
             INSERT INTO users (email, password_hash)
             VALUES ($1, $2)
-            RETURNING id, email, password_hash, created, updated
+            RETURNING id, email, password_hash, created AS "created: Timestamp", updated AS "updated: Timestamp"
             "#,
             normalized,
             password_hash.as_str(),
@@ -41,8 +43,8 @@ impl UserCommandPort for PostgresUserCommand {
                 UserId::from(row.id),
                 Email::from(row.email),
                 PasswordHash::from_hashed(&row.password_hash),
-                AssetTimestamp::from(row.created),
-                AssetTimestamp::from(row.updated),
+                from_db(row.created),
+                from_db(row.updated),
             )),
             Err(e) => {
                 if let Some(db) = e.as_database_error()
@@ -74,7 +76,7 @@ impl UserQueryPort for PostgresUserQuery {
 
         let result = sqlx::query!(
             r#"
-            SELECT id, email, password_hash, created, updated
+            SELECT id, email, password_hash, created AS "created: Timestamp", updated AS "updated: Timestamp"
             FROM users
             WHERE email = $1
             "#,
@@ -88,8 +90,8 @@ impl UserQueryPort for PostgresUserQuery {
                 UserId::from(row.id),
                 Email::from(row.email),
                 PasswordHash::from_hashed(&row.password_hash),
-                AssetTimestamp::from(row.created),
-                AssetTimestamp::from(row.updated),
+                from_db(row.created),
+                from_db(row.updated),
             ))),
             Ok(None) => Ok(None),
             Err(e) => Err(UserQueryError::Infrastructure(e.to_string())),
@@ -100,7 +102,7 @@ impl UserQueryPort for PostgresUserQuery {
         let id_raw = i64::from(id);
         let result = sqlx::query!(
             r#"
-            SELECT id, email, password_hash, created, updated
+            SELECT id, email, password_hash, created AS "created: Timestamp", updated AS "updated: Timestamp"
             FROM users
             WHERE id = $1
             "#,
@@ -114,8 +116,8 @@ impl UserQueryPort for PostgresUserQuery {
                 UserId::from(row.id),
                 Email::from(row.email),
                 PasswordHash::from_hashed(&row.password_hash),
-                AssetTimestamp::from(row.created),
-                AssetTimestamp::from(row.updated),
+                from_db(row.created),
+                from_db(row.updated),
             ))),
             Ok(None) => Ok(None),
             Err(e) => Err(UserQueryError::Infrastructure(e.to_string())),

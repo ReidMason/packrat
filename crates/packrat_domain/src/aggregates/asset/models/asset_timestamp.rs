@@ -1,32 +1,32 @@
+use jiff::Timestamp;
+
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Copy, Clone)]
-pub struct AssetTimestamp(chrono::DateTime<chrono::Utc>);
+pub struct AssetTimestamp(Timestamp);
 
 impl AssetTimestamp {
     pub fn now() -> Self {
-        Self(chrono::Utc::now())
+        Self(Timestamp::now())
     }
 
     pub fn static_for_tests() -> Self {
-        chrono::DateTime::from_timestamp(1735689600, 0)
-            .unwrap()
-            .into()
+        Self(Timestamp::constant(1735689600, 0))
     }
 }
 
 impl std::fmt::Display for AssetTimestamp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0.to_rfc3339())
+        self.0.fmt(f)
     }
 }
 
-impl From<chrono::DateTime<chrono::Utc>> for AssetTimestamp {
-    fn from(dt: chrono::DateTime<chrono::Utc>) -> Self {
-        Self(dt)
+impl From<Timestamp> for AssetTimestamp {
+    fn from(timestamp: Timestamp) -> Self {
+        Self(timestamp)
     }
 }
 
-impl From<AssetTimestamp> for chrono::DateTime<chrono::Utc> {
-    fn from(ts: AssetTimestamp) -> Self {
-        ts.0
+impl From<AssetTimestamp> for Timestamp {
+    fn from(timestamp: AssetTimestamp) -> Self {
+        timestamp.0
     }
 }

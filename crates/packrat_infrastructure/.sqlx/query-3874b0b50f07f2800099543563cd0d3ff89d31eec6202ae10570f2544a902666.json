@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            INSERT INTO users (email, password_hash)\n            VALUES ($1, $2)\n            RETURNING id, email, password_hash, created, updated\n            ",
+  "query": "\n            SELECT id, email, password_hash, created AS \"created: Timestamp\", updated AS \"updated: Timestamp\"\n            FROM users\n            WHERE id = $1\n            ",
   "describe": {
     "columns": [
       {
@@ -20,19 +20,18 @@
       },
       {
         "ordinal": 3,
-        "name": "created",
+        "name": "created: Timestamp",
         "type_info": "Timestamptz"
       },
       {
         "ordinal": 4,
-        "name": "updated",
+        "name": "updated: Timestamp",
         "type_info": "Timestamptz"
       }
     ],
     "parameters": {
       "Left": [
-        "Text",
-        "Text"
+        "Int8"
       ]
     },
     "nullable": [
@@ -43,5 +42,5 @@
       false
     ]
   },
-  "hash": "97895dad622d67eba9f401499a0e70bc6671f39c6bf4dca9c42d06331c3ba33f"
+  "hash": "3874b0b50f07f2800099543563cd0d3ff89d31eec6202ae10570f2544a902666"
 }

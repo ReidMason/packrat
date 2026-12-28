@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
+use jiff_sqlx::Timestamp;
 use packrat_application::{
     AssetCommandError, AssetCommandPort, AssetQueryError, AssetQueryPort, AssetSearchQuery,
     AssetWithTags,
@@ -12,21 +13,23 @@ use packrat_domain::tenant::TenantId;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
+use crate::timestamp::{from_db, to_db};
+
 fn asset_from_db(
     id: i64,
     tenant_id: i64,
     name: String,
     parent_id: Option<i64>,
-    created: chrono::DateTime<chrono::Utc>,
-    deleted: Option<chrono::DateTime<chrono::Utc>>,
+    created: Timestamp,
+    deleted: Option<Timestamp>,
 ) -> Asset {
     Asset::new(
         AssetId::from(id),
         TenantId::from(tenant_id),
         AssetName::from(name),
         parent_id.map(AssetId::from),
-        AssetTimestamp::from(created),
-        deleted.map(AssetTimestamp::from),
+        from_db(created),
+        deleted.map(from_db),
     )
 }
 
@@ -81,13 +84,11 @@ impl AssetCommandPort for PostgresAssetCommand {
         }
 
         let created = AssetTimestamp::now();
-        let deleted: Option<chrono::DateTime<chrono::Utc>> = None;
         let id: i64 = sqlx::query_scalar!(
-            "INSERT INTO assets (name, parent_id, created, deleted, tenant_id) VALUES ($1, $2, $3, $4, $5) RETURNING id",
+            "INSERT INTO assets (name, parent_id, created, tenant_id) VALUES ($1, $2, $3, $4) RETURNING id",
             name.as_str(),
             parent.map(i64::from),
-            chrono::DateTime::from(created),
-            deleted,
+            to_db(created) as _,
             tid,
         )
         .fetch_one(&self.pool)
@@ -283,7 +284,7 @@ impl AssetQueryPort for PostgresAssetQuery {
         id: AssetId,
     ) -> Result<Option<AssetWithTags>, AssetQueryError> {
         let Some(row) = sqlx::query!(
-            "SELECT id, tenant_id, name, parent_id, created, deleted FROM assets WHERE id = $1 AND tenant_id = $2",
+            r#"SELECT id, tenant_id, name, parent_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE id = $1 AND tenant_id = $2"#,
             i64::from(id),
             i64::from(tenant_id),
         )
@@ -312,7 +313,7 @@ impl AssetQueryPort for PostgresAssetQuery {
         tenant_id: TenantId,
     ) -> Result<Vec<AssetWithTags>, AssetQueryError> {
         let rows = sqlx::query!(
-            "SELECT id, tenant_id, name, parent_id, created, deleted FROM assets WHERE deleted IS NULL AND tenant_id = $1 ORDER BY (parent_id IS NULL) DESC, LOWER(name) ASC",
+            r#"SELECT id, tenant_id, name, parent_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE deleted IS NULL AND tenant_id = $1 ORDER BY (parent_id IS NULL) DESC, LOWER(name) ASC"#,
             i64::from(tenant_id),
         )
         .fetch_all(&self.pool)
@@ -355,7 +356,7 @@ impl AssetQueryPort for PostgresAssetQuery {
             .map(|s| s.to_string());
 
         let rows = sqlx::query!(
-            r#"SELECT id, tenant_id, name, parent_id, created, deleted FROM assets
+            r#"SELECT id, tenant_id, name, parent_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets
                WHERE deleted IS NULL AND tenant_id = $1
                  AND ($2::text IS NULL OR name = $2)
                  AND ($3::text IS NULL OR strpos(lower(name), lower($3)) > 0)
@@ -391,7 +392,7 @@ impl AssetQueryPort for PostgresAssetQuery {
         parent_id: AssetId,
     ) -> Result<Vec<AssetWithTags>, AssetQueryError> {
         let rows = sqlx::query!(
-            "SELECT id, tenant_id, name, parent_id, created, deleted FROM assets WHERE deleted IS NULL AND tenant_id = $1 AND parent_id = $2 ORDER BY LOWER(name) ASC",
+            r#"SELECT id, tenant_id, name, parent_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE deleted IS NULL AND tenant_id = $1 AND parent_id = $2 ORDER BY LOWER(name) ASC"#,
             i64::from(tenant_id),
             i64::from(parent_id),
         )
@@ -475,7 +476,7 @@ mod postgres_tests {
         assert_eq!(result.unwrap_err(), AssetCommandError::HasChildren);
 
         let row = sqlx::query!(
-            "SELECT deleted FROM assets WHERE id = $1",
+            r#"SELECT deleted AS "deleted: Timestamp" FROM assets WHERE id = $1"#,
             i64::from(parent.id),
         )
         .fetch_one(&pool)
@@ -511,7 +512,7 @@ mod postgres_tests {
         assert!(result.is_ok());
 
         let row = sqlx::query!(
-            "SELECT deleted FROM assets WHERE id = $1",
+            r#"SELECT deleted AS "deleted: Timestamp" FROM assets WHERE id = $1"#,
             i64::from(asset.id),
         )
         .fetch_one(&pool)
@@ -519,6 +520,29 @@ mod postgres_tests {
         .unwrap();
 
         assert!(row.deleted.is_some());
+    }
+
+    #[sqlx::test]
+    async fn asset_timestamps_survive_a_round_trip(pool: PgPool) {
+        let tenant_id = insert_test_tenant(&pool).await;
+        let command = PostgresAssetCommand::new(pool.clone());
+        let query = PostgresAssetQuery::new(pool);
+        let created = command
+            .create_asset(tenant_id, AssetName::from("Camera"), None)
+            .await
+            .unwrap();
+        command.delete_asset(tenant_id, created.id).await.unwrap();
+
+        let stored = query
+            .get_asset_by_id(tenant_id, created.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .asset;
+
+        let micros = |t: AssetTimestamp| jiff::Timestamp::from(t).as_microsecond();
+        assert!((micros(stored.created) - micros(created.created)).abs() <= 1);
+        assert!(stored.deleted.unwrap() >= stored.created);
     }
 
     #[sqlx::test]

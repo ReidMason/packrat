@@ -1,13 +1,14 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff_sqlx::Timestamp;
 use sqlx::PgPool;
 
 use packrat_application::{
     UserSessionCommandError, UserSessionCommandPort, UserSessionQueryError, UserSessionQueryPort,
 };
 use packrat_domain::aggregates::user_session::{TokenHash, UserSession};
-use packrat_domain::asset::AssetTimestamp;
 use packrat_domain::user::UserId;
+
+use crate::timestamp::{from_db, to_db};
 
 #[derive(Clone)]
 pub struct PostgresUserSessionCommand {
@@ -25,9 +26,9 @@ impl UserSessionCommandPort for PostgresUserSessionCommand {
     async fn save(&self, session: UserSession) -> Result<(), UserSessionCommandError> {
         let user_id = i64::from(session.user_id);
         let token_hash: Vec<u8> = session.token_hash.clone().into();
-        let created: DateTime<Utc> = session.created_at.into();
-        let expires_at: DateTime<Utc> = session.expires_at.into();
-        let revoked_at: Option<DateTime<Utc>> = session.revoked_at.map(Into::into);
+        let created = to_db(session.created_at);
+        let expires_at = to_db(session.expires_at);
+        let revoked_at = session.revoked_at.map(to_db);
 
         sqlx::query!(
             r#"
@@ -36,9 +37,9 @@ impl UserSessionCommandPort for PostgresUserSessionCommand {
             "#,
             user_id,
             token_hash.as_slice() as &[u8],
-            created,
-            expires_at,
-            revoked_at,
+            created as _,
+            expires_at as _,
+            revoked_at as _,
         )
         .execute(&self.pool)
         .await
@@ -90,7 +91,7 @@ impl UserSessionQueryPort for PostgresUserSessionQuery {
     ) -> Result<Option<UserSession>, UserSessionQueryError> {
         let row = sqlx::query!(
             r#"
-            SELECT user_id, token_hash, created_at, expires_at, revoked_at
+            SELECT user_id, token_hash, created_at AS "created_at: Timestamp", expires_at AS "expires_at: Timestamp", revoked_at AS "revoked_at: Timestamp"
             FROM sessions
             WHERE token_hash = $1
               AND expires_at > NOW()
@@ -113,9 +114,9 @@ impl UserSessionQueryPort for PostgresUserSessionQuery {
         Ok(Some(UserSession {
             token_hash,
             user_id: UserId::from(row.user_id),
-            expires_at: AssetTimestamp::from(row.expires_at),
-            created_at: AssetTimestamp::from(row.created_at),
-            revoked_at: row.revoked_at.map(AssetTimestamp::from),
+            expires_at: from_db(row.expires_at),
+            created_at: from_db(row.created_at),
+            revoked_at: row.revoked_at.map(from_db),
         }))
     }
 }
@@ -147,7 +148,7 @@ mod tests {
 
         let token_bytes: Vec<u8> = session.token_hash.clone().into();
         let row = sqlx::query!(
-            "SELECT user_id, expires_at, revoked_at FROM sessions WHERE token_hash = $1",
+            r#"SELECT user_id, expires_at AS "expires_at: Timestamp", revoked_at AS "revoked_at: Timestamp" FROM sessions WHERE token_hash = $1"#,
             token_bytes.as_slice() as &[u8],
         )
         .fetch_one(&pool)
@@ -156,7 +157,7 @@ mod tests {
 
         assert_eq!(row.user_id, i64::from(user.id));
         assert!(row.revoked_at.is_none());
-        assert!(row.expires_at > DateTime::<Utc>::from(session.created_at));
+        assert!(from_db(row.expires_at) > session.created_at);
     }
 
     #[sqlx::test]

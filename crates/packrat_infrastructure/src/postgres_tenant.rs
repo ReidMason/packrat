@@ -1,10 +1,12 @@
 use async_trait::async_trait;
+use jiff_sqlx::Timestamp;
 use sqlx::PgPool;
 
 use packrat_application::{TenantCommandError, TenantCommandPort, TenantMembershipQueryPort};
-use packrat_domain::asset::AssetTimestamp;
 use packrat_domain::tenant::{Tenant, TenantId, TenantName};
 use packrat_domain::user::UserId;
+
+use crate::timestamp::from_db;
 
 pub struct PostgresTenantCommand {
     pool: PgPool,
@@ -34,7 +36,7 @@ impl TenantCommandPort for PostgresTenantCommand {
             r#"
             INSERT INTO tenants (name)
             VALUES ($1)
-            RETURNING id, name, created, updated
+            RETURNING id, name, created AS "created: Timestamp", updated AS "updated: Timestamp"
             "#,
             trimmed,
         )
@@ -66,8 +68,8 @@ impl TenantCommandPort for PostgresTenantCommand {
         Ok(Tenant::new(
             TenantId::from(row.id),
             TenantName::from(row.name),
-            AssetTimestamp::from(row.created),
-            AssetTimestamp::from(row.updated),
+            from_db(row.created),
+            from_db(row.updated),
         ))
     }
 }
@@ -87,7 +89,7 @@ impl TenantMembershipQueryPort for PostgresTenantQuery {
     async fn list_tenants_for_user(&self, user_id: UserId) -> Result<Vec<Tenant>, String> {
         let rows = sqlx::query!(
             r#"
-            SELECT t.id, t.name, t.created, t.updated
+            SELECT t.id, t.name, t.created AS "created: Timestamp", t.updated AS "updated: Timestamp"
             FROM tenants t
             WHERE t.id IN (
                 SELECT DISTINCT ur.tenant_id
@@ -107,8 +109,8 @@ impl TenantMembershipQueryPort for PostgresTenantQuery {
             out.push(Tenant::new(
                 TenantId::from(row.id),
                 TenantName::from(row.name),
-                AssetTimestamp::from(row.created),
-                AssetTimestamp::from(row.updated),
+                from_db(row.created),
+                from_db(row.updated),
             ));
         }
         Ok(out)
