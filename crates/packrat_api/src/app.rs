@@ -1,7 +1,9 @@
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderValue, Method, header};
 use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post, put};
+use packrat_domain::photo::Photo;
 use std::path::PathBuf;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
@@ -11,6 +13,10 @@ use crate::handlers::assets::{
     list_child_assets_handler, search_assets_handler, update_asset_handler,
 };
 use crate::handlers::auth::{login_handler, logout_handler};
+use crate::handlers::drafts::{
+    add_draft_handler, discard_draft_handler, get_draft_handler, get_draft_photo_handler,
+    list_drafts_handler,
+};
 use crate::handlers::health::health_handler;
 use crate::handlers::ready::ready_handler;
 use crate::handlers::tags::{ensure_tag_handler, search_tags_handler, set_asset_tags_handler};
@@ -58,6 +64,20 @@ fn api_router(state: AppState) -> Router {
             get(get_asset_handler)
                 .patch(update_asset_handler)
                 .delete(delete_asset_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/drafts",
+            get(list_drafts_handler)
+                .post(add_draft_handler)
+                .layer(DefaultBodyLimit::max(Photo::MAX_BYTES)),
+        )
+        .route(
+            "/tenants/{tenant_id}/drafts/{id}",
+            get(get_draft_handler).delete(discard_draft_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/drafts/{id}/photo",
+            get(get_draft_photo_handler),
         )
         .layer(from_fn_with_state(state.clone(), require_session))
         .with_state(state.clone());

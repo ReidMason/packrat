@@ -219,6 +219,72 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "Drafts",
+      "item": [
+        {
+          "name": "List drafts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Every draft in the inbox, oldest first, without photos."
+          },
+          "response": []
+        },
+        {
+          "name": "Upload a photo as a draft",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "image/jpeg"
+              }
+            ],
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": ""
+              }
+            },
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). The body is the photo itself: a JPEG, PNG or WebP image of at most 5 MB. **415** for other types, **413** when too large."
+          },
+          "response": []
+        },
+        {
+          "name": "Get draft by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts/1",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). **404** when the draft was already handled."
+          },
+          "response": []
+        },
+        {
+          "name": "Get draft photo",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts/1/photo",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Returns the image bytes."
+          },
+          "response": []
+        },
+        {
+          "name": "Discard draft",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts/1",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Permanently deletes the draft and its photo. **204** on success."
+          },
+          "response": []
+        }
+      ]
     }
   ]
 }

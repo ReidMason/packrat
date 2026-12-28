@@ -1,0 +1,245 @@
+mod support;
+
+use axum::body::Body;
+use axum::http::{HeaderMap, Method, StatusCode, header};
+use packrat_domain::PermissionSlug;
+use serde_json::{Value, json};
+use support::TestApp;
+
+const DRAFTS: &str = "/api/tenants/1/drafts";
+const JPEG: &[u8] = b"\xFF\xD8\xFF\xE0 a spanner";
+
+struct Client {
+    app: TestApp,
+    token: String,
+}
+
+impl Client {
+    async fn new() -> Self {
+        let app = TestApp::new();
+        let token = Self::member(&app, "ada@example.com").await;
+        Self { app, token }
+    }
+
+    async fn member(app: &TestApp, email: &str) -> String {
+        let credentials = json!({ "email": email, "password": "correct horse" });
+        let (status, _) = app.post("/api/users", credentials.clone()).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let (status, body) = app.post("/api/login", credentials).await;
+        assert_eq!(status, StatusCode::OK);
+        body["data"]["token"].as_str().unwrap().to_string()
+    }
+
+    async fn send(&self, method: Method, path: &str, body: Value) -> (StatusCode, Value) {
+        self.app.send(method, path, Some(&self.token), body).await
+    }
+
+    async fn get(&self, path: &str) -> (StatusCode, Value) {
+        self.send(Method::GET, path, json!({})).await
+    }
+
+    async fn upload_to(&self, path: &str, photo: impl Into<Body>) -> (StatusCode, Value) {
+        let (status, _, body) = self
+            .app
+            .send_raw(
+                Method::POST,
+                path,
+                Some(&self.token),
+                "image/jpeg",
+                photo.into(),
+            )
+            .await;
+        (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+    }
+
+    async fn draft(&self) -> i64 {
+        let (status, body) = self.upload_to(DRAFTS, JPEG).await;
+        assert_eq!(status, StatusCode::CREATED);
+        body["data"]["id"].as_i64().unwrap()
+    }
+
+    async fn photo(&self, draft: i64) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let path = format!("{DRAFTS}/{draft}/photo");
+        self.app
+            .send_raw(
+                Method::GET,
+                &path,
+                Some(&self.token),
+                "application/json",
+                Body::empty(),
+            )
+            .await
+    }
+}
+
+#[tokio::test]
+async fn an_uploaded_photo_becomes_a_draft_that_can_be_viewed() {
+    let client = Client::new().await;
+
+    let (status, created) = client.upload_to(DRAFTS, JPEG).await;
+
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(created["data"]["added_by"], "ada@example.com");
+    let id = created["data"]["id"].as_i64().unwrap();
+    assert_eq!(
+        client.get(&format!("{DRAFTS}/{id}")).await,
+        (StatusCode::OK, created)
+    );
+    let (status, headers, bytes) = client.photo(id).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/jpeg");
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(bytes, JPEG);
+}
+
+#[tokio::test]
+async fn accepts_each_supported_type_whatever_the_sender_claims() {
+    let client = Client::new().await;
+
+    for (photo, media_type) in [
+        (JPEG, "image/jpeg"),
+        (b"\x89PNG\r\n\x1a\n a spanner", "image/png"),
+        (b"RIFF\x10\0\0\0WEBPVP8 a spanner", "image/webp"),
+    ] {
+        let (status, body) = client.upload_to(DRAFTS, photo).await;
+        assert_eq!(status, StatusCode::CREATED, "{media_type}");
+        let id = body["data"]["id"].as_i64().unwrap();
+        let (_, headers, _) = client.photo(id).await;
+        assert_eq!(headers[header::CONTENT_TYPE], media_type);
+    }
+}
+
+#[tokio::test]
+async fn rejects_unsupported_types_and_oversized_photos_with_clear_messages() {
+    let client = Client::new().await;
+    const LIMIT: usize = 5 * 1024 * 1024;
+    let photo_of = |size: usize| {
+        let mut photo = JPEG.to_vec();
+        photo.resize(size, 0);
+        photo
+    };
+    let unsupported = "unsupported photo type; use a JPEG, PNG or WebP image";
+    let too_large = "photo is too large; the limit is 5 MB";
+
+    for (photo, status, message) in [
+        (
+            b"GIF89a".to_vec(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            unsupported,
+        ),
+        (vec![], StatusCode::UNSUPPORTED_MEDIA_TYPE, unsupported),
+        (
+            photo_of(LIMIT + 1),
+            StatusCode::PAYLOAD_TOO_LARGE,
+            too_large,
+        ),
+    ] {
+        let (actual, body) = client.upload_to(DRAFTS, photo).await;
+        assert_eq!(actual, status);
+        assert_eq!(body["error"]["message"], message);
+    }
+
+    let (status, _) = client.upload_to(DRAFTS, photo_of(LIMIT)).await;
+    assert_eq!(status, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn the_inbox_lists_every_draft_in_the_workspace_with_who_added_it() {
+    let mut client = Client::new().await;
+    let from_ada = client.draft().await;
+    client.token = Client::member(&client.app, "grace@example.com").await;
+    let from_grace = client.draft().await;
+    client.upload_to("/api/tenants/2/drafts", JPEG).await;
+
+    let (status, body) = client.get(DRAFTS).await;
+
+    assert_eq!(status, StatusCode::OK);
+    let listed: Vec<_> = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| (d["id"].as_i64().unwrap(), d["added_by"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (from_ada, "ada@example.com"),
+            (from_grace, "grace@example.com")
+        ]
+    );
+}
+
+#[tokio::test]
+async fn discarding_a_draft_removes_it_and_its_photo() {
+    let client = Client::new().await;
+    let kept = client.draft().await;
+    let discarded = client.draft().await;
+    let path = format!("{DRAFTS}/{discarded}");
+
+    let (status, _) = client.send(Method::DELETE, &path, json!({})).await;
+
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(client.get(&path).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(client.photo(discarded).await.0, StatusCode::NOT_FOUND);
+    let (_, inbox) = client.get(DRAFTS).await;
+    assert_eq!(inbox["data"].as_array().unwrap().len(), 1);
+    assert_eq!(client.photo(kept).await.0, StatusCode::OK);
+
+    let (status, body) = client.send(Method::DELETE, &path, json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        body["error"]["message"],
+        "draft not found; someone may have already handled it"
+    );
+}
+
+#[tokio::test]
+async fn drafts_require_permission_to_edit_assets() {
+    let client = Client::new().await;
+    let draft = format!("{DRAFTS}/{}", client.draft().await);
+    client.app.store.deny(PermissionSlug::AssetsWrite);
+
+    let (status, _) = client.upload_to(DRAFTS, JPEG).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for (method, path) in [
+        (Method::GET, DRAFTS.to_string()),
+        (Method::GET, draft.clone()),
+        (Method::GET, format!("{draft}/photo")),
+        (Method::DELETE, draft),
+    ] {
+        let (status, _) = client.send(method.clone(), &path, json!({})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}");
+    }
+}
+
+#[tokio::test]
+async fn a_draft_cannot_be_reached_through_another_workspace() {
+    let client = Client::new().await;
+    let id = client.draft().await;
+    let elsewhere = format!("/api/tenants/2/drafts/{id}");
+
+    for (method, path) in [
+        (Method::GET, elsewhere.clone()),
+        (Method::GET, format!("{elsewhere}/photo")),
+        (Method::DELETE, elsewhere),
+    ] {
+        let (status, _) = client.send(method.clone(), &path, json!({})).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+    }
+    assert_eq!(client.photo(id).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn drafts_stay_out_of_asset_lists_and_search() {
+    let client = Client::new().await;
+    client.draft().await;
+
+    let (_, listed) = client.get("/api/tenants/1/assets").await;
+    let search = json!({ "fuzzyname": "a" });
+    let (_, found) = client
+        .send(Method::POST, "/api/tenants/1/assets/search", search)
+        .await;
+
+    assert_eq!(listed["data"], json!([]));
+    assert_eq!(found["data"], json!([]));
+}

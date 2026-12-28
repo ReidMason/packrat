@@ -1,12 +1,16 @@
 mod account;
+mod add_photo;
 mod asset_browse;
 mod asset_detail;
 mod asset_row;
 mod dashboard;
 mod debug;
+mod draft_detail;
 mod home;
+mod inbox;
 mod login;
 mod new_asset;
+mod photo_image;
 pub mod recent_store;
 mod setup;
 
@@ -14,6 +18,8 @@ pub use account::Account;
 pub use asset_browse::AssetBrowse;
 pub use asset_detail::AssetDetail;
 pub use debug::DebugPage;
+pub use draft_detail::DraftDetail;
 pub use home::Home;
+pub use inbox::Inbox;
 pub use login::Login;
 pub use new_asset::NewAsset;

@@ -1,10 +1,13 @@
 use dioxus::prelude::*;
 use ui::TailwindConfig;
 use views::recent_store;
-use views::{Account, AssetBrowse, AssetDetail, DebugPage, Home, Login, NewAsset};
+use views::{
+    Account, AssetBrowse, AssetDetail, DebugPage, DraftDetail, Home, Inbox, Login, NewAsset,
+};
 
 mod api_base;
 mod api_client;
+mod photo;
 mod views;
 
 #[derive(Debug, Clone, Routable, PartialEq)]
@@ -23,6 +26,10 @@ enum Route {
     AssetBrowse { tenant_id: i64 },
     #[route("/tenants/:tenant_id/assets/:id")]
     AssetDetail { tenant_id: i64, id: i64 },
+    #[route("/tenants/:tenant_id/inbox")]
+    Inbox { tenant_id: i64 },
+    #[route("/tenants/:tenant_id/inbox/:id")]
+    DraftDetail { tenant_id: i64, id: i64 },
     #[route("/debug")]
     DebugPage {},
 }
@@ -59,6 +66,19 @@ fn AppShell() -> Element {
     let mut auth_token = use_context::<Signal<Option<String>>>();
     let mut active_tenant = use_context::<Signal<Option<i64>>>();
     let nav = use_navigator();
+
+    // Following the route refreshes the count after every upload and discard.
+    let route = use_route::<Route>();
+    let inbox_size = use_resource(use_reactive!(|route| async move {
+        let _ = route;
+        let token = auth_token()?;
+        let drafts = api_client::list_drafts(&api_base(), active_tenant()?, Some(&token)).await;
+        drafts.ok().map(|drafts| drafts.len())
+    }));
+    let inbox_label = match inbox_size().flatten() {
+        Some(size) if size > 0 => format!("Inbox ({size})"),
+        _ => "Inbox".to_string(),
+    };
 
     let mut sign_out = move || {
         if let Some(token) = auth_token() {
@@ -124,6 +144,11 @@ fn AppShell() -> Element {
                                 }
                                 Link {
                                     class: "rounded-lg px-3 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-accent/60",
+                                    to: Route::Inbox { tenant_id: tid },
+                                    "{inbox_label}"
+                                }
+                                Link {
+                                    class: "rounded-lg px-3 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-accent/60",
                                     to: Route::NewAsset { tenant_id: tid },
                                     "New asset"
                                 }
@@ -170,6 +195,11 @@ fn AppShell() -> Element {
                                     class: "text-sm font-medium text-ui-text-muted",
                                     to: Route::AssetBrowse { tenant_id: tid },
                                     "Browse"
+                                }
+                                Link {
+                                    class: "text-sm font-medium text-ui-text-muted",
+                                    to: Route::Inbox { tenant_id: tid },
+                                    "{inbox_label}"
                                 }
                                 Link {
                                     class: "text-sm font-medium text-ui-text-muted",
