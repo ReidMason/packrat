@@ -9,6 +9,7 @@ mod api_base;
 mod api_client;
 mod draft_edits;
 mod photo;
+mod review;
 mod uploads;
 mod views;
 
@@ -53,6 +54,7 @@ fn App() -> Element {
     use_context_provider(|| auth_token);
     use_context_provider(|| active_tenant);
     use_context_provider(uploads::Uploads::new);
+    use_context_provider(review::InboxVersion::new);
     let edits = use_context_provider(draft_edits::DraftEdits::new);
     use_hook(move || draft_edits::warn_before_losing(edits));
 
@@ -78,10 +80,11 @@ fn AppShell() -> Element {
 
     let uploads = use_context::<uploads::Uploads>();
     let edits = use_context::<draft_edits::DraftEdits>();
-    // Following the route refreshes the count after every discard.
+    let review::InboxVersion(inbox_version) = use_context();
+    // Following the route refreshes the count while reviewing one draft after another.
     let route = use_route::<Route>();
     let inbox_size = use_resource(use_reactive!(|route| async move {
-        let _ = (route, (uploads.batches_ended)());
+        let _ = (route, (uploads.batches_ended)(), inbox_version());
         let token = auth_token()?;
         Some(api_client::inbox_size(&api_base(), active_tenant()?, Some(&token)).await)
     }));
