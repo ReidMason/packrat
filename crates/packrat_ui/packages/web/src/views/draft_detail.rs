@@ -137,7 +137,7 @@ fn DraftPhoto(draft: DraftDto) -> Element {
             PhotoImage {
                 url: api_client::draft_photo_url(&api_base(), tenant_id, id),
                 alt: "Photo added by {draft.added_by}",
-                class: "w-full min-h-40 max-h-[45vh] lg:max-h-[80vh] rounded-xl object-contain bg-ui-bg-dim",
+                class: "w-full h-[45vh] lg:h-[70vh] rounded-xl object-contain bg-ui-bg-dim",
                 version,
             }
             if !handled {
