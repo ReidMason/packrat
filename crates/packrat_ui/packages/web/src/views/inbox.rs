@@ -15,19 +15,11 @@ use crate::draft_edits::{DraftEdits, SaveState, SaveTo};
 use crate::permissions::CanEditAssets;
 use crate::polling::use_polled;
 use crate::review::{
-    describe_inbox, group_photos_changed, inbox_pace, is_ready, update_rows, InboxContents,
+    describe_inbox, group_photos_changed, inbox_pace, is_ready, update_rows, Done, InboxContents,
     InboxRow, InboxVersion,
 };
 use crate::uploads::Uploads;
 use crate::Route;
-
-/// What this person did with a draft since the inbox was opened.
-#[derive(Clone, Copy, PartialEq)]
-enum Done {
-    /// Holds the id of the asset it became.
-    Approved(i64),
-    Discarded,
-}
 
 #[component]
 pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
@@ -79,13 +71,17 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
         Ok(InboxContents { rows, group_photos })
     };
     let polled = use_polled(load, inbox_pace);
-    let inbox = polled.loaded;
     let mut done = use_signal(BTreeMap::<i64, Done>::new);
     let on_done = move |(id, what)| {
         done.write().insert(id, what);
         inbox_version += 1;
         relocate();
     };
+    let mut discarded_group_photos = use_signal(BTreeSet::<i64>::new);
+    let inbox = use_memo(move || {
+        let inbox = polled.loaded.read().clone()?;
+        Some(inbox.map(|inbox| inbox.without(&done.read(), &discarded_group_photos.read())))
+    });
     let mut ticked = use_signal(BTreeSet::<i64>::new);
     let mut bulk_errors = use_signal(BTreeMap::<i64, String>::new);
     let bulk_busy = use_signal(|| false);
@@ -225,7 +221,14 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                                 // Last, where its drafts will appear, so no draft moves when it goes.
                                 for photo in group_photos {
                                     li { key: "group-photo-{photo.id}",
-                                        GroupPhotoRow { photo, on_changed: move |_| polled.restart() }
+                                        GroupPhotoRow {
+                                            on_discarded: move |_| {
+                                                discarded_group_photos.write().insert(photo.id);
+                                                polled.restart();
+                                            },
+                                            photo,
+                                            on_changed: move |_| polled.restart(),
+                                        }
                                     }
                                 }
                             }
@@ -379,7 +382,7 @@ fn BulkActions(
                     Ok(asset) => {
                         remember_recent(recent, asset.tenant_id, asset.id, asset.name);
                         ticked.write().remove(&id);
-                        on_done.call((id, Done::Approved(asset.id)));
+                        on_done.call((id, Done::Cleared));
                     }
                     Err(error) => refuse(id, error),
                 }
@@ -398,7 +401,7 @@ fn BulkActions(
                     Ok(()) => {
                         edits.abandon(id);
                         ticked.write().remove(&id);
-                        on_done.call((id, Done::Discarded));
+                        on_done.call((id, Done::Cleared));
                     }
                     Err(error) => refuse(id, error),
                 }
@@ -615,13 +618,8 @@ fn DraftRow(
                         onclick: move |_| approve(approval),
                         if approving { "Approving…" } else { "Approve" }
                     }
-                } else if let Some(done) = done {
-                    p { role: "status", class: "text-sm text-ui-text-muted",
-                        match done {
-                            Done::Approved(_) => "Approved",
-                            Done::Discarded => "Discarded",
-                        }
-                    }
+                } else if done.is_some() {
+                    p { role: "status", class: "text-sm text-ui-text-muted", "Approved" }
                 } else if handled {
                     p { class: "text-sm text-ui-text-muted", "Already handled" }
                 } else {
@@ -649,7 +647,11 @@ fn DraftRow(
 }
 
 #[component]
-fn GroupPhotoRow(photo: GroupPhotoDto, on_changed: EventHandler<()>) -> Element {
+fn GroupPhotoRow(
+    photo: GroupPhotoDto,
+    on_discarded: EventHandler<()>,
+    on_changed: EventHandler<()>,
+) -> Element {
     let api_base = use_context::<Signal<String>>();
     let auth_token = use_context::<Signal<Option<String>>>();
 
@@ -665,7 +667,7 @@ fn GroupPhotoRow(photo: GroupPhotoDto, on_changed: EventHandler<()>) -> Element 
         let discarded =
             api_client::discard_group_photo(&api_base(), tenant_id, id, token.as_deref()).await;
         match discarded {
-            Ok(()) | Err(DraftError::AlreadyHandled(_)) => on_changed.call(()),
+            Ok(()) | Err(DraftError::AlreadyHandled(_)) => on_discarded.call(()),
             Err(DraftError::Other(message)) => {
                 busy.set(false);
                 error.set(Some(message));

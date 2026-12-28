@@ -1,4 +1,6 @@
 //! Reviewing drafts one after another.
+use std::collections::{BTreeMap, BTreeSet};
+
 use dioxus::prelude::*;
 
 use crate::api_client::{self, DraftDto, DraftState, GroupPhotoDto, ModelProblem};
@@ -43,6 +45,15 @@ pub fn inbox_pace(inbox: &InboxContents) -> Option<Pace> {
     Some(if model_down { Pace::Slow } else { soonest })
 }
 
+/// What this person did with a draft since the inbox was opened.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Done {
+    /// Approved on its own row, which then links to the asset with this id.
+    Approved(i64),
+    /// Discarded, or approved with others, so its row goes at once.
+    Cleared,
+}
+
 /// What the inbox shows.
 #[derive(Clone, PartialEq)]
 pub struct InboxContents {
@@ -51,6 +62,25 @@ pub struct InboxContents {
 }
 
 impl InboxContents {
+    /// Leaves out what this person has dealt with. A draft approved on its own row keeps its place
+    /// while others are left, so none of them moves under a second tap.
+    pub fn without(
+        mut self,
+        done: &BTreeMap<i64, Done>,
+        discarded_group_photos: &BTreeSet<i64>,
+    ) -> Self {
+        let handled_here: Vec<i64> = done.keys().copied().collect();
+        let any_left = self.unhandled(&handled_here).next().is_some();
+        self.rows.retain(|row| match done.get(&row.draft.id) {
+            Some(Done::Cleared) => false,
+            Some(Done::Approved(_)) => any_left,
+            None => true,
+        });
+        self.group_photos
+            .retain(|photo| !discarded_group_photos.contains(&photo.id));
+        self
+    }
+
     /// The drafts still to deal with, without those `approved` since the inbox was read.
     pub fn unhandled<'a>(&'a self, approved: &'a [i64]) -> impl Iterator<Item = &'a DraftDto> {
         self.rows
@@ -361,5 +391,34 @@ mod tests {
     fn a_draft_that_was_just_handled_never_comes_next() {
         assert_eq!(next_among(&[3], 3), None);
         assert_eq!(next_among(&[], 3), None);
+    }
+
+    #[test]
+    fn what_this_person_dealt_with_leaves_the_inbox() {
+        let inbox = InboxContents {
+            rows: update_rows(&[], [1, 2, 3].map(sample_draft).to_vec()),
+            group_photos: vec![sample_group_photo(1), sample_group_photo(2)],
+        };
+        let left = |done: &[(i64, Done)], photos: &[i64]| {
+            let done = done.iter().copied().collect();
+            let inbox = inbox
+                .clone()
+                .without(&done, &photos.iter().copied().collect());
+            let rows: Vec<i64> = inbox.rows.iter().map(|row| row.draft.id).collect();
+            let photos: Vec<i64> = inbox.group_photos.iter().map(|photo| photo.id).collect();
+            (rows, photos)
+        };
+
+        assert_eq!(left(&[], &[]), (vec![1, 2, 3], vec![1, 2]));
+        assert_eq!(
+            left(&[(1, Done::Cleared), (2, Done::Approved(9))], &[1]),
+            (vec![2, 3], vec![2])
+        );
+        let all = [
+            (1, Done::Cleared),
+            (2, Done::Approved(9)),
+            (3, Done::Approved(10)),
+        ];
+        assert_eq!(left(&all, &[1, 2]), (vec![], vec![]));
     }
 }
