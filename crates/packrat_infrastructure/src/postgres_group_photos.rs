@@ -13,10 +13,11 @@ use packrat_domain::user::{Email, UserId};
 use sqlx::{PgConnection, PgExecutor};
 
 use crate::postgres::lock_parent;
-use crate::postgres_drafts::{
-    PostgresInbox, delete_unused_photo, draft_query_error, insert_draft, insert_photo,
-    persist_error, release_claim,
+use crate::postgres_drafts::insert_draft;
+use crate::postgres_inbox::{
+    PostgresInbox, delete_unused_photo, insert_photo, persist_error, query_error,
 };
+use crate::postgres_queue::release_claim;
 use crate::timestamp::from_db;
 
 struct GroupPhotoRow {
@@ -95,15 +96,15 @@ pub(crate) async fn find_group_photo(
 pub(crate) async fn start_group_photo(
     conn: &mut PgConnection,
     id: GroupPhotoId,
-) -> Result<Option<GroupPhoto>, InboxCommandError> {
+) -> Result<(), InboxCommandError> {
     sqlx::query!(
         "UPDATE group_photos SET state = 'processing', attempts = attempts + 1 WHERE id = $1",
         i64::from(id),
     )
-    .execute(&mut *conn)
+    .execute(conn)
     .await
-    .map_err(persist_error)?;
-    find_group_photo(conn, id).await
+    .map(|_| ())
+    .map_err(persist_error)
 }
 
 // Locks in the order that `lock_photo` documents.
@@ -315,7 +316,7 @@ impl GroupPhotoQueryPort for PostgresInbox {
         )
         .fetch_all(&self.pool)
         .await
-        .map_err(draft_query_error)?;
+        .map_err(query_error)?;
         rows.into_iter()
             .map(|row| row.try_into().map_err(InboxQueryError::Infrastructure))
             .collect()
@@ -328,8 +329,266 @@ impl GroupPhotoQueryPort for PostgresInbox {
     ) -> Result<Option<GroupPhotoWithAuthor>, InboxQueryError> {
         let row = fetch_group_photo(&self.pool, Some(tenant_id), id)
             .await
-            .map_err(draft_query_error)?;
+            .map_err(query_error)?;
         row.map(|row| row.try_into().map_err(InboxQueryError::Infrastructure))
             .transpose()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use packrat_application::{
+        DraftCommandPort, DraftQueryPort, EntryKind, PhotoQueryPort, QueuePort,
+    };
+    use sqlx::PgPool;
+
+    use super::*;
+    use crate::postgres_inbox_testing::*;
+
+    fn whole(state: DraftState) -> QueueOutcome {
+        QueueOutcome::GroupPhotoSplit(SplitPhoto::Whole(state))
+    }
+
+    #[sqlx::test]
+    async fn an_added_group_photo_can_be_read_only_in_its_workspace(pool: PgPool) {
+        let home = Home::new(pool).await;
+        let elsewhere = insert_tenant(&home.pool).await;
+        let drawer = insert_asset(&home.pool, home.id, true).await;
+        let spanner = insert_asset(&home.pool, home.id, false).await;
+        let add = |location| {
+            home.drafts
+                .add_group_photo(home.id, home.ada, photo("shelf"), location)
+        };
+
+        let added = add(Some(drawer)).await.unwrap();
+
+        assert_eq!(added.author.as_str(), "ada@example.com");
+        assert_eq!(added.group_photo.location, Some(drawer));
+        assert_eq!(added.group_photo.state, GroupPhotoState::Waiting);
+        let id = added.group_photo.id;
+        let stored = home.drafts.get_photo(home.id, added.group_photo.photo_id);
+        assert_eq!(stored.await, Ok(Some(photo("shelf"))));
+        assert_eq!(home.drafts.get_group_photo(elsewhere, id).await, Ok(None));
+        assert_eq!(home.drafts.list_group_photos(elsewhere).await, Ok(vec![]));
+        let foreign = home.drafts.discard_group_photo(elsewhere, id).await;
+        assert_eq!(foreign, Err(InboxCommandError::NotFound));
+        let found = home.drafts.get_group_photo(home.id, id).await;
+        assert_eq!(found, Ok(Some(added.clone())));
+
+        let refused = add(Some(spanner)).await;
+        assert_eq!(refused, Err(InboxCommandError::LocationNotAContainer));
+        let listed = home.drafts.list_group_photos(home.id).await;
+        assert_eq!(listed, Ok(vec![added]));
+    }
+
+    #[sqlx::test]
+    async fn splitting_replaces_the_group_photo_and_its_original_with_waiting_drafts(pool: PgPool) {
+        let home = Home::new(pool).await;
+        let drawer = insert_asset(&home.pool, home.id, true).await;
+        let added = home
+            .drafts
+            .add_group_photo(home.id, home.ada, photo("shelf"), Some(drawer))
+            .await
+            .unwrap();
+        let claim = home.claim().await.unwrap();
+
+        home.finish(&claim, things(&["fork", "knife"])).await;
+
+        let drafts = home.drafts.list_drafts(home.id).await.unwrap();
+        assert_eq!(drafts.len(), 2);
+        for (found, name) in drafts.iter().zip(["fork", "knife"]) {
+            assert_eq!(found.author, added.author);
+            assert_eq!(found.draft.state, DraftState::Waiting);
+            let details = DraftDetails::at_upload(Some(drawer));
+            assert_eq!(found.draft.details, details);
+            let stored = home.drafts.get_photo(home.id, found.draft.photo_id).await;
+            assert_eq!(stored, Ok(Some(photo(name))));
+        }
+        let original = added.group_photo;
+        assert_eq!(home.group_photo_state(original.id).await, None);
+        assert!(!home.photo_exists(original.photo_id).await);
+        assert_eq!(claimed_id(home.claim().await), Some(drafts[0].draft.id));
+    }
+
+    #[sqlx::test]
+    async fn a_photo_that_is_not_split_moves_to_one_draft(pool: PgPool) {
+        let home = Home::new(pool).await;
+        for state in [DraftState::Waiting, DraftState::Ready] {
+            let original = home.group_photo().await;
+            let claim = home.claim().await.unwrap();
+
+            home.finish(&claim, whole(state)).await;
+
+            let drafts = home.drafts.list_drafts(home.id).await.unwrap();
+            assert_eq!(drafts.len(), 1);
+            assert_eq!(drafts[0].draft.photo_id, original.photo_id);
+            assert_eq!(drafts[0].draft.state, state);
+            assert!(home.photo_exists(original.photo_id).await);
+            assert_eq!(home.group_photo_state(original.id).await, None);
+            let id = drafts[0].draft.id;
+            home.drafts.discard_draft(home.id, id).await.unwrap();
+            assert!(!home.photo_exists(original.photo_id).await);
+        }
+    }
+
+    #[sqlx::test]
+    async fn a_failed_split_changes_nothing(pool: PgPool) {
+        let home = Home::new(pool).await;
+        let original = home.group_photo().await;
+        let claim = home.claim().await.unwrap();
+        // Deleting the original is the last step, so everything before it must be undone.
+        sqlx::raw_sql(
+            "CREATE FUNCTION fail() RETURNS trigger LANGUAGE plpgsql
+                 AS $$ BEGIN RAISE EXCEPTION 'no'; END $$;
+             CREATE TRIGGER fail BEFORE DELETE ON photos EXECUTE FUNCTION fail();",
+        )
+        .execute(&home.pool)
+        .await
+        .unwrap();
+
+        let split = home.drafts.finish(&claim, things(&["fork", "knife"])).await;
+
+        assert!(matches!(split, Err(InboxCommandError::Persist(_))));
+        assert_eq!(home.drafts.list_drafts(home.id).await, Ok(vec![]));
+        let state = home.group_photo_state(original.id).await;
+        assert_eq!(state, Some(GroupPhotoState::Processing));
+        assert!(home.photo_exists(original.photo_id).await);
+        assert_eq!(home.drafts.renew_claim(&claim).await, Ok(true));
+    }
+
+    #[sqlx::test]
+    async fn a_group_photo_keeps_its_attempts_like_a_draft(pool: PgPool) {
+        let home = Home::new(pool).await;
+        let id = home.group_photo().await.id;
+        let unreachable = Some(ModelProblem::Unreachable);
+        for (outcome, state, problem, attempts) in [
+            (
+                QueueOutcome::Postponed(ModelProblem::Unreachable),
+                GroupPhotoState::Waiting,
+                unreachable,
+                0,
+            ),
+            (
+                QueueOutcome::Interrupted,
+                GroupPhotoState::Waiting,
+                unreachable,
+                0,
+            ),
+            (
+                retry_after(Duration::ZERO),
+                GroupPhotoState::Waiting,
+                None,
+                1,
+            ),
+            (given_up(), GroupPhotoState::Failed, None, 2),
+        ] {
+            let claim = home.claim().await.unwrap();
+            home.finish(&claim, outcome).await;
+            let found = home.drafts.get_group_photo(home.id, id).await;
+            let found = found.unwrap().unwrap().group_photo;
+            assert_eq!(
+                (found.state, found.model_problem, found.attempts),
+                (state, problem, attempts)
+            );
+        }
+        assert_eq!(home.claim().await, None);
+    }
+
+    #[sqlx::test]
+    async fn only_a_failed_group_photo_is_retried_and_not_the_draft_with_its_id(pool: PgPool) {
+        let home = Home::new(pool).await;
+        let elsewhere = insert_tenant(&home.pool).await;
+        let draft = home.waiting().await.id;
+        let photo = home.group_photo().await.id;
+        assert_eq!(i64::from(draft), i64::from(photo));
+        claimed_kinds(&home, 2).await;
+        let retry = |tenant, id| home.drafts.retry_group_photo(tenant, id);
+
+        let foreign = retry(elsewhere, photo).await;
+        assert_eq!(foreign, Err(InboxCommandError::NotFound));
+        assert_eq!(home.claim().await, None);
+
+        assert_eq!(retry(home.id, photo).await, Ok(()));
+        let claim = home.claim().await.unwrap();
+        assert_eq!(
+            (claim.entry.kind(), claim.entry.attempts()),
+            (EntryKind::GroupPhoto, 1)
+        );
+        assert_eq!(home.state(draft).await, Some(DraftState::Failed));
+        assert_eq!(retry(home.id, photo).await, Ok(()));
+        let state = home.group_photo_state(photo).await;
+        assert_eq!(state, Some(GroupPhotoState::Processing));
+        home.finish(&claim, things(&["fork"])).await;
+        let gone = retry(home.id, photo).await;
+        assert_eq!(gone, Err(InboxCommandError::NotFound));
+    }
+
+    #[sqlx::test]
+    async fn a_group_photo_is_taken_over_and_late_results_for_it_are_ignored(pool: PgPool) {
+        let home = Home::new(pool).await;
+        let id = home.group_photo().await.id;
+        let lost = home.claim().await.unwrap();
+        home.time_passes(MINUTE).await;
+
+        let taken = home.drafts.take_over_claim(MINUTE).await.unwrap().unwrap();
+
+        assert_eq!(taken.entry, lost.entry);
+        home.finish(&lost, things(&["late"])).await;
+        let state = home.group_photo_state(id).await;
+        assert_eq!(state, Some(GroupPhotoState::Processing));
+        home.finish(&taken, things(&["fork"])).await;
+        home.finish(&lost, things(&["late"])).await;
+        assert_eq!(home.drafts.list_drafts(home.id).await.unwrap().len(), 1);
+    }
+
+    #[sqlx::test]
+    async fn a_group_photo_discarded_after_a_crash_lets_the_next_entry_be_claimed(pool: PgPool) {
+        let home = Home::new(pool).await;
+        let discarded = home.group_photo().await.id;
+        let next = home.waiting().await;
+        assert_eq!(i64::from(discarded), i64::from(next.id));
+        home.claim().await.unwrap();
+        home.drafts
+            .discard_group_photo(home.id, discarded)
+            .await
+            .unwrap();
+        home.time_passes(MINUTE).await;
+
+        assert_eq!(home.drafts.take_over_claim(MINUTE).await, Ok(None));
+
+        assert_eq!(claimed_id(home.claim().await), Some(next.id));
+    }
+
+    #[sqlx::test]
+    async fn discarding_races_safely_with_a_split(pool: PgPool) {
+        let home = Home::new(pool).await;
+        for _ in 0..20 {
+            let original = home.group_photo().await;
+            let claim = home.claim().await.unwrap();
+
+            let (discarded, finished) = tokio::join!(
+                home.drafts.discard_group_photo(home.id, original.id),
+                home.drafts.finish(&claim, things(&["fork", "knife"])),
+            );
+
+            assert_eq!(finished, Ok(()));
+            let drafts = home.drafts.list_drafts(home.id).await.unwrap();
+            let expected = match discarded {
+                Ok(()) => 0,
+                Err(error) => {
+                    assert_eq!(error, InboxCommandError::NotFound);
+                    2
+                }
+            };
+            assert_eq!(drafts.len(), expected);
+            assert!(!home.photo_exists(original.photo_id).await);
+            for found in drafts {
+                let id = found.draft.id;
+                home.drafts.discard_draft(home.id, id).await.unwrap();
+            }
+        }
+        assert_eq!(home.claim().await, None);
     }
 }
