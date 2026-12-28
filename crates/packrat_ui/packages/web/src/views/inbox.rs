@@ -12,7 +12,8 @@ use crate::draft_edits::{DraftEdits, SaveState, SaveTo};
 use crate::permissions::CanEditAssets;
 use crate::polling::use_polled;
 use crate::review::{
-    describe_inbox, inbox_pace, is_ready, update_rows, InboxContents, InboxRow, InboxVersion,
+    describe_inbox, group_photos_changed, inbox_pace, is_ready, update_rows, InboxContents,
+    InboxRow, InboxVersion,
 };
 use crate::uploads::Uploads;
 use crate::Route;
@@ -43,7 +44,7 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
 
     let InboxVersion(mut inbox_version) = use_context();
     let mut shown = use_signal(Vec::<InboxRow>::new);
-    let mut splitting = use_signal(|| 0);
+    let mut shown_group_photos = use_signal(Vec::<GroupPhotoDto>::new);
     let load = move || async move {
         let _ = (uploads.batches_ended)();
         edits.settled().await;
@@ -61,7 +62,8 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
         let rows = update_rows(&rows, newest);
         shown.set(rows.clone());
         // The menu counts drafts, and splitting a group photo adds some.
-        if splitting.replace(group_photos.len()) > group_photos.len() {
+        let before = shown_group_photos.replace(group_photos.clone());
+        if group_photos_changed(&before, &group_photos) {
             inbox_version += 1;
         }
         Ok(InboxContents { rows, group_photos })

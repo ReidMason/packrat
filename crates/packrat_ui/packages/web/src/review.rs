@@ -78,6 +78,12 @@ impl InboxContents {
     }
 }
 
+/// Whether group photos came or went, even if there are as many as before.
+pub fn group_photos_changed(before: &[GroupPhotoDto], now: &[GroupPhotoDto]) -> bool {
+    let ids = |photos: &[GroupPhotoDto]| -> Vec<i64> { photos.iter().map(|p| p.id).collect() };
+    ids(before) != ids(now)
+}
+
 /// How much is left to deal with, as people read it.
 pub fn describe_inbox(drafts: usize, group_photos: usize) -> String {
     let count = |number: usize, name: &str| match number {
@@ -299,6 +305,21 @@ mod tests {
         let rows = update_rows(&[], vec![blocked]);
         assert_eq!(inbox(rows.clone(), vec![]).model_problem(&[]), refused);
         assert_eq!(inbox(rows, vec![]).model_problem(&[1]), None);
+    }
+
+    #[test]
+    fn one_group_photo_taking_the_place_of_another_is_a_change() {
+        let photos =
+            |ids: &[i64]| -> Vec<_> { ids.iter().copied().map(sample_group_photo).collect() };
+        let processing = GroupPhotoDto {
+            state: DraftState::Processing,
+            ..sample_group_photo(1)
+        };
+
+        assert!(group_photos_changed(&photos(&[1, 2]), &photos(&[2, 3])));
+        assert!(group_photos_changed(&photos(&[1]), &[]));
+        assert!(group_photos_changed(&[], &photos(&[1])));
+        assert!(!group_photos_changed(&photos(&[1]), &[processing]));
     }
 
     #[test]
