@@ -272,11 +272,15 @@ impl DraftCommandPort for PostgresDrafts {
         &self,
         tenant_id: TenantId,
         id: DraftId,
+        location: Option<Option<AssetId>>,
     ) -> Result<AssetWithTags, DraftCommandError> {
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         let photo_id = lock_photo(&mut tx, tenant_id, id).await?;
-        let new_asset = lock_draft(&mut tx, tenant_id, id)
-            .await?
+        let mut details = lock_draft(&mut tx, tenant_id, id).await?;
+        if let Some(location) = location {
+            details.location = location;
+        }
+        let new_asset = details
             .into_new_asset()
             .ok_or(DraftCommandError::NameMissing)?;
         let approved = insert_asset(&mut tx, tenant_id, new_asset, Some(photo_id)).await?;
@@ -891,7 +895,11 @@ mod tests {
             })
             .await;
 
-        let approved = home.drafts.approve_draft(home.id, draft.id).await.unwrap();
+        let approved = home
+            .drafts
+            .approve_draft(home.id, draft.id, None)
+            .await
+            .unwrap();
 
         assert_eq!(approved.asset.parent, Some(drawer));
         assert_eq!(approved.asset.photo, Some(draft.photo_id));
@@ -905,6 +913,26 @@ mod tests {
         assert_eq!(stored.tags, approved.tags);
         assert_eq!(home.details(draft.id).await, None);
         assert!(home.photo_exists(draft.photo_id).await);
+    }
+
+    #[sqlx::test]
+    async fn a_location_given_with_the_approval_replaces_the_drafts_own(pool: PgPool) {
+        let home = Home::new(pool).await;
+        let stored = insert_asset(&home.pool, home.id, true).await;
+        let shown = insert_asset(&home.pool, home.id, true).await;
+        let spanner = insert_asset(&home.pool, home.id, false).await;
+
+        for location in [Some(shown), None] {
+            let draft = home.draft(in_container("Spanner", stored)).await;
+            let approve = |location| home.drafts.approve_draft(home.id, draft.id, Some(location));
+
+            let refused = approve(Some(spanner)).await;
+            assert_eq!(refused, Err(DraftCommandError::LocationNotAContainer));
+            assert_eq!(home.details(draft.id).await, Some(draft.details.clone()));
+
+            let approved = approve(location).await.unwrap();
+            assert_eq!(approved.asset.parent, location);
+        }
     }
 
     #[sqlx::test]
@@ -926,7 +954,7 @@ mod tests {
         .await
         .unwrap();
 
-        let approved = home.drafts.approve_draft(home.id, draft.id).await;
+        let approved = home.drafts.approve_draft(home.id, draft.id, None).await;
 
         assert!(matches!(approved, Err(DraftCommandError::Persist(_))));
         assert_eq!(home.asset_names().await, Vec::<String>::new());
@@ -942,7 +970,7 @@ mod tests {
 
         for round in 1..=20 {
             let draft = home.draft(named("Spanner")).await;
-            let approve = || home.drafts.approve_draft(home.id, draft.id);
+            let approve = || home.drafts.approve_draft(home.id, draft.id, None);
             let (a, b) = tokio::join!(approve(), approve());
 
             assert!(a.is_ok() != b.is_ok());
@@ -958,7 +986,7 @@ mod tests {
         for _ in 0..20 {
             let draft = home.draft(named("Spanner")).await;
             let (approved, discarded) = tokio::join!(
-                home.drafts.approve_draft(home.id, draft.id),
+                home.drafts.approve_draft(home.id, draft.id, None),
                 home.drafts.discard_draft(home.id, draft.id),
             );
 
@@ -977,7 +1005,7 @@ mod tests {
         for _ in 0..20 {
             let draft = home.draft(named("Spanner")).await;
             let (approved, edited) = tokio::join!(
-                home.drafts.approve_draft(home.id, draft.id),
+                home.drafts.approve_draft(home.id, draft.id, None),
                 home.drafts.edit_draft(home.id, draft.id, named("Wrench")),
             );
 
@@ -1000,7 +1028,7 @@ mod tests {
             let drawer = insert_asset(&home.pool, home.id, true).await;
             let draft = home.draft(in_container("Spanner", drawer)).await;
             let (approved, unmarked) = tokio::join!(
-                home.drafts.approve_draft(home.id, draft.id),
+                home.drafts.approve_draft(home.id, draft.id, None),
                 home.assets.update_asset(home.id, drawer, unmark()),
             );
             match approved {
@@ -1016,7 +1044,7 @@ mod tests {
             let draft = home.draft(in_container("Drill", shelf)).await;
             let (deleted, approved) = tokio::join!(
                 home.assets.delete_asset(home.id, shelf),
-                home.drafts.approve_draft(home.id, draft.id),
+                home.drafts.approve_draft(home.id, draft.id, None),
             );
             match approved {
                 Ok(_) => assert_eq!(deleted, Err(AssetCommandError::HasChildren)),
@@ -1042,7 +1070,7 @@ mod tests {
             let (finished, claimed, approved, discarded, edited, unmarked, deleted) = tokio::join!(
                 home.drafts.finish_draft(&claimed, toolbox()),
                 home.drafts.claim_next_draft(),
-                home.drafts.approve_draft(home.id, first.id),
+                home.drafts.approve_draft(home.id, first.id, None),
                 home.drafts.discard_draft(home.id, second),
                 home.drafts
                     .edit_draft(home.id, first.id, in_container("Drill", drawer)),
@@ -1068,7 +1096,11 @@ mod tests {
         let home = Home::new(pool).await;
         let first = home.draft(named("Shelf")).await;
         let second = share_photo(&home.pool, &first).await;
-        let approved = home.drafts.approve_draft(home.id, first.id).await.unwrap();
+        let approved = home
+            .drafts
+            .approve_draft(home.id, first.id, None)
+            .await
+            .unwrap();
 
         home.drafts.discard_draft(home.id, second).await.unwrap();
         assert!(home.photo_exists(first.photo_id).await);

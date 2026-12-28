@@ -6,7 +6,7 @@ use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use packrat_application::{
     DraftCommandError, add_draft, approve_draft, discard_draft, edit_draft, get_draft,
-    get_draft_photo, list_drafts,
+    get_draft_photo, list_drafts, locate_drafts,
 };
 use packrat_domain::PermissionSlug;
 use packrat_domain::asset::{AssetId, AssetName};
@@ -16,7 +16,9 @@ use packrat_domain::tenant::TenantId;
 
 use super::assets::{parse_description, parse_tags};
 use crate::authorization::ensure_tenant_permission;
-use crate::dto::{AddDraftQuery, AssetDto, DraftDto, EditDraftDto, SuccessBody};
+use crate::dto::{
+    AddDraftQuery, ApproveDraftDto, AssetDto, DraftDto, EditDraftDto, LocatedDraftDto, SuccessBody,
+};
 use crate::error::{ApiError, api_error, internal_error};
 use crate::middleware::AuthSession;
 use crate::state::AppState;
@@ -71,6 +73,24 @@ pub async fn list_drafts_handler(
         .map_err(internal_error)?;
     Ok(Json(SuccessBody::new(
         drafts.into_iter().map(DraftDto::from).collect(),
+    )))
+}
+
+pub async fn locate_drafts_handler(
+    State(state): State<AppState>,
+    Extension(session): Extension<AuthSession>,
+    Path(tenant_id): Path<i64>,
+) -> Result<Json<SuccessBody<Vec<LocatedDraftDto>>>, ApiError> {
+    ensure_can_edit(&state, &session, tenant_id).await?;
+    let located = locate_drafts(
+        state.draft_query.as_ref(),
+        state.query.as_ref(),
+        TenantId::from(tenant_id),
+    )
+    .await
+    .map_err(internal_error)?;
+    Ok(Json(SuccessBody::new(
+        located.into_iter().map(LocatedDraftDto::from).collect(),
     )))
 }
 
@@ -165,12 +185,15 @@ pub async fn approve_draft_handler(
     State(state): State<AppState>,
     Extension(session): Extension<AuthSession>,
     Path((tenant_id, id)): Path<(i64, i64)>,
+    body: Option<Json<ApproveDraftDto>>,
 ) -> Result<(StatusCode, Json<SuccessBody<AssetDto>>), ApiError> {
     ensure_can_edit(&state, &session, tenant_id).await?;
+    let Json(body) = body.unwrap_or_default();
     let asset = approve_draft(
         state.draft_command.as_ref(),
         TenantId::from(tenant_id),
         DraftId::from(id),
+        body.location_id.map(|id| id.map(AssetId::from)),
     )
     .await
     .map_err(command_error)?;

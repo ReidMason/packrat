@@ -69,7 +69,24 @@ impl fmt::Display for LocationReason {
 /// weak matches, so an empty result means there is no good one. Never returns the asset itself or
 /// anything inside it.
 pub fn rank_locations(profile: &AssetProfile, assets: &[AssetWithTags]) -> Vec<LocationSuggestion> {
-    let candidates = candidates(profile.id, assets);
+    rank(profile, &candidates(profile.id, assets))
+}
+
+/// Ranks locations as `rank_locations` does, for many assets that do not exist yet. Prepares the
+/// containers once.
+pub(crate) struct NewAssetRanking<'a>(Vec<Candidate<'a>>);
+
+impl<'a> NewAssetRanking<'a> {
+    pub fn new(assets: &'a [AssetWithTags]) -> Self {
+        Self(candidates(None, assets))
+    }
+
+    pub fn rank(&self, profile: &AssetProfile) -> Vec<LocationSuggestion> {
+        rank(profile, &self.0)
+    }
+}
+
+fn rank(profile: &AssetProfile, candidates: &[Candidate]) -> Vec<LocationSuggestion> {
     let wanted_tags = wanted_tags(profile);
     let wanted_words = wanted_words(profile);
 

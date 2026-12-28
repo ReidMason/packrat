@@ -10,7 +10,7 @@ const POLL_EVERY_MS: u32 = 2000;
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Polled<T: 'static> {
-    pub loaded: Signal<Option<Result<T, String>>>,
+    pub loaded: Signal<Option<Result<T, DraftError>>>,
     /// Why what was loaded can no longer be used, if someone has handled it since.
     pub gone: Signal<Option<String>>,
 }
@@ -33,7 +33,7 @@ where
         let first = load().await;
         gone.set(None);
         let mut again = first.as_ref().is_ok_and(unfinished);
-        loaded.set(Some(first.map_err(DraftError::message)));
+        loaded.set(Some(first));
         while again {
             pause().await;
             match load().await {

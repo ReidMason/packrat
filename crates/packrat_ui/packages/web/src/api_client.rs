@@ -98,6 +98,26 @@ pub struct DraftDto {
     pub location_id: Option<i64>,
     #[serde(default)]
     pub is_container: bool,
+    /// The fields a person chose, including any they left empty on purpose.
+    #[serde(default)]
+    pub edited_fields: Vec<String>,
+}
+
+/// Where a draft would go if approved now.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum DraftLocationDto {
+    Chosen { id: i64, name: String },
+    Suggested(LocationSuggestionDto),
+    Unavailable,
+    None,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct LocatedDraftDto {
+    pub draft_id: i64,
+    #[serde(flatten)]
+    pub location: DraftLocationDto,
 }
 
 /// Changes to a draft. `None` leaves a field alone; a blank or `null` one is cleared on purpose.
@@ -124,10 +144,8 @@ pub enum DraftError {
 }
 
 impl DraftError {
-    pub fn message(self) -> String {
-        match self {
-            Self::AlreadyHandled(message) | Self::Other(message) => message,
-        }
+    fn other(error: impl std::fmt::Display) -> Self {
+        Self::Other(error.to_string())
     }
 }
 
@@ -725,21 +743,21 @@ pub async fn get_draft(
     token: Option<&str>,
 ) -> Result<DraftDto, DraftError> {
     let req = reqwest::Client::new().get(draft_url(base, tenant_id, id));
-    let resp = with_bearer(req, token)
-        .send()
-        .await
-        .map_err(|e| DraftError::Other(e.to_string()))?;
-    match resp.status() {
-        status if status.is_success() => {
-            let body: SuccessBody<DraftDto> = resp
-                .json()
-                .await
-                .map_err(|e| DraftError::Other(e.to_string()))?;
-            Ok(body.data)
-        }
-        StatusCode::NOT_FOUND => Err(DraftError::AlreadyHandled(map_api_error(resp).await)),
-        _ => Err(DraftError::Other(map_api_error(resp).await)),
-    }
+    let resp = send_about_draft(req, token).await?;
+    let body: SuccessBody<DraftDto> = resp.json().await.map_err(DraftError::other)?;
+    Ok(body.data)
+}
+
+/// Where each draft in the inbox would go if approved now.
+pub async fn locate_drafts(
+    base: &str,
+    tenant_id: i64,
+    token: Option<&str>,
+) -> Result<Vec<LocatedDraftDto>, String> {
+    let url = format!("{}/locations", tenant_drafts_url(base, tenant_id));
+    let resp = send(reqwest::Client::new().get(url), token).await?;
+    let body: SuccessBody<Vec<LocatedDraftDto>> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
 }
 
 /// Uploads a photo, which becomes a draft in the inbox.
@@ -773,27 +791,42 @@ pub async fn edit_draft(
     let req = reqwest::Client::new()
         .patch(draft_url(base, tenant_id, id))
         .json(changes);
+    send_about_draft(req, token).await.map(|_| ())
+}
+
+async fn send_about_draft(
+    req: RequestBuilder,
+    token: Option<&str>,
+) -> Result<reqwest::Response, DraftError> {
     let resp = with_bearer(req, token)
         .send()
         .await
-        .map_err(|e| DraftError::Other(e.to_string()))?;
+        .map_err(DraftError::other)?;
     match resp.status() {
-        status if status.is_success() => Ok(()),
+        status if status.is_success() => Ok(resp),
         StatusCode::NOT_FOUND => Err(DraftError::AlreadyHandled(map_api_error(resp).await)),
         _ => Err(DraftError::Other(map_api_error(resp).await)),
     }
 }
 
-/// Turns the draft into an asset.
+#[derive(Debug, Serialize)]
+struct ApproveDraftRequest {
+    location_id: Option<i64>,
+}
+
+/// Turns the draft into an asset in the given location, whatever the draft's own is.
 pub async fn approve_draft(
     base: &str,
     tenant_id: i64,
     id: i64,
+    location_id: Option<i64>,
     token: Option<&str>,
-) -> Result<AssetDto, String> {
-    let url = format!("{}/approve", draft_url(base, tenant_id, id));
-    let resp = send(reqwest::Client::new().post(url), token).await?;
-    let body: SuccessBody<AssetDto> = resp.json().await.map_err(|e| e.to_string())?;
+) -> Result<AssetDto, DraftError> {
+    let req = reqwest::Client::new()
+        .post(format!("{}/approve", draft_url(base, tenant_id, id)))
+        .json(&ApproveDraftRequest { location_id });
+    let resp = send_about_draft(req, token).await?;
+    let body: SuccessBody<AssetDto> = resp.json().await.map_err(DraftError::other)?;
     Ok(body.data)
 }
 
@@ -802,9 +835,9 @@ pub async fn discard_draft(
     tenant_id: i64,
     id: i64,
     token: Option<&str>,
-) -> Result<(), String> {
+) -> Result<(), DraftError> {
     let req = reqwest::Client::new().delete(draft_url(base, tenant_id, id));
-    send(req, token).await.map(|_| ())
+    send_about_draft(req, token).await.map(|_| ())
 }
 
 pub async fn fetch_photo(url: &str, token: Option<&str>) -> Result<Photo, String> {

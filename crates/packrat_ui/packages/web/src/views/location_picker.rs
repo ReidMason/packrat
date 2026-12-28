@@ -56,7 +56,7 @@ pub fn LocationPicker(
     let api_base = use_context::<Signal<String>>();
     let auth_token = use_context::<Signal<Option<String>>>();
 
-    let containers = use_resource(move || async move {
+    let mut containers = use_resource(move || async move {
         refresh();
         let own_id = asset_id();
         let mut assets =
@@ -118,6 +118,14 @@ pub fn LocationPicker(
             .collect(),
         _ => Vec::new(),
     };
+    let unavailable = match (choice(), containers()) {
+        (LocationChoice::Picked(Some(id)), Some(Ok(list))) => {
+            let listed =
+                list.iter().any(|row| row.id == id) || unlisted.iter().any(|row| row.id == id);
+            (!listed).then_some(id)
+        }
+        _ => None,
+    };
 
     rsx! {
         div {
@@ -144,7 +152,16 @@ pub fn LocationPicker(
                                             class: "w-full rounded-lg border border-ui-bg-dim bg-ui-bg-dim/50 px-3 py-2 text-left hover:border-ui-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-ui-secondary aria-pressed:border-ui-primary disabled:opacity-50",
                                             aria_pressed: selected == Some(suggestion.id),
                                             disabled: disabled(),
-                                            onclick: move |_| on_change.call(LocationChoice::Picked(Some(suggestion.id))),
+                                            onclick: move |_| {
+                                                let listed = matches!(
+                                                    &*containers.peek(),
+                                                    Some(Ok(list)) if list.iter().any(|row| row.id == suggestion.id)
+                                                );
+                                                if !listed {
+                                                    containers.restart();
+                                                }
+                                                on_change.call(LocationChoice::Picked(Some(suggestion.id)));
+                                            },
                                             span {
                                                 class: "flex items-center gap-2 font-medium text-ui-text",
                                                 span { class: "min-w-0 break-words", "{suggestion.name}" }
@@ -183,6 +200,14 @@ pub fn LocationPicker(
                         disabled: disabled(),
                         onchange: move |e| on_change.call(LocationChoice::Picked(e.value().parse().ok())),
                         option { value: "", selected: selected.is_none(), "— None (top level) —" }
+                        if let Some(id) = unavailable {
+                            option {
+                                value: "{id}",
+                                disabled: true,
+                                selected: true,
+                                "— No longer available —"
+                            }
+                        }
                         for row in list.iter() {
                             option {
                                 key: "{row.id}",
@@ -198,6 +223,11 @@ pub fn LocationPicker(
                                 selected: selected == Some(row.id),
                                 "{row.name}"
                             }
+                        }
+                    }
+                    if unavailable.is_some() {
+                        p { class: "text-ui-error",
+                            "The chosen location was removed or is no longer a container. Choose another."
                         }
                     }
                     if list.is_empty() {
