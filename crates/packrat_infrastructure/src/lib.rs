@@ -21,7 +21,7 @@ pub use postgres::{
     PostgresAssetCommand, PostgresAssetQuery, connect_pool, ping_database, run_migrations,
 };
 pub use postgres_authorization::PostgresAuthorizationQuery;
-pub use postgres_drafts::PostgresDrafts;
+pub use postgres_drafts::PostgresInbox;
 pub use postgres_tags::PostgresTags;
 pub use postgres_tenant::{PostgresTenantCommand, PostgresTenantQuery};
 pub use postgres_user::{PostgresUserCommand, PostgresUserQuery};

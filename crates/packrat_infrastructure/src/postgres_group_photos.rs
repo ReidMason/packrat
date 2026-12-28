@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use jiff_sqlx::Timestamp;
 use packrat_application::{
-    DraftCommandError, DraftQueryError, GroupPhotoCommandPort, GroupPhotoQueryPort,
-    GroupPhotoWithAuthor, QueueOutcome, SplitPhoto,
+    GroupPhotoCommandPort, GroupPhotoQueryPort, GroupPhotoWithAuthor, InboxCommandError,
+    InboxQueryError, QueueOutcome, SplitPhoto,
 };
 use packrat_domain::asset::AssetId;
 use packrat_domain::draft::{DraftDetails, DraftState, ModelProblem};
@@ -14,7 +14,7 @@ use sqlx::{PgConnection, PgExecutor};
 
 use crate::postgres::lock_parent;
 use crate::postgres_drafts::{
-    PostgresDrafts, delete_unused_photo, draft_query_error, insert_draft, insert_photo,
+    PostgresInbox, delete_unused_photo, draft_query_error, insert_draft, insert_photo,
     persist_error, release_claim,
 };
 use crate::timestamp::from_db;
@@ -83,19 +83,19 @@ async fn fetch_group_photo(
 pub(crate) async fn find_group_photo(
     conn: &mut PgConnection,
     id: GroupPhotoId,
-) -> Result<Option<GroupPhoto>, DraftCommandError> {
+) -> Result<Option<GroupPhoto>, InboxCommandError> {
     let row = fetch_group_photo(conn, None, id)
         .await
         .map_err(persist_error)?;
     row.map(|row| GroupPhotoWithAuthor::try_from(row).map(|found| found.group_photo))
         .transpose()
-        .map_err(DraftCommandError::Persist)
+        .map_err(InboxCommandError::Persist)
 }
 
 pub(crate) async fn start_group_photo(
     conn: &mut PgConnection,
     id: GroupPhotoId,
-) -> Result<Option<GroupPhoto>, DraftCommandError> {
+) -> Result<Option<GroupPhoto>, InboxCommandError> {
     sqlx::query!(
         "UPDATE group_photos SET state = 'processing', attempts = attempts + 1 WHERE id = $1",
         i64::from(id),
@@ -111,7 +111,7 @@ async fn lock_group_photo(
     conn: &mut PgConnection,
     tenant_id: TenantId,
     id: GroupPhotoId,
-) -> Result<PhotoId, DraftCommandError> {
+) -> Result<PhotoId, InboxCommandError> {
     let photo_id = sqlx::query_scalar!(
         "SELECT p.id FROM photos p
          INNER JOIN group_photos g ON g.photo_id = p.id
@@ -123,7 +123,7 @@ async fn lock_group_photo(
     .fetch_optional(&mut *conn)
     .await
     .map_err(persist_error)?
-    .ok_or(DraftCommandError::NotFound)?;
+    .ok_or(InboxCommandError::NotFound)?;
     sqlx::query!(
         "SELECT id FROM group_photos WHERE id = $1 FOR UPDATE",
         i64::from(id),
@@ -131,14 +131,14 @@ async fn lock_group_photo(
     .fetch_optional(conn)
     .await
     .map_err(persist_error)?
-    .ok_or(DraftCommandError::NotFound)?;
+    .ok_or(InboxCommandError::NotFound)?;
     Ok(photo_id.into())
 }
 
 async fn delete_group_photo(
     conn: &mut PgConnection,
     id: GroupPhotoId,
-) -> Result<(), DraftCommandError> {
+) -> Result<(), InboxCommandError> {
     sqlx::query!("DELETE FROM group_photos WHERE id = $1", i64::from(id))
         .execute(conn)
         .await
@@ -150,7 +150,7 @@ async fn replace_with_drafts(
     conn: &mut PgConnection,
     group_photo: &GroupPhoto,
     split: SplitPhoto,
-) -> Result<(), DraftCommandError> {
+) -> Result<(), InboxCommandError> {
     let (photos, state) = match split {
         SplitPhoto::Whole(state) => (vec![group_photo.photo_id], state),
         SplitPhoto::Things(things) => {
@@ -177,21 +177,21 @@ async fn replace_with_drafts(
     delete_unused_photo(conn, group_photo.photo_id).await
 }
 
-impl PostgresDrafts {
+impl PostgresInbox {
     pub(crate) async fn finish_group_photo(
         &self,
         token: i64,
         group_photo: &GroupPhoto,
         outcome: QueueOutcome,
-    ) -> Result<(), DraftCommandError> {
+    ) -> Result<(), InboxCommandError> {
         if let QueueOutcome::DraftReady(_) = outcome {
-            return Err(DraftCommandError::Persist(
+            return Err(InboxCommandError::Persist(
                 "a group photo can't be reviewed".into(),
             ));
         }
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         let found = match lock_group_photo(&mut tx, group_photo.tenant_id, group_photo.id).await {
-            Err(DraftCommandError::NotFound) => false,
+            Err(InboxCommandError::NotFound) => false,
             found => found.map(|_| true)?,
         };
         if !release_claim(&mut tx, token).await? {
@@ -227,14 +227,14 @@ impl PostgresDrafts {
 }
 
 #[async_trait]
-impl GroupPhotoCommandPort for PostgresDrafts {
+impl GroupPhotoCommandPort for PostgresInbox {
     async fn add_group_photo(
         &self,
         tenant_id: TenantId,
         added_by: UserId,
         photo: Photo,
         location: Option<AssetId>,
-    ) -> Result<GroupPhotoWithAuthor, DraftCommandError> {
+    ) -> Result<GroupPhotoWithAuthor, InboxCommandError> {
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         if let Some(location) = location {
             lock_parent(&mut tx, i64::from(tenant_id), i64::from(location)).await?;
@@ -261,14 +261,14 @@ impl GroupPhotoCommandPort for PostgresDrafts {
         .await
         .map_err(persist_error)?;
         tx.commit().await.map_err(persist_error)?;
-        row.try_into().map_err(DraftCommandError::Persist)
+        row.try_into().map_err(InboxCommandError::Persist)
     }
 
     async fn retry_group_photo(
         &self,
         tenant_id: TenantId,
         id: GroupPhotoId,
-    ) -> Result<(), DraftCommandError> {
+    ) -> Result<(), InboxCommandError> {
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         lock_group_photo(&mut tx, tenant_id, id).await?;
         sqlx::query!(
@@ -287,7 +287,7 @@ impl GroupPhotoCommandPort for PostgresDrafts {
         &self,
         tenant_id: TenantId,
         id: GroupPhotoId,
-    ) -> Result<(), DraftCommandError> {
+    ) -> Result<(), InboxCommandError> {
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         let photo_id = lock_group_photo(&mut tx, tenant_id, id).await?;
         delete_group_photo(&mut tx, id).await?;
@@ -297,11 +297,11 @@ impl GroupPhotoCommandPort for PostgresDrafts {
 }
 
 #[async_trait]
-impl GroupPhotoQueryPort for PostgresDrafts {
+impl GroupPhotoQueryPort for PostgresInbox {
     async fn list_group_photos(
         &self,
         tenant_id: TenantId,
-    ) -> Result<Vec<GroupPhotoWithAuthor>, DraftQueryError> {
+    ) -> Result<Vec<GroupPhotoWithAuthor>, InboxQueryError> {
         let rows = sqlx::query_as!(
             GroupPhotoRow,
             r#"SELECT g.id, g.tenant_id, g.photo_id, g.added_by, g.location_id,
@@ -317,7 +317,7 @@ impl GroupPhotoQueryPort for PostgresDrafts {
         .await
         .map_err(draft_query_error)?;
         rows.into_iter()
-            .map(|row| row.try_into().map_err(DraftQueryError::Infrastructure))
+            .map(|row| row.try_into().map_err(InboxQueryError::Infrastructure))
             .collect()
     }
 
@@ -325,11 +325,11 @@ impl GroupPhotoQueryPort for PostgresDrafts {
         &self,
         tenant_id: TenantId,
         id: GroupPhotoId,
-    ) -> Result<Option<GroupPhotoWithAuthor>, DraftQueryError> {
+    ) -> Result<Option<GroupPhotoWithAuthor>, InboxQueryError> {
         let row = fetch_group_photo(&self.pool, Some(tenant_id), id)
             .await
             .map_err(draft_query_error)?;
-        row.map(|row| row.try_into().map_err(DraftQueryError::Infrastructure))
+        row.map(|row| row.try_into().map_err(InboxQueryError::Infrastructure))
             .transpose()
     }
 }

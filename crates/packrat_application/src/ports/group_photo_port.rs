@@ -6,7 +6,7 @@ use packrat_domain::tenant::TenantId;
 use packrat_domain::user::UserId;
 
 use crate::GroupPhotoWithAuthor;
-use crate::ports::{DraftCommandError, DraftQueryError};
+use crate::ports::{InboxCommandError, InboxQueryError};
 
 #[async_trait]
 pub trait GroupPhotoCommandPort: Send + Sync {
@@ -17,21 +17,21 @@ pub trait GroupPhotoCommandPort: Send + Sync {
         added_by: UserId,
         photo: Photo,
         location: Option<AssetId>,
-    ) -> Result<GroupPhotoWithAuthor, DraftCommandError>;
+    ) -> Result<GroupPhotoWithAuthor, InboxCommandError>;
 
     /// Puts a failed group photo back in the queue with all its attempts. Any other is left alone.
     async fn retry_group_photo(
         &self,
         tenant_id: TenantId,
         id: GroupPhotoId,
-    ) -> Result<(), DraftCommandError>;
+    ) -> Result<(), InboxCommandError>;
 
     /// Permanently deletes the group photo and its photo.
     async fn discard_group_photo(
         &self,
         tenant_id: TenantId,
         id: GroupPhotoId,
-    ) -> Result<(), DraftCommandError>;
+    ) -> Result<(), InboxCommandError>;
 }
 
 #[async_trait]
@@ -40,11 +40,11 @@ pub trait GroupPhotoQueryPort: Send + Sync {
     async fn list_group_photos(
         &self,
         tenant_id: TenantId,
-    ) -> Result<Vec<GroupPhotoWithAuthor>, DraftQueryError>;
+    ) -> Result<Vec<GroupPhotoWithAuthor>, InboxQueryError>;
 
     async fn get_group_photo(
         &self,
         tenant_id: TenantId,
         id: GroupPhotoId,
-    ) -> Result<Option<GroupPhotoWithAuthor>, DraftQueryError>;
+    ) -> Result<Option<GroupPhotoWithAuthor>, InboxQueryError>;
 }

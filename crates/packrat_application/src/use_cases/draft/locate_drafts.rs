@@ -4,7 +4,7 @@ use packrat_domain::tenant::TenantId;
 
 use crate::AssetWithTags;
 use crate::location_ranking::{AssetProfile, LocationSuggestion, NewAssetRanking};
-use crate::ports::{AssetQueryError, AssetQueryPort, DraftQueryError, DraftQueryPort};
+use crate::ports::{AssetQueryError, AssetQueryPort, DraftQueryPort, InboxQueryError};
 
 /// Where a draft would go if approved now.
 #[derive(Debug, PartialEq, Clone)]
@@ -23,7 +23,7 @@ pub enum DraftLocation {
 
 #[derive(Debug)]
 pub enum LocateDraftsError {
-    Drafts(DraftQueryError),
+    Drafts(InboxQueryError),
     Assets(AssetQueryError),
 }
 

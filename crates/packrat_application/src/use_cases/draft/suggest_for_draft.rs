@@ -1,15 +1,16 @@
 use packrat_domain::draft::{Draft, ModelProblem};
 
-use super::get_draft_photo::{self, GetDraftPhotoError};
+use super::get_draft_photo;
 use crate::ports::{
     DetailSuggestionPort, DraftQueryPort, PhotoQueryPort, SuggestedDetails, SuggestionSource,
     TagQueryPort,
 };
+use crate::use_cases::GetInboxPhotoError;
 use crate::use_cases::suggestion::suggest_details::{self, SuggestDetailsError};
 
 #[derive(Debug)]
 pub enum SuggestForDraftError {
-    Photo(GetDraftPhotoError),
+    Photo(GetInboxPhotoError),
     Suggest(SuggestDetailsError),
 }
 

@@ -3,7 +3,7 @@ use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use packrat_application::{
-    DraftCommandError, discard_group_photo, get_group_photo_picture, list_group_photos,
+    InboxCommandError, discard_group_photo, get_group_photo_picture, list_group_photos,
     retry_group_photo,
 };
 use packrat_domain::group_photo::GroupPhotoId;
@@ -22,9 +22,9 @@ fn not_found() -> ApiError {
     )
 }
 
-fn group_photo_error(err: DraftCommandError) -> ApiError {
+fn group_photo_error(err: InboxCommandError) -> ApiError {
     match err {
-        DraftCommandError::NotFound => not_found(),
+        InboxCommandError::NotFound => not_found(),
         err => command_error(err),
     }
 }

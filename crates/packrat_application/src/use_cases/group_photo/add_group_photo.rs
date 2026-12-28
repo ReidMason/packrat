@@ -3,7 +3,7 @@ use packrat_domain::photo::Photo;
 use packrat_domain::tenant::TenantId;
 use packrat_domain::user::UserId;
 
-use crate::ports::{DraftCommandError, DraftCommandPort, GroupPhotoCommandPort};
+use crate::ports::{DraftCommandPort, GroupPhotoCommandPort, InboxCommandError};
 use crate::use_cases::draft::add_draft;
 use crate::{DraftWithAuthor, GroupPhotoWithAuthor};
 
@@ -22,7 +22,7 @@ pub async fn execute(
     photo: Photo,
     location: Option<AssetId>,
     has_model: bool,
-) -> Result<AddedPhoto, DraftCommandError> {
+) -> Result<AddedPhoto, InboxCommandError> {
     if has_model {
         group_photos
             .add_group_photo(tenant_id, added_by, photo, location)

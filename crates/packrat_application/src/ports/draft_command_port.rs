@@ -5,56 +5,8 @@ use packrat_domain::photo::Photo;
 use packrat_domain::tenant::TenantId;
 use packrat_domain::user::UserId;
 
-use crate::ports::AssetCommandError;
+use crate::ports::InboxCommandError;
 use crate::{AssetWithTags, DraftWithAuthor};
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum DraftCommandError {
-    NotFound,
-    NameMissing,
-    ChangedMeanwhile,
-    LocationNotFound,
-    LocationNotAContainer,
-    Persist(String),
-}
-
-impl std::fmt::Display for DraftCommandError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotFound => {
-                write!(f, "draft not found; someone may have already handled it")
-            }
-            Self::NameMissing => {
-                write!(f, "a draft needs a name before it can be approved")
-            }
-            Self::ChangedMeanwhile => write!(
-                f,
-                "this draft changed since you last saw it; check it and approve it again"
-            ),
-            Self::LocationNotFound => {
-                write!(f, "location not found; choose another container")
-            }
-            Self::LocationNotAContainer => {
-                write!(f, "that location is not a container; choose another")
-            }
-            Self::Persist(msg) => write!(f, "{msg}"),
-        }
-    }
-}
-
-impl std::error::Error for DraftCommandError {}
-
-impl From<AssetCommandError> for DraftCommandError {
-    fn from(err: AssetCommandError) -> Self {
-        match err {
-            AssetCommandError::ParentNotFound | AssetCommandError::ParentInAnotherTenant => {
-                Self::LocationNotFound
-            }
-            AssetCommandError::ParentNotAContainer => Self::LocationNotAContainer,
-            err => Self::Persist(err.to_string()),
-        }
-    }
-}
 
 /// What a person approves. The default is the draft as it is.
 #[derive(Debug, PartialEq, Eq, Copy, Clone, Default)]
@@ -75,7 +27,7 @@ pub trait DraftCommandPort: Send + Sync {
         photo: Photo,
         details: DraftDetails,
         state: DraftState,
-    ) -> Result<DraftWithAuthor, DraftCommandError>;
+    ) -> Result<DraftWithAuthor, InboxCommandError>;
 
     /// Applies the edits, and records which fields they changed, as one step. Returns the revision
     /// this made.
@@ -84,7 +36,7 @@ pub trait DraftCommandPort: Send + Sync {
         tenant_id: TenantId,
         id: DraftId,
         edits: DraftEdits,
-    ) -> Result<DraftRevision, DraftCommandError>;
+    ) -> Result<DraftRevision, InboxCommandError>;
 
     /// Replaces the draft with an asset that has its details, new tags and photo, or changes
     /// nothing. Only one approval of a draft can succeed.
@@ -93,16 +45,16 @@ pub trait DraftCommandPort: Send + Sync {
         tenant_id: TenantId,
         id: DraftId,
         approval: DraftApproval,
-    ) -> Result<AssetWithTags, DraftCommandError>;
+    ) -> Result<AssetWithTags, InboxCommandError>;
 
     /// Puts a failed draft back in the queue with all its attempts, and its details unchanged. Any
     /// other draft is left as it is.
-    async fn retry_draft(&self, tenant_id: TenantId, id: DraftId) -> Result<(), DraftCommandError>;
+    async fn retry_draft(&self, tenant_id: TenantId, id: DraftId) -> Result<(), InboxCommandError>;
 
     /// Permanently deletes the draft, and its photo once no other draft or asset uses it.
     async fn discard_draft(
         &self,
         tenant_id: TenantId,
         id: DraftId,
-    ) -> Result<(), DraftCommandError>;
+    ) -> Result<(), InboxCommandError>;
 }

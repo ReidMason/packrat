@@ -5,7 +5,7 @@ use packrat_domain::tag::TagName;
 use packrat_domain::tenant::TenantId;
 
 use crate::ports::{
-    DetailSuggestionError, DetailSuggestionPort, DraftQueryError, DraftQueryPort, SuggestedDetails,
+    DetailSuggestionError, DetailSuggestionPort, DraftQueryPort, InboxQueryError, SuggestedDetails,
     SuggestionSource, TagQueryError, TagQueryPort,
 };
 
@@ -16,7 +16,7 @@ const KEPT_FOR_DRAFT_TAGS: usize = 50;
 #[derive(Debug)]
 pub enum SuggestDetailsError {
     Tags(TagQueryError),
-    Drafts(DraftQueryError),
+    Drafts(InboxQueryError),
     Model(DetailSuggestionError),
 }
 

@@ -836,15 +836,15 @@ impl DraftCommandPort for InMemory {
         photo: Photo,
         details: DraftDetails,
         state: DraftState,
-    ) -> Result<DraftWithAuthor, DraftCommandError> {
-        self.check(DraftCommandError::Persist)?;
+    ) -> Result<DraftWithAuthor, InboxCommandError> {
+        self.check(InboxCommandError::Persist)?;
         if let Some(location) = details.location {
             check_parent(&self.assets.lock().unwrap(), tenant_id, location)?;
         }
         let photo_id = self.insert_photo(tenant_id, photo);
         let draft = self.insert_draft(tenant_id, added_by, photo_id, details, state);
         self.with_author(draft)
-            .ok_or_else(|| DraftCommandError::Persist("unknown user".into()))
+            .ok_or_else(|| InboxCommandError::Persist("unknown user".into()))
     }
 
     async fn edit_draft(
@@ -852,13 +852,13 @@ impl DraftCommandPort for InMemory {
         tenant_id: TenantId,
         id: DraftId,
         edits: DraftEdits,
-    ) -> Result<DraftRevision, DraftCommandError> {
-        self.check(DraftCommandError::Persist)?;
+    ) -> Result<DraftRevision, InboxCommandError> {
+        self.check(InboxCommandError::Persist)?;
         let mut drafts = self.drafts.lock().unwrap();
         let draft = drafts
             .iter_mut()
             .find(|d| d.id == id && d.tenant_id == tenant_id)
-            .ok_or(DraftCommandError::NotFound)?;
+            .ok_or(InboxCommandError::NotFound)?;
         if let Some(Some(location)) = edits.location {
             check_parent(&self.assets.lock().unwrap(), tenant_id, location)?;
         }
@@ -872,16 +872,16 @@ impl DraftCommandPort for InMemory {
         tenant_id: TenantId,
         id: DraftId,
         approval: DraftApproval,
-    ) -> Result<AssetWithTags, DraftCommandError> {
-        self.check(DraftCommandError::Persist)?;
+    ) -> Result<AssetWithTags, InboxCommandError> {
+        self.check(InboxCommandError::Persist)?;
         let mut drafts = self.drafts.lock().unwrap();
         let index = drafts
             .iter()
             .position(|d| d.id == id && d.tenant_id == tenant_id)
-            .ok_or(DraftCommandError::NotFound)?;
+            .ok_or(InboxCommandError::NotFound)?;
         let mut draft = drafts[index].clone();
         if approval.revision.is_some_and(|seen| seen != draft.revision) {
-            return Err(DraftCommandError::ChangedMeanwhile);
+            return Err(InboxCommandError::ChangedMeanwhile);
         }
         if let Some(location) = approval.location {
             draft.details.location = location;
@@ -889,19 +889,19 @@ impl DraftCommandPort for InMemory {
         let new_asset = draft
             .details
             .into_new_asset()
-            .ok_or(DraftCommandError::NameMissing)?;
+            .ok_or(InboxCommandError::NameMissing)?;
         let approved = self.insert_asset(tenant_id, new_asset, Some(draft.photo_id))?;
         drafts.remove(index);
         Ok(approved)
     }
 
-    async fn retry_draft(&self, tenant_id: TenantId, id: DraftId) -> Result<(), DraftCommandError> {
-        self.check(DraftCommandError::Persist)?;
+    async fn retry_draft(&self, tenant_id: TenantId, id: DraftId) -> Result<(), InboxCommandError> {
+        self.check(InboxCommandError::Persist)?;
         let mut drafts = self.drafts.lock().unwrap();
         let draft = drafts
             .iter_mut()
             .find(|d| d.tenant_id == tenant_id && d.id == id)
-            .ok_or(DraftCommandError::NotFound)?;
+            .ok_or(InboxCommandError::NotFound)?;
         self.requeue_if_failed(draft);
         Ok(())
     }
@@ -910,13 +910,13 @@ impl DraftCommandPort for InMemory {
         &self,
         tenant_id: TenantId,
         id: DraftId,
-    ) -> Result<(), DraftCommandError> {
-        self.check(DraftCommandError::Persist)?;
+    ) -> Result<(), InboxCommandError> {
+        self.check(InboxCommandError::Persist)?;
         let mut drafts = self.drafts.lock().unwrap();
         let index = drafts
             .iter()
             .position(|d| d.id == id && d.tenant_id == tenant_id)
-            .ok_or(DraftCommandError::NotFound)?;
+            .ok_or(InboxCommandError::NotFound)?;
         let photo_id = drafts.remove(index).photo_id;
         let assets = self.assets.lock().unwrap();
         let in_use = drafts.iter().any(|d| d.photo_id == photo_id)
@@ -936,8 +936,8 @@ impl GroupPhotoCommandPort for InMemory {
         added_by: UserId,
         photo: Photo,
         location: Option<AssetId>,
-    ) -> Result<GroupPhotoWithAuthor, DraftCommandError> {
-        self.check(DraftCommandError::Persist)?;
+    ) -> Result<GroupPhotoWithAuthor, InboxCommandError> {
+        self.check(InboxCommandError::Persist)?;
         if let Some(location) = location {
             check_parent(&self.assets.lock().unwrap(), tenant_id, location)?;
         }
@@ -957,20 +957,20 @@ impl GroupPhotoCommandPort for InMemory {
         due.insert(group_photo_key(group_photo.id), Instant::now());
         self.group_photos.lock().unwrap().push(group_photo.clone());
         self.group_photo_with_author(group_photo)
-            .ok_or_else(|| DraftCommandError::Persist("unknown user".into()))
+            .ok_or_else(|| InboxCommandError::Persist("unknown user".into()))
     }
 
     async fn retry_group_photo(
         &self,
         tenant_id: TenantId,
         id: GroupPhotoId,
-    ) -> Result<(), DraftCommandError> {
-        self.check(DraftCommandError::Persist)?;
+    ) -> Result<(), InboxCommandError> {
+        self.check(InboxCommandError::Persist)?;
         let mut group_photos = self.group_photos.lock().unwrap();
         let group_photo = group_photos
             .iter_mut()
             .find(|g| g.id == id && g.tenant_id == tenant_id)
-            .ok_or(DraftCommandError::NotFound)?;
+            .ok_or(InboxCommandError::NotFound)?;
         self.requeue_group_photo_if_failed(group_photo);
         Ok(())
     }
@@ -979,13 +979,13 @@ impl GroupPhotoCommandPort for InMemory {
         &self,
         tenant_id: TenantId,
         id: GroupPhotoId,
-    ) -> Result<(), DraftCommandError> {
-        self.check(DraftCommandError::Persist)?;
+    ) -> Result<(), InboxCommandError> {
+        self.check(InboxCommandError::Persist)?;
         let mut group_photos = self.group_photos.lock().unwrap();
         let index = group_photos
             .iter()
             .position(|g| g.id == id && g.tenant_id == tenant_id)
-            .ok_or(DraftCommandError::NotFound)?;
+            .ok_or(InboxCommandError::NotFound)?;
         let photo_id = group_photos.remove(index).photo_id;
         self.photos.lock().unwrap().retain(|p| p.0 != photo_id);
         Ok(())
@@ -997,8 +997,8 @@ impl GroupPhotoQueryPort for InMemory {
     async fn list_group_photos(
         &self,
         tenant_id: TenantId,
-    ) -> Result<Vec<GroupPhotoWithAuthor>, DraftQueryError> {
-        self.check(DraftQueryError::Infrastructure)?;
+    ) -> Result<Vec<GroupPhotoWithAuthor>, InboxQueryError> {
+        self.check(InboxQueryError::Infrastructure)?;
         let group_photos = self.group_photos.lock().unwrap();
         Ok(group_photos
             .iter()
@@ -1011,7 +1011,7 @@ impl GroupPhotoQueryPort for InMemory {
         &self,
         tenant_id: TenantId,
         id: GroupPhotoId,
-    ) -> Result<Option<GroupPhotoWithAuthor>, DraftQueryError> {
+    ) -> Result<Option<GroupPhotoWithAuthor>, InboxQueryError> {
         let mut found = self.list_group_photos(tenant_id).await?;
         found.retain(|found| found.group_photo.id == id);
         Ok(found.pop())
@@ -1020,8 +1020,8 @@ impl GroupPhotoQueryPort for InMemory {
 
 #[async_trait]
 impl QueuePort for InMemory {
-    async fn claim_next(&self) -> Result<Option<QueueClaim>, DraftCommandError> {
-        self.check(DraftCommandError::Persist)?;
+    async fn claim_next(&self) -> Result<Option<QueueClaim>, InboxCommandError> {
+        self.check(InboxCommandError::Persist)?;
         let mut claim = self.claim.lock().unwrap();
         if claim.is_some() {
             return Ok(None);
@@ -1064,8 +1064,8 @@ impl QueuePort for InMemory {
         Ok(Some(QueueClaim { entry, token }))
     }
 
-    async fn renew_claim(&self, claim: &QueueClaim) -> Result<bool, DraftCommandError> {
-        self.check(DraftCommandError::Persist)?;
+    async fn renew_claim(&self, claim: &QueueClaim) -> Result<bool, InboxCommandError> {
+        self.check(InboxCommandError::Persist)?;
         let mut stored = self.claim.lock().unwrap();
         let held = stored.as_mut().filter(|held| held.token == claim.token);
         Ok(held.map(|held| held.renewed = Instant::now()).is_some())
@@ -1074,8 +1074,8 @@ impl QueuePort for InMemory {
     async fn take_over_claim(
         &self,
         silence: Duration,
-    ) -> Result<Option<QueueClaim>, DraftCommandError> {
-        self.check(DraftCommandError::Persist)?;
+    ) -> Result<Option<QueueClaim>, InboxCommandError> {
+        self.check(InboxCommandError::Persist)?;
         let mut stored = self.claim.lock().unwrap();
         let Some(held) = stored.as_mut().filter(|c| c.renewed.elapsed() >= silence) else {
             return Ok(None);
@@ -1106,12 +1106,12 @@ impl QueuePort for InMemory {
         &self,
         claim: &QueueClaim,
         outcome: QueueOutcome,
-    ) -> Result<(), DraftCommandError> {
-        self.check(DraftCommandError::Persist)?;
+    ) -> Result<(), InboxCommandError> {
+        self.check(InboxCommandError::Persist)?;
         if matches!(outcome, QueueOutcome::DraftReady(Some(_)))
             && self.refuse_results.load(Ordering::Relaxed)
         {
-            return Err(DraftCommandError::Persist("invalid byte sequence".into()));
+            return Err(InboxCommandError::Persist("invalid byte sequence".into()));
         }
         let mut stored = self.claim.lock().unwrap();
         if stored.as_ref().map(|held| held.token) != Some(claim.token) {
@@ -1152,8 +1152,8 @@ impl QueuePort for InMemory {
         Ok(())
     }
 
-    async fn retry_failed(&self, tenant_id: TenantId) -> Result<(), DraftCommandError> {
-        self.check(DraftCommandError::Persist)?;
+    async fn retry_failed(&self, tenant_id: TenantId) -> Result<(), InboxCommandError> {
+        self.check(InboxCommandError::Persist)?;
         let mut drafts = self.drafts.lock().unwrap();
         for draft in drafts.iter_mut().filter(|d| d.tenant_id == tenant_id) {
             self.requeue_if_failed(draft);
@@ -1171,8 +1171,8 @@ impl DraftQueryPort for InMemory {
     async fn list_drafts(
         &self,
         tenant_id: TenantId,
-    ) -> Result<Vec<DraftWithAuthor>, DraftQueryError> {
-        self.check(DraftQueryError::Infrastructure)?;
+    ) -> Result<Vec<DraftWithAuthor>, InboxQueryError> {
+        self.check(InboxQueryError::Infrastructure)?;
         let drafts = self.drafts.lock().unwrap();
         Ok(drafts
             .iter()
@@ -1185,8 +1185,8 @@ impl DraftQueryPort for InMemory {
         &self,
         tenant_id: TenantId,
         id: DraftId,
-    ) -> Result<Option<DraftWithAuthor>, DraftQueryError> {
-        self.check(DraftQueryError::Infrastructure)?;
+    ) -> Result<Option<DraftWithAuthor>, InboxQueryError> {
+        self.check(InboxQueryError::Infrastructure)?;
         let drafts = self.drafts.lock().unwrap();
         let draft = drafts
             .iter()

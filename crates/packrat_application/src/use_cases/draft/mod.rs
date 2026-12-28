@@ -14,7 +14,7 @@ pub use approve_draft::execute as approve_draft;
 pub use discard_draft::execute as discard_draft;
 pub use edit_draft::execute as edit_draft;
 pub use get_draft::execute as get_draft;
-pub use get_draft_photo::{GetDraftPhotoError, execute as get_draft_photo};
+pub use get_draft_photo::execute as get_draft_photo;
 pub use list_drafts::execute as list_drafts;
 pub use locate_drafts::{DraftLocation, LocateDraftsError, execute as locate_drafts};
 pub use retry_draft::execute as retry_draft;

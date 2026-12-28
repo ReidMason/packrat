@@ -5,7 +5,7 @@ use axum::extract::{Extension, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use packrat_application::{
-    DraftApproval, DraftCommandError, add_draft, add_group_photo, approve_draft, discard_draft,
+    DraftApproval, InboxCommandError, add_draft, add_group_photo, approve_draft, discard_draft,
     edit_draft, get_draft, get_draft_photo, list_drafts, locate_drafts, retry_draft, retry_failed,
 };
 use packrat_domain::PermissionSlug;
@@ -39,20 +39,20 @@ fn body_error(err: BytesRejection) -> ApiError {
     }
 }
 
-pub(super) fn command_error(err: DraftCommandError) -> ApiError {
+pub(super) fn command_error(err: InboxCommandError) -> ApiError {
     let status = match err {
-        DraftCommandError::NotFound => StatusCode::NOT_FOUND,
-        DraftCommandError::LocationNotFound => StatusCode::BAD_REQUEST,
-        DraftCommandError::NameMissing
-        | DraftCommandError::ChangedMeanwhile
-        | DraftCommandError::LocationNotAContainer => StatusCode::CONFLICT,
-        DraftCommandError::Persist(_) => return internal_error(err),
+        InboxCommandError::NotFound => StatusCode::NOT_FOUND,
+        InboxCommandError::LocationNotFound => StatusCode::BAD_REQUEST,
+        InboxCommandError::NameMissing
+        | InboxCommandError::ChangedMeanwhile
+        | InboxCommandError::LocationNotAContainer => StatusCode::CONFLICT,
+        InboxCommandError::Persist(_) => return internal_error(err),
     };
     api_error(status, err.to_string())
 }
 
 fn draft_not_found() -> ApiError {
-    command_error(DraftCommandError::NotFound)
+    command_error(InboxCommandError::NotFound)
 }
 
 pub(super) async fn ensure_can_edit(

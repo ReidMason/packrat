@@ -8,10 +8,9 @@ use packrat_api::{
 use packrat_application::DetailSuggestionPort;
 use packrat_infrastructure::{
     BlockingPasswordHasher, BlockingPhotoEditor, ChatApiModel, PostgresAssetCommand,
-    PostgresAssetQuery, PostgresAuthorizationQuery, PostgresDrafts, PostgresReadiness,
-    PostgresTags, PostgresTenantCommand, PostgresTenantQuery, PostgresUserCommand,
-    PostgresUserQuery, PostgresUserSessionCommand, PostgresUserSessionQuery, connect_pool,
-    run_migrations,
+    PostgresAssetQuery, PostgresAuthorizationQuery, PostgresInbox, PostgresReadiness, PostgresTags,
+    PostgresTenantCommand, PostgresTenantQuery, PostgresUserCommand, PostgresUserQuery,
+    PostgresUserSessionCommand, PostgresUserSessionQuery, connect_pool, run_migrations,
 };
 
 /// Must stay below Docker's default 10-second stop timeout.
@@ -97,7 +96,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let static_ui = static_ui_dir();
 
     let tags = Arc::new(PostgresTags::new(pool.clone()));
-    let drafts = Arc::new(PostgresDrafts::new(pool.clone()));
+    let inbox = Arc::new(PostgresInbox::new(pool.clone()));
     let state = AppState {
         readiness: Arc::new(PostgresReadiness::new(pool.clone())),
         command: Arc::new(PostgresAssetCommand::new(pool.clone())),
@@ -111,12 +110,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         authorization: Arc::new(PostgresAuthorizationQuery::new(pool)),
         tag_command: tags.clone(),
         tag_query: tags,
-        draft_command: drafts.clone(),
-        draft_query: drafts.clone(),
-        group_photo_command: drafts.clone(),
-        group_photo_query: drafts.clone(),
-        queue: drafts.clone(),
-        photo_query: drafts,
+        draft_command: inbox.clone(),
+        draft_query: inbox.clone(),
+        group_photo_command: inbox.clone(),
+        group_photo_query: inbox.clone(),
+        queue: inbox.clone(),
+        photo_query: inbox,
         photo_editor: Arc::new(BlockingPhotoEditor),
         password_hasher: Arc::new(BlockingPasswordHasher::new(
             std::thread::available_parallelism().map_or(1, usize::from),

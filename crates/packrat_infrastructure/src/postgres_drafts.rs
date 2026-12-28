@@ -3,9 +3,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use jiff_sqlx::Timestamp;
 use packrat_application::{
-    AssetWithTags, DraftApproval, DraftCommandError, DraftCommandPort, DraftQueryError,
-    DraftQueryPort, DraftWithAuthor, EntryKind, PhotoQueryError, PhotoQueryPort, QueueClaim,
-    QueueEntry, QueueOutcome, QueuePort,
+    AssetWithTags, DraftApproval, DraftCommandPort, DraftQueryPort, DraftWithAuthor, EntryKind,
+    InboxCommandError, InboxQueryError, PhotoQueryError, PhotoQueryPort, QueueClaim, QueueEntry,
+    QueueOutcome, QueuePort,
 };
 use packrat_domain::asset::{AssetDescription, AssetId, AssetName};
 use packrat_domain::draft::{
@@ -21,12 +21,12 @@ use crate::postgres::{insert_asset, lock_parent};
 use crate::postgres_group_photos::{find_group_photo, start_group_photo};
 use crate::timestamp::from_db;
 
-pub(crate) fn persist_error(err: sqlx::Error) -> DraftCommandError {
-    DraftCommandError::Persist(err.to_string())
+pub(crate) fn persist_error(err: sqlx::Error) -> InboxCommandError {
+    InboxCommandError::Persist(err.to_string())
 }
 
-pub(crate) fn draft_query_error(err: sqlx::Error) -> DraftQueryError {
-    DraftQueryError::Infrastructure(err.to_string())
+pub(crate) fn draft_query_error(err: sqlx::Error) -> InboxQueryError {
+    InboxQueryError::Infrastructure(err.to_string())
 }
 
 fn photo_query_error(err: impl std::fmt::Display) -> PhotoQueryError {
@@ -128,7 +128,7 @@ async fn lock_photo(
     conn: &mut PgConnection,
     tenant_id: TenantId,
     id: DraftId,
-) -> Result<PhotoId, DraftCommandError> {
+) -> Result<PhotoId, InboxCommandError> {
     sqlx::query_scalar!(
         "SELECT p.id FROM photos p
          INNER JOIN drafts d ON d.photo_id = p.id
@@ -141,7 +141,7 @@ async fn lock_photo(
     .await
     .map_err(persist_error)?
     .map(PhotoId::from)
-    .ok_or(DraftCommandError::NotFound)
+    .ok_or(InboxCommandError::NotFound)
 }
 
 /// Locks a draft and returns it as it was once the lock was held.
@@ -149,7 +149,7 @@ async fn lock_draft(
     conn: &mut PgConnection,
     tenant_id: TenantId,
     id: DraftId,
-) -> Result<Draft, DraftCommandError> {
+) -> Result<Draft, InboxCommandError> {
     sqlx::query!(
         "SELECT id FROM drafts WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
         i64::from(tenant_id),
@@ -158,12 +158,12 @@ async fn lock_draft(
     .fetch_optional(&mut *conn)
     .await
     .map_err(persist_error)?
-    .ok_or(DraftCommandError::NotFound)?;
+    .ok_or(InboxCommandError::NotFound)?;
     let row = fetch_draft(conn, tenant_id, id)
         .await
         .map_err(persist_error)?
-        .ok_or(DraftCommandError::NotFound)?;
-    let found = DraftWithAuthor::try_from(row).map_err(DraftCommandError::Persist)?;
+        .ok_or(InboxCommandError::NotFound)?;
+    let found = DraftWithAuthor::try_from(row).map_err(InboxCommandError::Persist)?;
     Ok(found.draft)
 }
 
@@ -171,7 +171,7 @@ async fn store_details(
     conn: &mut PgConnection,
     id: DraftId,
     details: &DraftDetails,
-) -> Result<DraftRevision, DraftCommandError> {
+) -> Result<DraftRevision, InboxCommandError> {
     sqlx::query_scalar!(
         "UPDATE drafts
          SET name = $1, description = $2, tags = $3, is_container = $4, location_id = $5,
@@ -193,13 +193,13 @@ async fn store_details(
 }
 
 /// Deletes the draft, or fails if someone else already did.
-async fn delete_draft(conn: &mut PgConnection, id: DraftId) -> Result<(), DraftCommandError> {
+async fn delete_draft(conn: &mut PgConnection, id: DraftId) -> Result<(), InboxCommandError> {
     let deleted = sqlx::query!("DELETE FROM drafts WHERE id = $1", i64::from(id))
         .execute(conn)
         .await
         .map_err(persist_error)?;
     if deleted.rows_affected() == 0 {
-        return Err(DraftCommandError::NotFound);
+        return Err(InboxCommandError::NotFound);
     }
     Ok(())
 }
@@ -211,7 +211,7 @@ pub(crate) async fn insert_draft(
     photo_id: PhotoId,
     details: &DraftDetails,
     state: DraftState,
-) -> Result<DraftWithAuthor, DraftCommandError> {
+) -> Result<DraftWithAuthor, InboxCommandError> {
     let row = sqlx::query_as!(
         DraftRow,
         r#"WITH added AS (
@@ -240,14 +240,14 @@ pub(crate) async fn insert_draft(
     .fetch_one(conn)
     .await
     .map_err(persist_error)?;
-    row.try_into().map_err(DraftCommandError::Persist)
+    row.try_into().map_err(InboxCommandError::Persist)
 }
 
 pub(crate) async fn insert_photo(
     conn: &mut PgConnection,
     tenant_id: TenantId,
     photo: &Photo,
-) -> Result<PhotoId, DraftCommandError> {
+) -> Result<PhotoId, InboxCommandError> {
     sqlx::query_scalar!(
         "INSERT INTO photos (tenant_id, media_type, bytes) VALUES ($1, $2, $3) RETURNING id",
         i64::from(tenant_id),
@@ -264,7 +264,7 @@ pub(crate) async fn insert_photo(
 pub(crate) async fn delete_unused_photo(
     conn: &mut PgConnection,
     id: PhotoId,
-) -> Result<(), DraftCommandError> {
+) -> Result<(), InboxCommandError> {
     sqlx::query!(
         "DELETE FROM photos p
          WHERE p.id = $1
@@ -282,7 +282,7 @@ pub(crate) async fn delete_unused_photo(
 async fn start_draft(
     conn: &mut PgConnection,
     id: DraftId,
-) -> Result<Option<Draft>, DraftCommandError> {
+) -> Result<Option<Draft>, InboxCommandError> {
     sqlx::query!(
         "UPDATE drafts SET state = 'processing', attempts = attempts + 1 WHERE id = $1",
         i64::from(id),
@@ -297,7 +297,7 @@ async fn start_draft(
 async fn find_draft(
     conn: &mut PgConnection,
     id: DraftId,
-) -> Result<Option<Draft>, DraftCommandError> {
+) -> Result<Option<Draft>, InboxCommandError> {
     let tenant_id =
         sqlx::query_scalar!("SELECT tenant_id FROM drafts WHERE id = $1", i64::from(id))
             .fetch_optional(&mut *conn)
@@ -311,12 +311,12 @@ async fn find_draft(
         .map_err(persist_error)?;
     row.map(|row| DraftWithAuthor::try_from(row).map(|found| found.draft))
         .transpose()
-        .map_err(DraftCommandError::Persist)
+        .map_err(InboxCommandError::Persist)
 }
 
-fn parse_kind(kind: &str) -> Result<EntryKind, DraftCommandError> {
+fn parse_kind(kind: &str) -> Result<EntryKind, InboxCommandError> {
     EntryKind::parse(kind)
-        .ok_or_else(|| DraftCommandError::Persist(format!("unknown queue entry kind {kind}")))
+        .ok_or_else(|| InboxCommandError::Persist(format!("unknown queue entry kind {kind}")))
 }
 
 // `None` if another server holds the claim.
@@ -324,7 +324,7 @@ async fn hold_claim(
     conn: &mut PgConnection,
     kind: EntryKind,
     entry_id: i64,
-) -> Result<Option<i64>, DraftCommandError> {
+) -> Result<Option<i64>, InboxCommandError> {
     sqlx::query_scalar!(
         "INSERT INTO queue_claim (kind, entry_id) VALUES ($1, $2)
          ON CONFLICT DO NOTHING RETURNING token",
@@ -340,7 +340,7 @@ async fn hold_claim(
 pub(crate) async fn release_claim(
     conn: &mut PgConnection,
     token: i64,
-) -> Result<bool, DraftCommandError> {
+) -> Result<bool, InboxCommandError> {
     let released = sqlx::query!("DELETE FROM queue_claim WHERE token = $1", token)
         .execute(conn)
         .await
@@ -349,11 +349,11 @@ pub(crate) async fn release_claim(
 }
 
 /// Drafts, group photos, the photos they were started from, and the queue that processes them.
-pub struct PostgresDrafts {
+pub struct PostgresInbox {
     pub(crate) pool: PgPool,
 }
 
-impl PostgresDrafts {
+impl PostgresInbox {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
@@ -363,13 +363,13 @@ impl PostgresDrafts {
         token: i64,
         draft: &Draft,
         outcome: QueueOutcome,
-    ) -> Result<(), DraftCommandError> {
+    ) -> Result<(), InboxCommandError> {
         if let QueueOutcome::GroupPhotoSplit(_) = outcome {
-            return Err(DraftCommandError::Persist("a draft can't be split".into()));
+            return Err(InboxCommandError::Persist("a draft can't be split".into()));
         }
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         let found = match lock_draft(&mut tx, draft.tenant_id, draft.id).await {
-            Err(DraftCommandError::NotFound) => None,
+            Err(InboxCommandError::NotFound) => None,
             found => Some(found?),
         };
         if !release_claim(&mut tx, token).await? {
@@ -406,7 +406,7 @@ impl PostgresDrafts {
 }
 
 #[async_trait]
-impl DraftCommandPort for PostgresDrafts {
+impl DraftCommandPort for PostgresInbox {
     async fn add_draft(
         &self,
         tenant_id: TenantId,
@@ -414,7 +414,7 @@ impl DraftCommandPort for PostgresDrafts {
         photo: Photo,
         details: DraftDetails,
         state: DraftState,
-    ) -> Result<DraftWithAuthor, DraftCommandError> {
+    ) -> Result<DraftWithAuthor, InboxCommandError> {
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         if let Some(location) = details.location {
             lock_parent(&mut tx, i64::from(tenant_id), i64::from(location)).await?;
@@ -430,7 +430,7 @@ impl DraftCommandPort for PostgresDrafts {
         tenant_id: TenantId,
         id: DraftId,
         edits: DraftEdits,
-    ) -> Result<DraftRevision, DraftCommandError> {
+    ) -> Result<DraftRevision, InboxCommandError> {
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         let mut details = lock_draft(&mut tx, tenant_id, id).await?.details;
         if let Some(Some(location)) = edits.location {
@@ -447,7 +447,7 @@ impl DraftCommandPort for PostgresDrafts {
         tenant_id: TenantId,
         id: DraftId,
         approval: DraftApproval,
-    ) -> Result<AssetWithTags, DraftCommandError> {
+    ) -> Result<AssetWithTags, InboxCommandError> {
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         let photo_id = lock_photo(&mut tx, tenant_id, id).await?;
         let Draft {
@@ -456,21 +456,21 @@ impl DraftCommandPort for PostgresDrafts {
             ..
         } = lock_draft(&mut tx, tenant_id, id).await?;
         if approval.revision.is_some_and(|seen| seen != revision) {
-            return Err(DraftCommandError::ChangedMeanwhile);
+            return Err(InboxCommandError::ChangedMeanwhile);
         }
         if let Some(location) = approval.location {
             details.location = location;
         }
         let new_asset = details
             .into_new_asset()
-            .ok_or(DraftCommandError::NameMissing)?;
+            .ok_or(InboxCommandError::NameMissing)?;
         let approved = insert_asset(&mut tx, tenant_id, new_asset, Some(photo_id)).await?;
         delete_draft(&mut tx, id).await?;
         tx.commit().await.map_err(persist_error)?;
         Ok(approved)
     }
 
-    async fn retry_draft(&self, tenant_id: TenantId, id: DraftId) -> Result<(), DraftCommandError> {
+    async fn retry_draft(&self, tenant_id: TenantId, id: DraftId) -> Result<(), InboxCommandError> {
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         lock_draft(&mut tx, tenant_id, id).await?;
         sqlx::query!(
@@ -489,7 +489,7 @@ impl DraftCommandPort for PostgresDrafts {
         &self,
         tenant_id: TenantId,
         id: DraftId,
-    ) -> Result<(), DraftCommandError> {
+    ) -> Result<(), InboxCommandError> {
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         // Without the lock, discarding a shared photo's last drafts at once would orphan it.
         let photo_id = lock_photo(&mut tx, tenant_id, id).await?;
@@ -500,8 +500,8 @@ impl DraftCommandPort for PostgresDrafts {
 }
 
 #[async_trait]
-impl QueuePort for PostgresDrafts {
-    async fn claim_next(&self) -> Result<Option<QueueClaim>, DraftCommandError> {
+impl QueuePort for PostgresInbox {
+    async fn claim_next(&self) -> Result<Option<QueueClaim>, InboxCommandError> {
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         let next = sqlx::query!(
             r#"WITH draft AS (
@@ -546,12 +546,12 @@ impl QueuePort for PostgresDrafts {
                 .await?
                 .map(QueueEntry::GroupPhoto),
         }
-        .ok_or(DraftCommandError::NotFound)?;
+        .ok_or(InboxCommandError::NotFound)?;
         tx.commit().await.map_err(persist_error)?;
         Ok(Some(QueueClaim { entry, token }))
     }
 
-    async fn renew_claim(&self, claim: &QueueClaim) -> Result<bool, DraftCommandError> {
+    async fn renew_claim(&self, claim: &QueueClaim) -> Result<bool, InboxCommandError> {
         let renewed = sqlx::query!(
             "UPDATE queue_claim SET renewed = NOW() WHERE token = $1",
             claim.token,
@@ -565,7 +565,7 @@ impl QueuePort for PostgresDrafts {
     async fn take_over_claim(
         &self,
         silence: Duration,
-    ) -> Result<Option<QueueClaim>, DraftCommandError> {
+    ) -> Result<Option<QueueClaim>, InboxCommandError> {
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         let taken = sqlx::query!(
             "UPDATE queue_claim SET token = DEFAULT, renewed = NOW()
@@ -601,7 +601,7 @@ impl QueuePort for PostgresDrafts {
         &self,
         claim: &QueueClaim,
         outcome: QueueOutcome,
-    ) -> Result<(), DraftCommandError> {
+    ) -> Result<(), InboxCommandError> {
         match &claim.entry {
             QueueEntry::Draft(draft) => self.finish_draft(claim.token, draft, outcome).await,
             QueueEntry::GroupPhoto(photo) => {
@@ -610,7 +610,7 @@ impl QueuePort for PostgresDrafts {
         }
     }
 
-    async fn retry_failed(&self, tenant_id: TenantId) -> Result<(), DraftCommandError> {
+    async fn retry_failed(&self, tenant_id: TenantId) -> Result<(), InboxCommandError> {
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         // Locking in order keeps two of these from deadlocking.
         sqlx::query!(
@@ -646,11 +646,11 @@ impl QueuePort for PostgresDrafts {
 }
 
 #[async_trait]
-impl DraftQueryPort for PostgresDrafts {
+impl DraftQueryPort for PostgresInbox {
     async fn list_drafts(
         &self,
         tenant_id: TenantId,
-    ) -> Result<Vec<DraftWithAuthor>, DraftQueryError> {
+    ) -> Result<Vec<DraftWithAuthor>, InboxQueryError> {
         let rows = sqlx::query_as!(
             DraftRow,
             r#"SELECT d.id, d.tenant_id, d.photo_id, d.added_by,
@@ -667,7 +667,7 @@ impl DraftQueryPort for PostgresDrafts {
         .await
         .map_err(draft_query_error)?;
         rows.into_iter()
-            .map(|row| row.try_into().map_err(DraftQueryError::Infrastructure))
+            .map(|row| row.try_into().map_err(InboxQueryError::Infrastructure))
             .collect()
     }
 
@@ -675,17 +675,17 @@ impl DraftQueryPort for PostgresDrafts {
         &self,
         tenant_id: TenantId,
         id: DraftId,
-    ) -> Result<Option<DraftWithAuthor>, DraftQueryError> {
+    ) -> Result<Option<DraftWithAuthor>, InboxQueryError> {
         let row = fetch_draft(&self.pool, tenant_id, id)
             .await
             .map_err(draft_query_error)?;
-        row.map(|row| row.try_into().map_err(DraftQueryError::Infrastructure))
+        row.map(|row| row.try_into().map_err(InboxQueryError::Infrastructure))
             .transpose()
     }
 }
 
 #[async_trait]
-impl PhotoQueryPort for PostgresDrafts {
+impl PhotoQueryPort for PostgresInbox {
     async fn get_photo(
         &self,
         tenant_id: TenantId,
@@ -765,7 +765,7 @@ mod tests {
         let ada = insert_user(&pool, "ada@example.com").await;
         let home = insert_tenant(&pool).await;
         let elsewhere = insert_tenant(&pool).await;
-        let drafts = PostgresDrafts::new(pool);
+        let drafts = PostgresInbox::new(pool);
 
         let added = drafts
             .add_draft(
@@ -794,7 +794,7 @@ mod tests {
         let ada = insert_user(&pool, "ada@example.com").await;
         let home = insert_tenant(&pool).await;
         let drawer = insert_asset(&pool, home, true).await;
-        let drafts = PostgresDrafts::new(pool);
+        let drafts = PostgresInbox::new(pool);
         let details = DraftDetails::at_upload(Some(drawer));
 
         let added = drafts
@@ -831,13 +831,13 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        let drafts = PostgresDrafts::new(pool.clone());
+        let drafts = PostgresInbox::new(pool.clone());
 
         for (location, error) in [
-            (spanner, DraftCommandError::LocationNotAContainer),
-            (foreign, DraftCommandError::LocationNotFound),
-            (deleted, DraftCommandError::LocationNotFound),
-            (AssetId::from(999), DraftCommandError::LocationNotFound),
+            (spanner, InboxCommandError::LocationNotAContainer),
+            (foreign, InboxCommandError::LocationNotFound),
+            (deleted, InboxCommandError::LocationNotFound),
+            (AssetId::from(999), InboxCommandError::LocationNotFound),
         ] {
             let details = DraftDetails::at_upload(Some(location));
             assert_eq!(
@@ -862,7 +862,7 @@ mod tests {
         let grace = insert_user(&pool, "grace@example.com").await;
         let home = insert_tenant(&pool).await;
         let elsewhere = insert_tenant(&pool).await;
-        let drafts = PostgresDrafts::new(pool);
+        let drafts = PostgresInbox::new(pool);
         let first = drafts
             .add_draft(
                 home,
@@ -902,7 +902,7 @@ mod tests {
         let ada = insert_user(&pool, "ada@example.com").await;
         let home = insert_tenant(&pool).await;
         let elsewhere = insert_tenant(&pool).await;
-        let drafts = PostgresDrafts::new(pool);
+        let drafts = PostgresInbox::new(pool);
         let draft = drafts
             .add_draft(
                 home,
@@ -917,7 +917,7 @@ mod tests {
 
         assert_eq!(
             drafts.discard_draft(elsewhere, id).await,
-            Err(DraftCommandError::NotFound)
+            Err(InboxCommandError::NotFound)
         );
         assert_eq!(drafts.discard_draft(home, id).await, Ok(()));
 
@@ -925,7 +925,7 @@ mod tests {
         assert_eq!(drafts.get_photo(home, photo_id).await, Ok(None));
         assert_eq!(
             drafts.discard_draft(home, id).await,
-            Err(DraftCommandError::NotFound)
+            Err(InboxCommandError::NotFound)
         );
     }
 
@@ -946,7 +946,7 @@ mod tests {
     async fn a_shared_photo_lasts_until_its_last_draft_is_discarded(pool: PgPool) {
         let ada = insert_user(&pool, "ada@example.com").await;
         let home = insert_tenant(&pool).await;
-        let drafts = PostgresDrafts::new(pool.clone());
+        let drafts = PostgresInbox::new(pool.clone());
         let first = drafts
             .add_draft(
                 home,
@@ -974,7 +974,7 @@ mod tests {
     async fn discarding_every_draft_of_a_photo_at_once_still_deletes_it(pool: PgPool) {
         let ada = insert_user(&pool, "ada@example.com").await;
         let home = insert_tenant(&pool).await;
-        let drafts = PostgresDrafts::new(pool.clone());
+        let drafts = PostgresInbox::new(pool.clone());
 
         for _ in 0..20 {
             let first = drafts
@@ -1002,7 +1002,7 @@ mod tests {
 
     struct Home {
         pool: PgPool,
-        drafts: PostgresDrafts,
+        drafts: PostgresInbox,
         assets: PostgresAssetCommand,
         ada: UserId,
         id: TenantId,
@@ -1013,7 +1013,7 @@ mod tests {
             Self {
                 ada: insert_user(&pool, "ada@example.com").await,
                 id: insert_tenant(&pool).await,
-                drafts: PostgresDrafts::new(pool.clone()),
+                drafts: PostgresInbox::new(pool.clone()),
                 assets: PostgresAssetCommand::new(pool.clone()),
                 pool,
             }
@@ -1164,7 +1164,7 @@ mod tests {
 
         let elsewhere = insert_tenant(&home.pool).await;
         let foreign = home.drafts.edit_draft(elsewhere, draft.id, named("Mine"));
-        assert_eq!(foreign.await, Err(DraftCommandError::NotFound));
+        assert_eq!(foreign.await, Err(InboxCommandError::NotFound));
     }
 
     #[sqlx::test]
@@ -1233,7 +1233,7 @@ mod tests {
             };
 
             let refused = approve(Some(spanner)).await;
-            assert_eq!(refused, Err(DraftCommandError::LocationNotAContainer));
+            assert_eq!(refused, Err(InboxCommandError::LocationNotAContainer));
             assert_eq!(home.details(draft.id).await, Some(draft.details.clone()));
 
             let approved = approve(location).await.unwrap();
@@ -1261,7 +1261,7 @@ mod tests {
             .unwrap();
 
         let stale = approve(draft.revision).await;
-        assert_eq!(stale, Err(DraftCommandError::ChangedMeanwhile));
+        assert_eq!(stale, Err(InboxCommandError::ChangedMeanwhile));
         assert_eq!(home.details(draft.id).await.unwrap().location, Some(drawer));
 
         assert!(approve(newer).await.is_ok());
@@ -1310,7 +1310,7 @@ mod tests {
             .approve_draft(home.id, draft.id, DraftApproval::default())
             .await;
 
-        assert!(matches!(approved, Err(DraftCommandError::Persist(_))));
+        assert!(matches!(approved, Err(InboxCommandError::Persist(_))));
         assert_eq!(home.asset_names().await, Vec::<String>::new());
         let tags = PostgresTags::new(home.pool.clone());
         assert_eq!(tags.list_tags(home.id, None).await, Ok(vec![]));
@@ -1331,7 +1331,7 @@ mod tests {
             let (a, b) = tokio::join!(approve(), approve());
 
             assert!(a.is_ok() != b.is_ok());
-            assert_eq!(a.and(b), Err(DraftCommandError::NotFound));
+            assert_eq!(a.and(b), Err(InboxCommandError::NotFound));
             assert_eq!(home.asset_names().await.len(), round);
         }
     }
@@ -1351,7 +1351,7 @@ mod tests {
             let was_approved = approved.is_ok();
             assert!(was_approved != discarded.is_ok());
             let lost = approved.map(|_| ()).and(discarded);
-            assert_eq!(lost, Err(DraftCommandError::NotFound));
+            assert_eq!(lost, Err(InboxCommandError::NotFound));
             assert_eq!(home.photo_exists(draft.photo_id).await, was_approved);
         }
     }
@@ -1371,7 +1371,7 @@ mod tests {
             let expected = match edited {
                 Ok(_) => "Wrench",
                 Err(e) => {
-                    assert_eq!(e, DraftCommandError::NotFound);
+                    assert_eq!(e, InboxCommandError::NotFound);
                     "Spanner"
                 }
             };
@@ -1394,7 +1394,7 @@ mod tests {
             match approved {
                 Ok(_) => assert_eq!(unmarked, Err(AssetCommandError::ContainerNotEmpty)),
                 Err(e) => {
-                    assert_eq!(e, DraftCommandError::LocationNotAContainer);
+                    assert_eq!(e, InboxCommandError::LocationNotAContainer);
                     assert_eq!(unmarked, Ok(()));
                     assert_eq!(home.details(draft.id).await, Some(draft.details));
                 }
@@ -1410,7 +1410,7 @@ mod tests {
             match approved {
                 Ok(_) => assert_eq!(deleted, Err(AssetCommandError::HasChildren)),
                 Err(e) => {
-                    assert_eq!(e, DraftCommandError::LocationNotFound);
+                    assert_eq!(e, InboxCommandError::LocationNotFound);
                     assert_eq!(deleted, Ok(()));
                     assert_eq!(home.details(draft.id).await, Some(draft.details));
                 }
@@ -1501,7 +1501,7 @@ mod tests {
             }
             assert_eq!(discarded, Ok(()));
             for error in [approved.err(), edited.err()].into_iter().flatten() {
-                assert!(!matches!(error, DraftCommandError::Persist(_)), "{error}");
+                assert!(!matches!(error, InboxCommandError::Persist(_)), "{error}");
             }
             for error in [unmarked.err(), deleted.err(), improved.err()]
                 .into_iter()
@@ -1511,7 +1511,7 @@ mod tests {
             }
             assert!(home.photo_exists(first.photo_id).await);
             for result in [shelf_retried, shelf_discarded] {
-                assert!(matches!(result, Ok(()) | Err(DraftCommandError::NotFound)));
+                assert!(matches!(result, Ok(()) | Err(InboxCommandError::NotFound)));
             }
             if let Some(claimed) = claimed.unwrap() {
                 home.finish(&claimed, given_up()).await;
@@ -1660,7 +1660,7 @@ mod tests {
         let retry = |tenant, id| home.drafts.retry_draft(tenant, id);
 
         let foreign = retry(elsewhere, failed[0].id).await;
-        assert_eq!(foreign, Err(DraftCommandError::NotFound));
+        assert_eq!(foreign, Err(InboxCommandError::NotFound));
         assert_eq!(home.drafts.retry_failed(elsewhere).await, Ok(()));
         assert_eq!(retry(home.id, ready.id).await, Ok(()));
         assert_eq!(home.claim().await, None);
@@ -1684,7 +1684,7 @@ mod tests {
     #[sqlx::test]
     async fn servers_claiming_at_once_get_one_draft_between_them(pool: PgPool) {
         let home = Home::new(pool.clone()).await;
-        let other_server = PostgresDrafts::new(pool);
+        let other_server = PostgresInbox::new(pool);
         for _ in 0..40 {
             home.waiting().await;
         }
@@ -1744,7 +1744,7 @@ mod tests {
         let draft = home.waiting().await;
         home.waiting().await;
         let claim = home.claim().await.unwrap();
-        let other_server = PostgresDrafts::new(pool);
+        let other_server = PostgresInbox::new(pool);
 
         for _ in 0..3 {
             home.time_passes(MINUTE - Duration::from_secs(5)).await;
@@ -1882,12 +1882,12 @@ mod tests {
         assert_eq!(home.drafts.get_group_photo(elsewhere, id).await, Ok(None));
         assert_eq!(home.drafts.list_group_photos(elsewhere).await, Ok(vec![]));
         let foreign = home.drafts.discard_group_photo(elsewhere, id).await;
-        assert_eq!(foreign, Err(DraftCommandError::NotFound));
+        assert_eq!(foreign, Err(InboxCommandError::NotFound));
         let found = home.drafts.get_group_photo(home.id, id).await;
         assert_eq!(found, Ok(Some(added.clone())));
 
         let refused = add(Some(spanner)).await;
-        assert_eq!(refused, Err(DraftCommandError::LocationNotAContainer));
+        assert_eq!(refused, Err(InboxCommandError::LocationNotAContainer));
         let listed = home.drafts.list_group_photos(home.id).await;
         assert_eq!(listed, Ok(vec![added]));
     }
@@ -1959,7 +1959,7 @@ mod tests {
 
         let split = home.drafts.finish(&claim, things(&["fork", "knife"])).await;
 
-        assert!(matches!(split, Err(DraftCommandError::Persist(_))));
+        assert!(matches!(split, Err(InboxCommandError::Persist(_))));
         assert_eq!(home.drafts.list_drafts(home.id).await, Ok(vec![]));
         let state = home.group_photo_state(original.id).await;
         assert_eq!(state, Some(GroupPhotoState::Processing));
@@ -2042,7 +2042,7 @@ mod tests {
         let retry = |tenant, id| home.drafts.retry_group_photo(tenant, id);
 
         let foreign = retry(elsewhere, photo).await;
-        assert_eq!(foreign, Err(DraftCommandError::NotFound));
+        assert_eq!(foreign, Err(InboxCommandError::NotFound));
         assert_eq!(home.claim().await, None);
 
         assert_eq!(retry(home.id, photo).await, Ok(()));
@@ -2057,7 +2057,7 @@ mod tests {
         assert_eq!(state, Some(GroupPhotoState::Processing));
         home.finish(&claim, things(&["fork"])).await;
         let gone = retry(home.id, photo).await;
-        assert_eq!(gone, Err(DraftCommandError::NotFound));
+        assert_eq!(gone, Err(InboxCommandError::NotFound));
     }
 
     #[sqlx::test]
@@ -2136,7 +2136,7 @@ mod tests {
             let expected = match discarded {
                 Ok(()) => 0,
                 Err(error) => {
-                    assert_eq!(error, DraftCommandError::NotFound);
+                    assert_eq!(error, InboxCommandError::NotFound);
                     2
                 }
             };
@@ -2176,7 +2176,7 @@ mod tests {
 
         run_migrations(&pool).await.unwrap();
 
-        let drafts = PostgresDrafts::new(pool);
+        let drafts = PostgresInbox::new(pool);
         let listed = drafts.list_drafts(home).await.unwrap();
         assert_eq!(listed[0].draft.state, DraftState::Ready);
         assert_eq!(listed[0].draft.details, DraftDetails::default());

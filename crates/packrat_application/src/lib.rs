@@ -13,8 +13,8 @@ pub use location_ranking::{AssetProfile, LocationReason, LocationSuggestion, ran
 pub use ports::{
     AssetCommandError, AssetCommandPort, AssetQueryError, AssetQueryPort, AssetSearchQuery,
     AuthorizationQueryPort, DetailSuggestionError, DetailSuggestionPort, DraftApproval,
-    DraftCommandError, DraftCommandPort, DraftQueryError, DraftQueryPort, EntryKind, FailedAttempt,
-    GroupPhotoCommandPort, GroupPhotoQueryPort, PasswordHasherPort, PhotoEditError,
+    DraftCommandPort, DraftQueryPort, EntryKind, FailedAttempt, GroupPhotoCommandPort,
+    GroupPhotoQueryPort, InboxCommandError, InboxQueryError, PasswordHasherPort, PhotoEditError,
     PhotoEditorPort, PhotoQueryError, PhotoQueryPort, QueueClaim, QueueEntry, QueueOutcome,
     QueuePort, ReadinessPort, SplitPhoto, SuggestedDetails, SuggestionSource, TagCommandError,
     TagCommandPort, TagQueryError, TagQueryPort, TenantCommandError, TenantCommandPort,
@@ -25,7 +25,7 @@ pub use ports::{
 pub use thing_box::ThingBox;
 pub use use_cases::{
     AddedPhoto, AssetImprovements, CreateUserError, CreateUserUseCase, DraftLocation,
-    GetAssetPhotoError, GetDraftPhotoError, LocateDraftsError, LoginError, LoginResponse,
+    GetAssetPhotoError, GetInboxPhotoError, LocateDraftsError, LoginError, LoginResponse,
     LoginUseCase, MAX_THINGS, SplitGroupPhotoError, SuggestDetailsError, SuggestForAssetError,
     SuggestForDraftError, add_draft, add_group_photo, approve_draft, check_readiness, create_asset,
     create_tenant, delete_asset, discard_draft, discard_group_photo, edit_draft, ensure_tag,

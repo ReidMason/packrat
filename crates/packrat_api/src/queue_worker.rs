@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use packrat_application::{
-    DetailSuggestionPort, DraftCommandError, DraftQueryPort, FailedAttempt, PhotoEditorPort,
+    DetailSuggestionPort, DraftQueryPort, FailedAttempt, InboxCommandError, PhotoEditorPort,
     PhotoQueryPort, QueueClaim, QueueEntry, QueueOutcome, QueuePort, SplitGroupPhotoError,
     SplitPhoto, TagQueryPort, split_group_photo, suggest_for_draft,
 };
@@ -77,7 +77,7 @@ impl QueueWorker {
     pub async fn process_next(
         &self,
         stop: &mut watch::Receiver<bool>,
-    ) -> Result<Progress, DraftCommandError> {
+    ) -> Result<Progress, InboxCommandError> {
         if let Some(abandoned) = self.queue.take_over_claim(ABANDONED_AFTER).await? {
             let entry = &abandoned.entry;
             let outcome = QueueOutcome::Failed(FailedAttempt::after(entry.attempts()));
@@ -161,7 +161,7 @@ impl QueueWorker {
         claim: &QueueClaim,
         mut outcome: QueueOutcome,
         stop: &mut watch::Receiver<bool>,
-    ) -> Result<(), DraftCommandError> {
+    ) -> Result<(), InboxCommandError> {
         let mut refused = 0;
         while let Err(err) = self.queue.finish(claim, outcome.clone()).await {
             tracing::error!(

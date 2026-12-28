@@ -6,7 +6,7 @@ use packrat_domain::group_photo::{GroupPhoto, GroupPhotoState};
 use packrat_domain::photo::Photo;
 use packrat_domain::tenant::TenantId;
 
-use crate::ports::{DraftCommandError, SuggestedDetails};
+use crate::ports::{InboxCommandError, SuggestedDetails};
 
 /// How processing a queue entry ended.
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -168,17 +168,17 @@ pub struct QueueClaim {
 pub trait QueuePort: Send + Sync {
     /// Marks the waiting entry that has been due longest as processing, counts the attempt and
     /// returns it. There is none to claim until the last claim is finished or taken over.
-    async fn claim_next(&self) -> Result<Option<QueueClaim>, DraftCommandError>;
+    async fn claim_next(&self) -> Result<Option<QueueClaim>, InboxCommandError>;
 
     /// Shows that the claim's server is still alive. Returns false if the claim was lost.
-    async fn renew_claim(&self, claim: &QueueClaim) -> Result<bool, DraftCommandError>;
+    async fn renew_claim(&self, claim: &QueueClaim) -> Result<bool, InboxCommandError>;
 
     /// Takes over the current claim if it was not renewed for `silence`, so its entry can be
     /// finished. If that entry is gone, lets the next one be claimed instead.
     async fn take_over_claim(
         &self,
         silence: Duration,
-    ) -> Result<Option<QueueClaim>, DraftCommandError>;
+    ) -> Result<Option<QueueClaim>, InboxCommandError>;
 
     /// Records the outcome, leaving alone what a person edited, and lets the next entry be
     /// claimed. The outcome is ignored if the entry is gone or the claim was lost.
@@ -186,8 +186,8 @@ pub trait QueuePort: Send + Sync {
         &self,
         claim: &QueueClaim,
         outcome: QueueOutcome,
-    ) -> Result<(), DraftCommandError>;
+    ) -> Result<(), InboxCommandError>;
 
     /// Puts every failed entry in the workspace back in the queue with all its attempts.
-    async fn retry_failed(&self, tenant_id: TenantId) -> Result<(), DraftCommandError>;
+    async fn retry_failed(&self, tenant_id: TenantId) -> Result<(), InboxCommandError>;
 }
