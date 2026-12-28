@@ -63,6 +63,23 @@ pub struct AssetDto {
     pub tags: Vec<TagDto>,
 }
 
+/// How far the suggested details of a draft have got.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DraftState {
+    Waiting,
+    Processing,
+    Ready,
+    Failed,
+}
+
+impl DraftState {
+    /// Suggested details may still arrive.
+    pub fn is_unfinished(self) -> bool {
+        matches!(self, Self::Waiting | Self::Processing)
+    }
+}
+
 /// A draft in the inbox, without its photo.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct DraftDto {
@@ -70,6 +87,7 @@ pub struct DraftDto {
     pub tenant_id: i64,
     pub added_by: String,
     pub created: String,
+    pub state: DraftState,
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
@@ -705,11 +723,23 @@ pub async fn get_draft(
     tenant_id: i64,
     id: i64,
     token: Option<&str>,
-) -> Result<DraftDto, String> {
+) -> Result<DraftDto, DraftError> {
     let req = reqwest::Client::new().get(draft_url(base, tenant_id, id));
-    let resp = send(req, token).await?;
-    let body: SuccessBody<DraftDto> = resp.json().await.map_err(|e| e.to_string())?;
-    Ok(body.data)
+    let resp = with_bearer(req, token)
+        .send()
+        .await
+        .map_err(|e| DraftError::Other(e.to_string()))?;
+    match resp.status() {
+        status if status.is_success() => {
+            let body: SuccessBody<DraftDto> = resp
+                .json()
+                .await
+                .map_err(|e| DraftError::Other(e.to_string()))?;
+            Ok(body.data)
+        }
+        StatusCode::NOT_FOUND => Err(DraftError::AlreadyHandled(map_api_error(resp).await)),
+        _ => Err(DraftError::Other(map_api_error(resp).await)),
+    }
 }
 
 /// Uploads a photo, which becomes a draft in the inbox.

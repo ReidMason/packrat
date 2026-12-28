@@ -3,8 +3,9 @@ use dioxus::prelude::*;
 use super::photo_image::PhotoImage;
 use super::recent_store::{remember_recent, RecentBrief};
 use super::tag_picker::{unfinished_tag, TagPicker};
-use crate::api_client::{self, DraftChanges, DraftDto, DraftError};
+use crate::api_client::{self, DraftChanges, DraftDto, DraftError, DraftState};
 use crate::draft_edits::{DraftEdits, SaveState, SaveTo};
+use crate::polling::{use_polled, Polled};
 use crate::Route;
 
 const FIELD: &str = "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-ui-text placeholder:text-ui-text-dim focus:outline-none focus:ring-2 focus:ring-ui-secondary disabled:opacity-50";
@@ -15,11 +16,15 @@ pub fn DraftDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
     let auth_token = use_context::<Signal<Option<String>>>();
     let edits = use_context::<DraftEdits>();
 
-    let draft = use_resource(move || async move {
+    let load = move || async move {
         // Edits may still be on their way from an earlier visit.
         edits.settled().await;
         api_client::get_draft(&api_base(), tenant_id(), id(), auth_token().as_deref()).await
-    });
+    };
+    let Polled {
+        loaded: draft,
+        gone,
+    } = use_polled(load, |draft: &DraftDto| draft.state.is_unfinished());
 
     rsx! {
         div {
@@ -49,6 +54,15 @@ pub fn DraftDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
                                 class: "space-y-1",
                                 h1 { class: "text-2xl font-semibold text-ui-text tracking-tight", "Draft" }
                                 p { class: "text-sm text-ui-text-muted break-words", "Added by {draft.added_by}" }
+                                div {
+                                    role: "status",
+                                    class: "text-sm",
+                                    if let Some(message) = gone() {
+                                        p { class: "text-ui-error", "{message}" }
+                                    } else {
+                                        SuggestionStatus { state: draft.state }
+                                    }
+                                }
                             }
                             DraftEditor { draft: draft.clone() }
                             DiscardDraft { tenant_id: draft.tenant_id, id: draft.id }
@@ -60,6 +74,23 @@ pub fn DraftDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
                 },
             }
         }
+    }
+}
+
+#[component]
+fn SuggestionStatus(state: DraftState) -> Element {
+    let message = match state {
+        DraftState::Waiting => {
+            "Waiting for suggested details. You can fill it in yourself in the meantime."
+        }
+        DraftState::Processing => {
+            "Getting suggested details. Anything you fill in yourself is kept."
+        }
+        DraftState::Failed => "Details could not be suggested. Fill them in yourself.",
+        DraftState::Ready => return rsx! {},
+    };
+    rsx! {
+        p { class: "text-ui-text-muted", "{message}" }
     }
 }
 

@@ -9,6 +9,7 @@ mod api_base;
 mod api_client;
 mod draft_edits;
 mod photo;
+mod polling;
 mod uploads;
 mod views;
 

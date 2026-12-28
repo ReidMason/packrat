@@ -2,8 +2,9 @@ use dioxus::prelude::*;
 
 use super::add_photos::AddPhotos;
 use super::photo_image::PhotoImage;
-use crate::api_client::{self, DraftDto};
+use crate::api_client::{self, DraftDto, DraftError, DraftState};
 use crate::draft_edits::DraftEdits;
+use crate::polling::use_polled;
 use crate::uploads::Uploads;
 use crate::{CanEditAssets, Route};
 
@@ -16,11 +17,17 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
     let edits = use_context::<DraftEdits>();
     let CanEditAssets(can_edit) = use_context();
 
-    let drafts = use_resource(move || async move {
+    let load = move || async move {
         let _ = (uploads.batches_ended)();
         edits.settled().await;
-        api_client::list_drafts(&api_base(), tenant_id(), auth_token().as_deref()).await
-    });
+        api_client::list_drafts(&api_base(), tenant_id(), auth_token().as_deref())
+            .await
+            .map_err(DraftError::Other)
+    };
+    let drafts = use_polled(load, |drafts: &Vec<DraftDto>| {
+        drafts.iter().any(|draft| draft.state.is_unfinished())
+    })
+    .loaded;
 
     rsx! {
         div {
@@ -84,12 +91,32 @@ fn DraftRow(draft: DraftDto) -> Element {
             }
             div {
                 class: "min-w-0 space-y-1",
-                p { class: "text-sm font-medium text-ui-text truncate",
-                    if let Some(name) = &draft.name { "{name}" } else { "No name yet" }
+                div {
+                    class: "flex items-center gap-2",
+                    p { class: "text-sm font-medium text-ui-text truncate",
+                        if let Some(name) = &draft.name { "{name}" } else { "No name yet" }
+                    }
+                    StateBadge { state: draft.state }
                 }
                 p { class: "text-xs text-ui-text-muted truncate", "Added by {draft.added_by}" }
                 p { class: "font-mono text-xs text-ui-text-muted truncate", "{draft.created}" }
             }
+        }
+    }
+}
+
+#[component]
+fn StateBadge(state: DraftState) -> Element {
+    let (label, tone) = match state {
+        DraftState::Waiting => ("Waiting", "border-ui-bg-dim text-ui-text-muted"),
+        DraftState::Processing => ("Processing", "border-ui-secondary text-ui-secondary"),
+        DraftState::Ready => ("Ready", "border-ui-success text-ui-success"),
+        DraftState::Failed => ("Failed", "border-ui-error text-ui-error"),
+    };
+    rsx! {
+        span {
+            class: "shrink-0 rounded-full border px-2 py-0.5 text-xs font-medium {tone}",
+            "{label}"
         }
     }
 }
