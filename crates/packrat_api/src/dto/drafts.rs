@@ -1,7 +1,9 @@
-use packrat_application::DraftWithAuthor;
+use packrat_application::{DraftLocation, DraftWithAuthor};
+use packrat_domain::draft::DraftId;
 use serde::{Deserialize, Serialize};
 
 use super::assets::present;
+use super::locations::LocationSuggestionDto;
 
 #[derive(Debug, Deserialize)]
 pub struct AddDraftQuery {
@@ -22,6 +24,13 @@ pub struct EditDraftDto {
     pub location_id: Option<Option<i64>>,
     #[serde(default)]
     pub is_container: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ApproveDraftDto {
+    /// Used instead of the draft's own location when given; `null` is no location.
+    #[serde(default, deserialize_with = "present")]
+    pub location_id: Option<Option<i64>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -52,6 +61,40 @@ impl From<DraftWithAuthor> for DraftDto {
             location_id: details.location.map(i64::from),
             is_container: details.is_container,
             edited_fields: details.edited.iter().map(|f| f.as_str()).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct LocatedDraftDto {
+    pub draft_id: i64,
+    #[serde(flatten)]
+    pub location: DraftLocationDto,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum DraftLocationDto {
+    Chosen { id: i64, name: String },
+    Suggested(LocationSuggestionDto),
+    Unavailable,
+    None,
+}
+
+impl From<(DraftId, DraftLocation)> for LocatedDraftDto {
+    fn from((id, location): (DraftId, DraftLocation)) -> Self {
+        let location = match location {
+            DraftLocation::Chosen { id, name } => DraftLocationDto::Chosen {
+                id: id.into(),
+                name: name.into(),
+            },
+            DraftLocation::Suggested(best) => DraftLocationDto::Suggested(best.into()),
+            DraftLocation::Unavailable => DraftLocationDto::Unavailable,
+            DraftLocation::None => DraftLocationDto::None,
+        };
+        Self {
+            draft_id: id.into(),
+            location,
         }
     }
 }
