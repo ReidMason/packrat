@@ -216,7 +216,6 @@ struct FoundThing {
 }
 
 impl ChatApiModel {
-    /// Sends the request and reads the JSON the model replied with.
     async fn ask<T: DeserializeOwned>(&self, request: &Value) -> Result<T, DetailSuggestionError> {
         let mut response = self
             .client

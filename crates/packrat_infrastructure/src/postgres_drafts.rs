@@ -123,7 +123,7 @@ async fn fetch_draft(
 
 /// Locks a draft's photo, so nothing else can start or stop using it until the transaction ends.
 ///
-/// Lock order: photo, drafts, group photos, claim, location, tags. Skip any you don't need, but never go back.
+/// Lock order: photo, drafts, group photos, claim, location, tags.
 async fn lock_photo(
     conn: &mut PgConnection,
     tenant_id: TenantId,
@@ -204,7 +204,6 @@ async fn delete_draft(conn: &mut PgConnection, id: DraftId) -> Result<(), DraftC
     Ok(())
 }
 
-/// Stores a draft for a photo that is already stored.
 pub(crate) async fn insert_draft(
     conn: &mut PgConnection,
     tenant_id: TenantId,
@@ -261,7 +260,7 @@ pub(crate) async fn insert_photo(
     .map_err(persist_error)
 }
 
-/// Deletes a locked photo once nothing uses it.
+// The photo must be locked, so nothing can start using it meanwhile.
 pub(crate) async fn delete_unused_photo(
     conn: &mut PgConnection,
     id: PhotoId,
@@ -280,7 +279,6 @@ pub(crate) async fn delete_unused_photo(
     .map_err(persist_error)
 }
 
-/// Marks a waiting draft as processing and counts the attempt.
 async fn start_draft(
     conn: &mut PgConnection,
     id: DraftId,
@@ -295,7 +293,7 @@ async fn start_draft(
     find_draft(conn, id).await
 }
 
-/// Finds a claimed draft, whichever tenant it is in.
+// Looks in every workspace, as the queue serves them all.
 async fn find_draft(
     conn: &mut PgConnection,
     id: DraftId,
@@ -321,7 +319,7 @@ fn parse_kind(kind: &str) -> Result<EntryKind, DraftCommandError> {
         .ok_or_else(|| DraftCommandError::Persist(format!("unknown queue entry kind {kind}")))
 }
 
-/// Takes the single claim and returns its token, or `None` if another server holds it.
+// `None` if another server holds the claim.
 async fn hold_claim(
     conn: &mut PgConnection,
     kind: EntryKind,
@@ -338,7 +336,7 @@ async fn hold_claim(
     .map_err(persist_error)
 }
 
-/// Lets the next entry be claimed. Returns false if the claim was already lost.
+// False if the claim was already lost.
 pub(crate) async fn release_claim(
     conn: &mut PgConnection,
     token: i64,
@@ -1863,7 +1861,7 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn an_added_group_photo_can_be_read_only_in_its_tenant(pool: PgPool) {
+    async fn an_added_group_photo_can_be_read_only_in_its_workspace(pool: PgPool) {
         let home = Home::new(pool).await;
         let elsewhere = insert_tenant(&home.pool).await;
         let drawer = insert_asset(&home.pool, home.id, true).await;
@@ -2063,7 +2061,7 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn every_failed_draft_and_group_photo_in_one_tenant_is_retried_together(pool: PgPool) {
+    async fn every_failed_draft_and_group_photo_in_one_workspace_is_retried_together(pool: PgPool) {
         use EntryKind::{Draft, GroupPhoto};
         let home = Home::new(pool).await;
         let elsewhere = insert_tenant(&home.pool).await;

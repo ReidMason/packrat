@@ -59,7 +59,7 @@ impl TryFrom<GroupPhotoRow> for GroupPhotoWithAuthor {
     }
 }
 
-/// Finds a group photo in the given tenant, or in any if there is none.
+// Looks in every workspace if no tenant is given, as the queue serves them all.
 async fn fetch_group_photo(
     executor: impl PgExecutor<'_>,
     tenant_id: Option<TenantId>,
@@ -80,7 +80,6 @@ async fn fetch_group_photo(
     .await
 }
 
-/// Finds a claimed group photo, whichever tenant it is in.
 pub(crate) async fn find_group_photo(
     conn: &mut PgConnection,
     id: GroupPhotoId,
@@ -93,7 +92,6 @@ pub(crate) async fn find_group_photo(
         .map_err(DraftCommandError::Persist)
 }
 
-/// Marks a waiting group photo as processing and counts the attempt.
 pub(crate) async fn start_group_photo(
     conn: &mut PgConnection,
     id: GroupPhotoId,
@@ -108,7 +106,7 @@ pub(crate) async fn start_group_photo(
     find_group_photo(conn, id).await
 }
 
-/// Locks a group photo and its photo, in the order that `lock_photo` documents.
+// Locks in the order that `lock_photo` documents.
 async fn lock_group_photo(
     conn: &mut PgConnection,
     tenant_id: TenantId,
@@ -148,7 +146,6 @@ async fn delete_group_photo(
         .map_err(persist_error)
 }
 
-/// Puts drafts in the place of a locked group photo.
 async fn replace_with_drafts(
     conn: &mut PgConnection,
     group_photo: &GroupPhoto,

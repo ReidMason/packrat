@@ -138,7 +138,7 @@ impl Uploads {
     }
 }
 
-/// A group photo has nothing to edit, so it leaves the person where they are.
+// A group photo has nothing to edit, so it leaves the person where they are.
 fn draft_to_open(added: AddedPhotoDto) -> Option<DraftDto> {
     match added {
         AddedPhotoDto::Draft(draft) => Some(draft),

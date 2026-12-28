@@ -431,7 +431,6 @@ fn DraftRow(
     }
 }
 
-/// A photo that is still to be split into drafts.
 #[component]
 fn GroupPhotoRow(photo: GroupPhotoDto, on_changed: EventHandler<()>) -> Element {
     let api_base = use_context::<Signal<String>>();

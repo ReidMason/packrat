@@ -59,7 +59,7 @@ fn unusable(err: impl std::fmt::Display) -> PhotoEditError {
     PhotoEditError(err.to_string())
 }
 
-/// Reads only the start of the photo, to refuse one that is too large before making room for it.
+// Reads only the start, to refuse a photo that is too large before making room for it.
 fn open(photo: &Photo) -> Result<(impl ImageDecoder + '_, Orientation), PhotoEditError> {
     let format = match photo.format() {
         PhotoFormat::Jpeg => ImageFormat::Jpeg,
@@ -110,7 +110,7 @@ fn to_photo(mut image: DynamicImage) -> Result<Photo, PhotoEditError> {
     Ok(Photo::from_stored(PhotoFormat::Jpeg, bytes))
 }
 
-/// JPEG has no transparency, so clear areas would otherwise turn black.
+// JPEG has no transparency, so clear areas would otherwise turn black.
 fn on_white(image: DynamicImage) -> RgbImage {
     if !image.color().has_alpha() {
         return image.into_rgb8();
