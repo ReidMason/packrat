@@ -4,7 +4,7 @@ use packrat_domain::tenant::TenantId;
 use crate::ports::TagCommandPort;
 
 pub async fn execute(
-    port: &impl TagCommandPort,
+    port: &dyn TagCommandPort,
     tenant_id: TenantId,
     name: TagName,
 ) -> Result<Tag, String> {

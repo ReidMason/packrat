@@ -1,22 +1,23 @@
 use std::sync::Arc;
 
-use packrat_infrastructure::{
-    PostgresAssetCommand, PostgresAssetQuery, PostgresAuthorizationQuery, PostgresReadiness,
-    PostgresTags, PostgresTenantCommand, PostgresTenantQuery, PostgresUserCommand,
-    PostgresUserQuery, PostgresUserSessionCommand, PostgresUserSessionQuery,
+use packrat_application::{
+    AssetCommandPort, AssetQueryPort, AuthorizationQueryPort, ReadinessPort, TagCommandPort,
+    TagQueryPort, TenantCommandPort, TenantMembershipQueryPort, UserCommandPort, UserQueryPort,
+    UserSessionCommandPort, UserSessionQueryPort,
 };
 
 #[derive(Clone)]
 pub struct AppState {
-    pub readiness: PostgresReadiness,
-    pub command: Arc<PostgresAssetCommand>,
-    pub query: Arc<PostgresAssetQuery>,
-    pub user_command: Arc<PostgresUserCommand>,
-    pub user_query: Arc<PostgresUserQuery>,
-    pub user_session_command: Arc<PostgresUserSessionCommand>,
-    pub user_session_query: Arc<PostgresUserSessionQuery>,
-    pub tenant_command: Arc<PostgresTenantCommand>,
-    pub tenant_query: Arc<PostgresTenantQuery>,
-    pub authorization: Arc<PostgresAuthorizationQuery>,
-    pub tags: Arc<PostgresTags>,
+    pub readiness: Arc<dyn ReadinessPort>,
+    pub command: Arc<dyn AssetCommandPort>,
+    pub query: Arc<dyn AssetQueryPort>,
+    pub user_command: Arc<dyn UserCommandPort>,
+    pub user_query: Arc<dyn UserQueryPort>,
+    pub user_session_command: Arc<dyn UserSessionCommandPort>,
+    pub user_session_query: Arc<dyn UserSessionQueryPort>,
+    pub tenant_command: Arc<dyn TenantCommandPort>,
+    pub tenant_query: Arc<dyn TenantMembershipQueryPort>,
+    pub authorization: Arc<dyn AuthorizationQueryPort>,
+    pub tag_command: Arc<dyn TagCommandPort>,
+    pub tag_query: Arc<dyn TagQueryPort>,
 }

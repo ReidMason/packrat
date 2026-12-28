@@ -5,7 +5,7 @@ use packrat_domain::tenant::TenantId;
 use crate::ports::AssetCommandPort;
 
 pub async fn execute(
-    port: &impl AssetCommandPort,
+    port: &dyn AssetCommandPort,
     tenant_id: TenantId,
     id: AssetId,
     changes: PartialAsset,

@@ -21,10 +21,7 @@ pub async fn login_handler(
         ));
     }
 
-    let use_case = LoginUseCase::new(
-        state.user_query.as_ref().clone(),
-        state.user_session_command.as_ref().clone(),
-    );
+    let use_case = LoginUseCase::new(state.user_query, state.user_session_command);
 
     match use_case
         .execute(email.to_string(), password.to_string())

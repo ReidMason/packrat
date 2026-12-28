@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use packrat_domain::{
     user::Email,
     user_session::{TokenHash, UserSession},
@@ -11,17 +13,16 @@ pub struct LoginResponse {
     pub token: String,
 }
 
-pub struct LoginUseCase<UQ, SC> {
-    user_query: UQ,
-    session_command: SC,
+pub struct LoginUseCase {
+    user_query: Arc<dyn UserQueryPort>,
+    session_command: Arc<dyn UserSessionCommandPort>,
 }
 
-impl<UQ, SC> LoginUseCase<UQ, SC>
-where
-    UQ: UserQueryPort,
-    SC: UserSessionCommandPort,
-{
-    pub fn new(user_query: UQ, session_command: SC) -> Self {
+impl LoginUseCase {
+    pub fn new(
+        user_query: Arc<dyn UserQueryPort>,
+        session_command: Arc<dyn UserSessionCommandPort>,
+    ) -> Self {
         Self {
             user_query,
             session_command,
@@ -62,6 +63,8 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use async_trait::async_trait;
     use packrat_domain::{
         asset::AssetTimestamp,
@@ -75,7 +78,6 @@ mod tests {
         use_cases::user::login::LoginUseCase,
     };
 
-    #[derive(Clone)]
     struct MockLoginRepo {
         user_exists: bool,
         correct_password: bool,
@@ -126,10 +128,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_login_success() {
-        let mock = MockLoginRepo {
+        let mock = Arc::new(MockLoginRepo {
             user_exists: true,
             correct_password: true,
-        };
+        });
         let use_case = LoginUseCase::new(mock.clone(), mock);
 
         let result = use_case
@@ -144,10 +146,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_login_wrong_password() {
-        let mock = MockLoginRepo {
+        let mock = Arc::new(MockLoginRepo {
             user_exists: true,
             correct_password: false,
-        };
+        });
         let use_case = LoginUseCase::new(mock.clone(), mock);
 
         let result = use_case

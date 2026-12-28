@@ -5,7 +5,6 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use packrat_application::UserSessionQueryPort;
 use packrat_domain::aggregates::user_session::TokenHash;
 use packrat_domain::user::UserId;
 

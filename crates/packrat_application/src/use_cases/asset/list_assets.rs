@@ -3,7 +3,7 @@ use packrat_domain::tenant::TenantId;
 use crate::asset_with_tags::AssetWithTags;
 use crate::ports::AssetQueryPort;
 
-pub async fn execute(port: &impl AssetQueryPort, tenant_id: TenantId) -> Vec<AssetWithTags> {
+pub async fn execute(port: &dyn AssetQueryPort, tenant_id: TenantId) -> Vec<AssetWithTags> {
     port.list_active_assets(tenant_id).await
 }
 

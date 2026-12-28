@@ -9,12 +9,14 @@ use crate::state::AppState;
 pub async fn ready_handler(
     State(state): State<AppState>,
 ) -> Result<Json<SuccessBody<ReadyDto>>, (StatusCode, Json<ErrorBody>)> {
-    check_readiness(&state.readiness).await.map_err(|e| {
-        tracing::warn!(error = %e, "readiness check failed");
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(ErrorBody::message(format!("database unavailable: {e}"))),
-        )
-    })?;
+    check_readiness(state.readiness.as_ref())
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %e, "readiness check failed");
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(ErrorBody::message(format!("database unavailable: {e}"))),
+            )
+        })?;
     Ok(Json(SuccessBody::new(ReadyDto::ok())))
 }
