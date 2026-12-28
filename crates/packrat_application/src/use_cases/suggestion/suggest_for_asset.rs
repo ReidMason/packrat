@@ -73,7 +73,7 @@ pub async fn execute(
         }
     };
 
-    let suggested = suggest_details(model, tags, drafts, tenant_id, &source, None)
+    let suggested = suggest_details(model, tags, drafts, tenant_id, &source)
         .await
         .map_err(SuggestForAssetError::Details)?;
     let has_tag = |name: &TagName| {

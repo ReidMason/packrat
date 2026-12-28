@@ -81,7 +81,7 @@ async fn typed_text_gets_suggested_details_and_nothing_is_saved() {
 }
 
 #[tokio::test]
-async fn the_model_gets_the_typed_text_and_existing_tag_names() {
+async fn the_model_gets_only_the_typed_text() {
     let model = FakeModel::replying(Ok(details("Spanner", "", &[], false)));
     let client = Client::new(TestApp::with_model(model.clone()));
     client.add_tag("Tool").await;
@@ -91,28 +91,7 @@ async fn the_model_gets_the_typed_text_and_existing_tag_names() {
         .await;
 
     let typed = TypedDetails::parse("spaner", "10mm").unwrap();
-    assert_eq!(
-        model.asked(),
-        [(SuggestionSource::Text(typed), vec!["Tool".to_string()])]
-    );
-}
-
-#[tokio::test]
-async fn the_number_and_length_of_tags_sent_to_the_model_are_limited() {
-    let model = FakeModel::replying(Ok(details("Spanner", "", &["TAG 350"], false)));
-    let client = Client::new(TestApp::with_model(model.clone()));
-    let long = "x".repeat(51);
-    client.add_tag(&long).await;
-    for n in 1..=350 {
-        client.add_tag(&format!("Tag {n}")).await;
-    }
-
-    let (_, body) = client.suggest(json!({ "name": "spanner" })).await;
-
-    let sent = &model.asked()[0].1;
-    assert_eq!(sent.len(), 300);
-    assert!(!sent.contains(&long));
-    assert_eq!(body["data"]["tags"], json!(["Tag 350"]));
+    assert_eq!(model.asked(), [SuggestionSource::Text(typed)]);
 }
 
 #[tokio::test]

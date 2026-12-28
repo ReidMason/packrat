@@ -55,7 +55,6 @@ pub async fn execute(
         drafts,
         draft.tenant_id,
         &SuggestionSource::Photo(photo),
-        Some(draft.id),
     )
     .await
     .map(Some)

@@ -11,7 +11,6 @@ use packrat_application::{
 };
 use packrat_domain::draft::ModelProblem;
 use packrat_domain::photo::Photo;
-use packrat_domain::tag::TagName;
 use packrat_infrastructure::{ChatApiModel, ChatApiSettings};
 use serde_json::{Value, json};
 
@@ -104,9 +103,7 @@ fn typed() -> SuggestionSource {
 }
 
 async fn suggest(model: &ChatApiModel) -> Result<SuggestedDetails, DetailSuggestionError> {
-    model
-        .suggest_details(&typed(), &[TagName::from("Tool")])
-        .await
+    model.suggest_details(&typed()).await
 }
 
 #[tokio::test]
@@ -135,7 +132,6 @@ async fn typed_text_is_sent_with_a_schema_and_the_reply_is_read() {
     assert_eq!(
         asked,
         json!({
-            "existing_tags": ["Tool"],
             "name": "spaner",
             "description": "10mm \"steel\"",
         })
@@ -157,22 +153,16 @@ async fn a_photo_is_sent_as_a_data_url() {
 
     let details = stub
         .model()
-        .suggest_details(&SuggestionSource::Photo(photo), &[TagName::from("Tool")])
+        .suggest_details(&SuggestionSource::Photo(photo))
         .await
         .unwrap();
 
     assert_eq!(details.name().unwrap().as_str(), "Spanner");
     let content = &stub.only_request().body["messages"][1]["content"];
-    assert_eq!(content[0]["type"], "text");
     assert_eq!(
-        serde_json::from_str::<Value>(content[0]["text"].as_str().unwrap()).unwrap(),
-        json!({ "existing_tags": ["Tool"] })
+        *content,
+        json!([{ "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,/9j/AA==" } }])
     );
-    assert_eq!(
-        content[1],
-        json!({ "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,/9j/AA==" } })
-    );
-    assert_eq!(content.as_array().unwrap().len(), 2);
 }
 
 fn drawer() -> Photo {

@@ -280,7 +280,7 @@ async fn a_group_photo_is_replaced_by_a_draft_for_each_thing_showing_only_that_t
     let drafts = client.list(DRAFTS).await;
     assert_eq!(drafts[0]["name"], "Toolbox");
     assert_eq!(drafts[1]["state"], "waiting");
-    let SuggestionSource::Photo(shown) = &model.asked()[0].0 else {
+    let SuggestionSource::Photo(shown) = &model.asked()[0] else {
         panic!("the model was not shown a photo");
     };
     assert_eq!(read(shown.bytes()), crops[0]);

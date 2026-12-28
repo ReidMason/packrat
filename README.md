@@ -63,11 +63,10 @@ These photos share the queue with drafts. They wait for the model and are tried 
 Each request to the model server contains only:
 
 - the photo, or the name and description someone has typed or saved
-- the names of up to 300 tags from the workspace and the drafts in its inbox, so the model can reuse them (up to 50 of them are kept for tags that only drafts have)
-- for a photo of several things, first the whole photo by itself, then the part showing each thing with the tags above
+- for a photo of several things, first the whole photo by itself, then the part showing each thing by itself
 - Packrat's fixed instructions, the model name and the API key, if you set one
 
-User details, workspace names, containers and locations are never sent. Requests go only to `PACKRAT_MODEL_URL`; redirects are not followed.
+User details, workspace names, tags, containers and locations are never sent. If a suggested tag matches one you already have, apart from capitals, Packrat uses yours. Requests go only to `PACKRAT_MODEL_URL`; redirects are not followed.
 
 ## Develop
 

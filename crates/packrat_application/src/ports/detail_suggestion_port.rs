@@ -196,12 +196,10 @@ impl std::error::Error for DetailSuggestionError {}
 
 #[async_trait]
 pub trait DetailSuggestionPort: Send + Sync {
-    /// Proposes details for the thing in a photo or described in text. `known_tags` are offered
-    /// to the model as preferred tags.
+    /// Proposes details for the thing in a photo or described in text.
     async fn suggest_details(
         &self,
         source: &SuggestionSource,
-        known_tags: &[TagName],
     ) -> Result<SuggestedDetails, DetailSuggestionError>;
 
     /// Finds each separate thing in an upright photo. Several identical things share one box.

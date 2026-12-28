@@ -275,7 +275,7 @@ type FoundThings = Result<Vec<ThingBox>, DetailSuggestionError>;
 pub struct FakeModel {
     reply: Mutex<Option<ModelReply>>,
     replied: Notify,
-    asked: Mutex<Vec<(SuggestionSource, Vec<String>)>>,
+    asked: Mutex<Vec<SuggestionSource>>,
     found: Mutex<Option<FoundThings>>,
     searched: Mutex<Vec<Photo>>,
     panics: bool,
@@ -317,21 +317,16 @@ impl FakeModel {
         self.searched.lock().unwrap().clone()
     }
 
-    /// The sources and tag names received so far.
-    pub fn asked(&self) -> Vec<(SuggestionSource, Vec<String>)> {
+    /// The sources received so far.
+    pub fn asked(&self) -> Vec<SuggestionSource> {
         self.asked.lock().unwrap().clone()
     }
 }
 
 #[async_trait]
 impl DetailSuggestionPort for FakeModel {
-    async fn suggest_details(
-        &self,
-        source: &SuggestionSource,
-        known_tags: &[TagName],
-    ) -> ModelReply {
-        let tags = known_tags.iter().cloned().map(String::from).collect();
-        self.asked.lock().unwrap().push((source.clone(), tags));
+    async fn suggest_details(&self, source: &SuggestionSource) -> ModelReply {
+        self.asked.lock().unwrap().push(source.clone());
         assert!(!self.panics, "the model adapter broke");
         loop {
             let replied = self.replied.notified();

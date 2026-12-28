@@ -8,7 +8,6 @@ use packrat_application::{
     ThingBox,
 };
 use packrat_domain::photo::Photo;
-use packrat_domain::tag::TagName;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use reqwest::{Client, StatusCode, Url};
 use serde::Deserialize;
@@ -33,10 +32,9 @@ itself: a drill inside its closed case is \"Cordless drill\". Correct spelling m
 or material. Use only what you can see or were told. Use an empty string if there is nothing to \
 add.
 - tags: the one broad category the thing belongs to, such as \"camping\", \"documents\" or \
-\"bags\". Add a second only if it is just as true; do not list others. If one of existing_tags \
-means the same as your category, use its exact spelling; otherwise ignore existing_tags. Then \
-add the brand as its own tag if it is written on the thing, given in the text or unmistakable, \
-such as \"Bosch\"; leave it out if unsure. Never tag parts, materials or guesses.
+\"bags\". Add a second only if it is just as true; do not list others. Then add the brand as its \
+own tag only if you can read it on the thing, it is given in the text or it is unmistakable, such \
+as \"Bosch\"; leave it out if unsure. Never tag parts, materials or guesses.
 - is_container: true only for general storage that people put various unrelated belongings in, \
 such as a toolbox, drawer or shelf. A product with its own case, such as earbuds, glasses or a \
 drill, is not a container, even if the case is all you can see.
@@ -96,23 +94,16 @@ impl ChatApiModel {
         })
     }
 
-    fn details_request(&self, source: &SuggestionSource, known_tags: &[TagName]) -> Value {
-        let tags: Vec<&str> = known_tags.iter().map(TagName::as_str).collect();
+    fn details_request(&self, source: &SuggestionSource) -> Value {
         let content = match source {
             SuggestionSource::Text(typed) => json!(
                 json!({
-                    "existing_tags": tags,
                     "name": typed.name(),
                     "description": typed.description(),
                 })
                 .to_string()
             ),
-            SuggestionSource::Photo(photo) => {
-                json!([
-                    { "type": "text", "text": json!({ "existing_tags": tags }).to_string() },
-                    image_part(photo),
-                ])
-            }
+            SuggestionSource::Photo(photo) => json!([image_part(photo)]),
         };
         let schema = json!({
             "type": "object",
@@ -253,9 +244,8 @@ impl DetailSuggestionPort for ChatApiModel {
     async fn suggest_details(
         &self,
         source: &SuggestionSource,
-        known_tags: &[TagName],
     ) -> Result<SuggestedDetails, DetailSuggestionError> {
-        let reply: Reply = self.ask(&self.details_request(source, known_tags)).await?;
+        let reply: Reply = self.ask(&self.details_request(source)).await?;
         Ok(SuggestedDetails::new(
             &reply.name,
             &reply.description,
