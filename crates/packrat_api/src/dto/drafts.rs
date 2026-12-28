@@ -41,6 +41,8 @@ pub struct DraftDto {
     pub created: String,
     /// `waiting`, `processing`, `ready` or `failed`.
     pub state: &'static str,
+    /// Suggesting details failed, but will be tried again without anyone asking.
+    pub retrying: bool,
     pub name: Option<String>,
     pub description: Option<String>,
     pub tags: Vec<String>,
@@ -51,6 +53,7 @@ pub struct DraftDto {
 
 impl From<DraftWithAuthor> for DraftDto {
     fn from(DraftWithAuthor { draft, author }: DraftWithAuthor) -> Self {
+        let retrying = draft.is_retrying();
         let details = draft.details;
         Self {
             id: i64::from(draft.id),
@@ -58,6 +61,7 @@ impl From<DraftWithAuthor> for DraftDto {
             added_by: author.as_str().to_string(),
             created: draft.created.to_string(),
             state: draft.state.as_str(),
+            retrying,
             name: details.name.map(String::from),
             description: details.description.map(String::from),
             tags: details.tags.into_iter().map(String::from).collect(),

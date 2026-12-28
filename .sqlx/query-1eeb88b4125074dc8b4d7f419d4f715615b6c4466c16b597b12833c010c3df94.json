@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT d.id, d.tenant_id, d.photo_id, d.added_by,\n                  d.created AS \"created: Timestamp\", d.state, d.name, d.description, d.tags,\n                  d.is_container, d.location_id, d.edited_fields, u.email AS author\n           FROM drafts d\n           INNER JOIN users u ON u.id = d.added_by\n           WHERE d.tenant_id = $1 AND d.id = $2",
+  "query": "SELECT d.id, d.tenant_id, d.photo_id, d.added_by,\n                  d.created AS \"created: Timestamp\", d.state, d.attempts, d.name, d.description, d.tags,\n                  d.is_container, d.location_id, d.edited_fields, u.email AS author\n           FROM drafts d\n           INNER JOIN users u ON u.id = d.added_by\n           WHERE d.tenant_id = $1 AND d.id = $2",
   "describe": {
     "columns": [
       {
@@ -35,36 +35,41 @@
       },
       {
         "ordinal": 6,
+        "name": "attempts",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 7,
         "name": "name",
         "type_info": "Text"
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "description",
         "type_info": "Text"
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "tags",
         "type_info": "TextArray"
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "is_container",
         "type_info": "Bool"
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "location_id",
         "type_info": "Int8"
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "edited_fields",
         "type_info": "TextArray"
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "author",
         "type_info": "Text"
       }
@@ -82,6 +87,7 @@
       false,
       false,
       false,
+      false,
       true,
       true,
       false,
@@ -91,5 +97,5 @@
       false
     ]
   },
-  "hash": "d6369048c534487d8bafadbef30724e3ef77398be2a206a4826798ededdb43bc"
+  "hash": "1eeb88b4125074dc8b4d7f419d4f715615b6c4466c16b597b12833c010c3df94"
 }

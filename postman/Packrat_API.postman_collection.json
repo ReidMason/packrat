@@ -367,6 +367,26 @@
           "response": []
         },
         {
+          "name": "Retry draft",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts/1/retry",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Puts a failed draft back in the queue for suggested details and keeps its edits. **204** on success, also when it had not failed. **404** when the draft was already handled."
+          },
+          "response": []
+        },
+        {
+          "name": "Retry all failed drafts",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts/retry",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Does the same for every failed draft in the inbox. **204** on success."
+          },
+          "response": []
+        },
+        {
           "name": "Discard draft",
           "request": {
             "method": "DELETE",

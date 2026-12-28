@@ -16,6 +16,7 @@ use crate::handlers::auth::{login_handler, logout_handler};
 use crate::handlers::drafts::{
     add_draft_handler, approve_draft_handler, discard_draft_handler, edit_draft_handler,
     get_draft_handler, get_draft_photo_handler, list_drafts_handler, locate_drafts_handler,
+    retry_draft_handler, retry_failed_drafts_handler,
 };
 use crate::handlers::features::features_handler;
 use crate::handlers::health::health_handler;
@@ -101,6 +102,14 @@ fn api_router(state: AppState) -> Router {
         .route(
             "/tenants/{tenant_id}/drafts/{id}/approve",
             post(approve_draft_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/drafts/{id}/retry",
+            post(retry_draft_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/drafts/retry",
+            post(retry_failed_drafts_handler),
         )
         .route(
             "/tenants/{tenant_id}/drafts/{id}/photo",

@@ -100,7 +100,7 @@ impl SuggestedDetails {
         }
         Self {
             name: single_line(name, Self::MAX_NAME_CHARS).map(AssetName::from),
-            description: AssetDescription::parse(description)
+            description: AssetDescription::parse(&description.replace('\0', ""))
                 .filter(|d| d.as_str().chars().count() <= Self::MAX_DESCRIPTION_CHARS),
             tags: kept,
             is_container,

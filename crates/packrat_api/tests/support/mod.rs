@@ -1,7 +1,9 @@
 #![allow(dead_code)]
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::Router;
@@ -23,7 +25,14 @@ use packrat_domain::user::{Email, PasswordHash, User, UserId};
 use packrat_infrastructure::BlockingPasswordHasher;
 use serde_json::Value;
 use tokio::sync::{Notify, watch};
+use tokio::time::Instant;
 use tower::ServiceExt;
+
+struct StoredClaim {
+    draft: DraftId,
+    token: i64,
+    renewed: Instant,
+}
 
 #[derive(Default)]
 pub struct InMemory {
@@ -32,11 +41,14 @@ pub struct InMemory {
     assets: Mutex<Vec<AssetWithTags>>,
     tags: Mutex<Vec<Tag>>,
     drafts: Mutex<Vec<Draft>>,
-    claimed: Mutex<Option<DraftId>>,
+    claim: Mutex<Option<StoredClaim>>,
+    /// When each draft may next be claimed.
+    due: Mutex<HashMap<DraftId, Instant>>,
     photos: Mutex<Vec<(PhotoId, TenantId, Photo)>>,
     last_id: AtomicI64,
     hide_users_from_queries: AtomicBool,
     database_down: AtomicBool,
+    refuse_results: AtomicBool,
     denied: Mutex<Vec<PermissionSlug>>,
 }
 
@@ -50,6 +62,11 @@ impl InMemory {
 
     pub fn bring_database_back(&self) {
         self.database_down.store(false, Ordering::Relaxed);
+    }
+
+    /// Fails to store suggested details, as Postgres does for text it can't hold.
+    pub fn refuse_results(&self) {
+        self.refuse_results.store(true, Ordering::Relaxed);
     }
 
     pub fn deny(&self, permission: PermissionSlug) {
@@ -71,6 +88,14 @@ impl InMemory {
         let users = self.users.lock().unwrap();
         let author = users.iter().find(|u| u.id == draft.added_by)?.email.clone();
         Some(DraftWithAuthor { draft, author })
+    }
+
+    fn requeue_if_failed(&self, draft: &mut Draft) {
+        if draft.state == DraftState::Failed {
+            draft.state = DraftState::Waiting;
+            draft.attempts = 0;
+            self.due.lock().unwrap().insert(draft.id, Instant::now());
+        }
     }
 
     fn active_assets(&self, tenant_id: TenantId) -> Vec<AssetWithTags> {
@@ -135,12 +160,20 @@ pub struct FakeModel {
     reply: Mutex<Option<ModelReply>>,
     replied: Notify,
     asked: Mutex<Vec<(SuggestionSource, Vec<String>)>>,
+    panics: bool,
 }
 
 impl FakeModel {
     pub fn replying(reply: ModelReply) -> Arc<Self> {
         Arc::new(Self {
             reply: Mutex::new(Some(reply)),
+            ..Self::default()
+        })
+    }
+
+    pub fn panicking() -> Arc<Self> {
+        Arc::new(Self {
+            panics: true,
             ..Self::default()
         })
     }
@@ -170,6 +203,7 @@ impl DetailSuggestionPort for FakeModel {
     ) -> ModelReply {
         let tags = known_tags.iter().cloned().map(String::from).collect();
         self.asked.lock().unwrap().push((source.clone(), tags));
+        assert!(!self.panics, "the model adapter broke");
         loop {
             let replied = self.replied.notified();
             if let Some(reply) = self.reply.lock().unwrap().clone() {
@@ -669,6 +703,7 @@ impl DraftCommandPort for InMemory {
             added_by,
             created: AssetTimestamp::now(),
             state,
+            attempts: 0,
             details,
         };
         let added = self
@@ -676,6 +711,7 @@ impl DraftCommandPort for InMemory {
             .ok_or_else(|| DraftCommandError::Persist("unknown user".into()))?;
         let mut photos = self.photos.lock().unwrap();
         photos.push((draft.photo_id, tenant_id, photo));
+        self.due.lock().unwrap().insert(draft.id, Instant::now());
         self.drafts.lock().unwrap().push(draft);
         Ok(added)
     }
@@ -724,6 +760,26 @@ impl DraftCommandPort for InMemory {
         Ok(approved)
     }
 
+    async fn retry_draft(&self, tenant_id: TenantId, id: DraftId) -> Result<(), DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut drafts = self.drafts.lock().unwrap();
+        let draft = drafts
+            .iter_mut()
+            .find(|d| d.tenant_id == tenant_id && d.id == id)
+            .ok_or(DraftCommandError::NotFound)?;
+        self.requeue_if_failed(draft);
+        Ok(())
+    }
+
+    async fn retry_failed_drafts(&self, tenant_id: TenantId) -> Result<(), DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut drafts = self.drafts.lock().unwrap();
+        for draft in drafts.iter_mut().filter(|d| d.tenant_id == tenant_id) {
+            self.requeue_if_failed(draft);
+        }
+        Ok(())
+    }
+
     async fn discard_draft(
         &self,
         tenant_id: TenantId,
@@ -748,35 +804,91 @@ impl DraftCommandPort for InMemory {
 
 #[async_trait]
 impl DraftQueuePort for InMemory {
-    async fn claim_next_draft(&self) -> Result<Option<Draft>, DraftCommandError> {
+    async fn claim_next_draft(&self) -> Result<Option<DraftClaim>, DraftCommandError> {
         self.check(DraftCommandError::Persist)?;
-        let mut claimed = self.claimed.lock().unwrap();
-        if claimed.is_some() {
+        let mut claim = self.claim.lock().unwrap();
+        if claim.is_some() {
             return Ok(None);
         }
         let mut drafts = self.drafts.lock().unwrap();
-        let next = drafts.iter_mut().find(|d| d.state == DraftState::Waiting);
+        let due = self.due.lock().unwrap();
+        let next = drafts
+            .iter_mut()
+            .filter(|d| d.state == DraftState::Waiting && due[&d.id] <= Instant::now())
+            .min_by_key(|d| (due[&d.id], i64::from(d.id)));
         Ok(next.map(|draft| {
+            draft.attempts += 1;
             draft.state = DraftState::Processing;
-            *claimed = Some(draft.id);
-            draft.clone()
+            let token = self.next_id();
+            *claim = Some(StoredClaim {
+                draft: draft.id,
+                token,
+                renewed: Instant::now(),
+            });
+            DraftClaim {
+                draft: draft.clone(),
+                token,
+            }
+        }))
+    }
+
+    async fn renew_claim(&self, claim: &DraftClaim) -> Result<bool, DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut stored = self.claim.lock().unwrap();
+        let held = stored.as_mut().filter(|held| held.token == claim.token);
+        Ok(held.map(|held| held.renewed = Instant::now()).is_some())
+    }
+
+    async fn take_over_claim(
+        &self,
+        silence: Duration,
+    ) -> Result<Option<DraftClaim>, DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut stored = self.claim.lock().unwrap();
+        let Some(held) = stored.as_mut().filter(|c| c.renewed.elapsed() >= silence) else {
+            return Ok(None);
+        };
+        let drafts = self.drafts.lock().unwrap();
+        let Some(draft) = drafts.iter().find(|d| d.id == held.draft).cloned() else {
+            *stored = None;
+            return Ok(None);
+        };
+        held.token = self.next_id();
+        held.renewed = Instant::now();
+        Ok(Some(DraftClaim {
+            draft,
+            token: held.token,
         }))
     }
 
     async fn finish_draft(
         &self,
-        draft: &Draft,
+        claim: &DraftClaim,
         outcome: DraftOutcome,
     ) -> Result<(), DraftCommandError> {
         self.check(DraftCommandError::Persist)?;
-        let mut claimed = self.claimed.lock().unwrap();
-        if *claimed != Some(draft.id) {
+        if matches!(outcome, DraftOutcome::Ready(Some(_)))
+            && self.refuse_results.load(Ordering::Relaxed)
+        {
+            return Err(DraftCommandError::Persist("invalid byte sequence".into()));
+        }
+        let draft = &claim.draft;
+        let mut stored = self.claim.lock().unwrap();
+        if stored.as_ref().map(|held| held.token) != Some(claim.token) {
             return Ok(());
         }
-        *claimed = None;
+        *stored = None;
         let mut drafts = self.drafts.lock().unwrap();
         if let Some(stored) = drafts.iter_mut().find(|d| d.id == draft.id) {
             stored.state = outcome.state();
+            match outcome {
+                DraftOutcome::RetryAfter(delay) => {
+                    let due = Instant::now() + delay;
+                    self.due.lock().unwrap().insert(draft.id, due);
+                }
+                DraftOutcome::Interrupted => stored.attempts -= 1,
+                _ => {}
+            }
             if let DraftOutcome::Ready(Some(suggested)) = outcome {
                 stored.details.fill_unedited(suggested.into());
             }

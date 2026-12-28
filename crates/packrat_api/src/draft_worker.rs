@@ -2,18 +2,24 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use packrat_application::{
-    DetailSuggestionPort, DraftCommandError, DraftOutcome, DraftQueryPort, DraftQueuePort,
-    PhotoQueryPort, TagQueryPort, suggest_for_draft,
+    DetailSuggestionPort, DraftClaim, DraftCommandError, DraftOutcome, DraftQueryPort,
+    DraftQueuePort, PhotoQueryPort, TagQueryPort, suggest_for_draft,
 };
 use packrat_domain::draft::Draft;
 use tokio::sync::watch;
+use tokio::task::JoinSet;
 
 use crate::state::AppState;
 
 const CHECK_QUEUE_EVERY: Duration = Duration::from_secs(1);
 const RETRY_DATABASE_AFTER: Duration = Duration::from_secs(5);
+const RENEW_CLAIM_EVERY: Duration = Duration::from_secs(10);
+/// Allows for several failed renewals. The model's timeout does not matter here.
+const ABANDONED_AFTER: Duration = Duration::from_secs(60);
+const MAX_REFUSED_SAVES: u32 = 3;
 
 /// Fills in waiting drafts in the background, one at a time.
+#[derive(Clone)]
 pub struct DraftWorker {
     queue: Arc<dyn DraftQueuePort>,
     drafts: Arc<dyn DraftQueryPort>,
@@ -51,30 +57,97 @@ impl DraftWorker {
         }
     }
 
-    /// Processes the oldest waiting draft, or puts it back in the queue if `stop` becomes true.
-    /// Returns whether there was one.
+    /// Processes the next waiting draft, or puts it back in the queue if `stop` becomes true. First
+    /// deals with a draft whose server disappeared. Returns whether there was either.
     pub async fn process_next(
         &self,
         stop: &mut watch::Receiver<bool>,
     ) -> Result<bool, DraftCommandError> {
-        let Some(draft) = self.queue.claim_next_draft().await? else {
+        if let Some(abandoned) = self.queue.take_over_claim(ABANDONED_AFTER).await? {
+            let draft = &abandoned.draft;
+            let outcome = DraftOutcome::after_failure(draft.attempts);
+            tracing::warn!(
+                draft = i64::from(draft.id),
+                attempt = draft.attempts,
+                next = ?outcome,
+                "a server disappeared while filling in a draft"
+            );
+            self.finish(&abandoned, outcome, stop).await?;
+            return Ok(true);
+        }
+        let Some(claim) = self.queue.claim_next_draft().await? else {
             return Ok(false);
         };
         let outcome = tokio::select! {
             biased;
             () = stopped(stop) => DraftOutcome::Interrupted,
-            outcome = self.suggest(&draft) => outcome,
+            () = self.lost(&claim) => {
+                tracing::warn!(
+                    draft = i64::from(claim.draft.id),
+                    "another server took over a draft, so its result is dropped"
+                );
+                return Ok(true);
+            }
+            outcome = self.suggest_apart(&claim.draft) => outcome,
         };
-        // Giving up here would leave the draft claimed, which blocks every other one.
-        while let Err(err) = self.queue.finish_draft(&draft, outcome.clone()).await {
-            tracing::error!(draft = i64::from(draft.id), error = %err, "could not save a draft's result");
+        self.finish(&claim, outcome, stop).await?;
+        Ok(true)
+    }
+
+    /// Keeps renewing the claim, and ends only once it is lost.
+    async fn lost(&self, claim: &DraftClaim) {
+        loop {
+            tokio::time::sleep(RENEW_CLAIM_EVERY).await;
+            match self.queue.renew_claim(claim).await {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(err) => {
+                    tracing::error!(error = %err, "could not renew the claim on a draft");
+                }
+            }
+        }
+    }
+
+    /// Runs in its own task, so a panic is one more failure instead of the end of the worker.
+    async fn suggest_apart(&self, draft: &Draft) -> DraftOutcome {
+        let mut task = JoinSet::new();
+        let (worker, own_draft) = (self.clone(), draft.clone());
+        task.spawn(async move { worker.suggest(&own_draft).await });
+        match task.join_next().await {
+            Some(Ok(outcome)) => outcome,
+            _ => {
+                tracing::error!(draft = i64::from(draft.id), "filling in a draft panicked");
+                DraftOutcome::after_failure(draft.attempts)
+            }
+        }
+    }
+
+    /// Saves the outcome, however long the database is down. A result that is refused while the
+    /// database is up counts as a failure, as it would hold up every other draft.
+    async fn finish(
+        &self,
+        claim: &DraftClaim,
+        mut outcome: DraftOutcome,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Result<(), DraftCommandError> {
+        let mut refused = 0;
+        while let Err(err) = self.queue.finish_draft(claim, outcome.clone()).await {
+            tracing::error!(draft = i64::from(claim.draft.id), error = %err, "could not save a draft's result");
             tokio::select! {
                 biased;
                 () = stopped(stop) => return Err(err),
                 () = tokio::time::sleep(RETRY_DATABASE_AFTER) => {}
             }
+            match self.queue.renew_claim(claim).await {
+                Ok(true) => refused += 1,
+                Ok(false) => return Ok(()),
+                Err(_) => {}
+            }
+            if refused == MAX_REFUSED_SAVES {
+                outcome = DraftOutcome::after_failure(claim.draft.attempts);
+            }
         }
-        Ok(true)
+        Ok(())
     }
 
     async fn suggest(&self, draft: &Draft) -> DraftOutcome {
@@ -92,8 +165,15 @@ impl DraftWorker {
         match suggested {
             Ok(details) => DraftOutcome::Ready(details),
             Err(err) => {
-                tracing::warn!(draft = i64::from(draft.id), error = %err, "could not fill in a draft");
-                DraftOutcome::Failed
+                let outcome = DraftOutcome::after_failure(draft.attempts);
+                tracing::warn!(
+                    draft = i64::from(draft.id),
+                    attempt = draft.attempts,
+                    error = %err,
+                    next = ?outcome,
+                    "could not fill in a draft"
+                );
+                outcome
             }
         }
     }
