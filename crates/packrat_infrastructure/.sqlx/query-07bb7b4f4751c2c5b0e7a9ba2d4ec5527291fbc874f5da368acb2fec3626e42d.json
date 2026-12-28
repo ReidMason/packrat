@@ -1,15 +1,14 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE drafts SET state = $1 WHERE id = $2",
+  "query": "UPDATE draft_claim SET renewed = NOW() WHERE token = $1",
   "describe": {
     "columns": [],
     "parameters": {
       "Left": [
-        "Text",
         "Int8"
       ]
     },
     "nullable": []
   },
-  "hash": "2683818b4e89d3d9262caa82e6caa3d8376fdc1d109c0c253a6a3fc23ebd73d8"
+  "hash": "07bb7b4f4751c2c5b0e7a9ba2d4ec5527291fbc874f5da368acb2fec3626e42d"
 }

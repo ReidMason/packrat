@@ -75,6 +75,7 @@ mod tests {
             added_by: "ada@example.com".into(),
             created: String::new(),
             state,
+            retrying: false,
             name: None,
             description: None,
             tags: vec![],

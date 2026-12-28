@@ -110,7 +110,14 @@ impl Client {
         let (status, body) = self.get(&format!("{DRAFTS}/{draft}")).await;
         assert_eq!(status, StatusCode::OK);
         let mut details = body["data"].clone();
-        for key in ["id", "tenant_id", "added_by", "created", "state"] {
+        for key in [
+            "id",
+            "tenant_id",
+            "added_by",
+            "created",
+            "state",
+            "retrying",
+        ] {
             details.as_object_mut().unwrap().remove(key);
         }
         details
@@ -328,6 +335,8 @@ async fn drafts_require_permission_to_edit_assets() {
         (Method::GET, format!("{draft}/photo")),
         (Method::PATCH, draft.clone()),
         (Method::POST, format!("{draft}/approve")),
+        (Method::POST, format!("{draft}/retry")),
+        (Method::POST, format!("{DRAFTS}/retry")),
         (Method::DELETE, draft),
     ] {
         let (status, _) = client.send(method.clone(), &path, json!({})).await;
@@ -346,6 +355,7 @@ async fn a_draft_cannot_be_reached_through_another_workspace() {
         (Method::GET, format!("{elsewhere}/photo")),
         (Method::PATCH, elsewhere.clone()),
         (Method::POST, format!("{elsewhere}/approve")),
+        (Method::POST, format!("{elsewhere}/retry")),
         (Method::DELETE, elsewhere),
     ] {
         let (status, _) = client.send(method.clone(), &path, json!({})).await;

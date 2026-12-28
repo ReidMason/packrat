@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM draft_claim WHERE draft_id = $1",
+  "query": "DELETE FROM draft_claim WHERE token = $1",
   "describe": {
     "columns": [],
     "parameters": {
@@ -10,5 +10,5 @@
     },
     "nullable": []
   },
-  "hash": "eb0404088dc4265ecfff5d7b68cf70900861725cd32ffbff2034ae5a0cab8047"
+  "hash": "fa8bfc69cb20fab6e881769f041e3f019eab06ad9cde4ac1300562e303e12c16"
 }

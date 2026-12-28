@@ -6,7 +6,7 @@ use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use packrat_application::{
     DraftCommandError, add_draft, approve_draft, discard_draft, edit_draft, get_draft,
-    get_draft_photo, list_drafts, locate_drafts,
+    get_draft_photo, list_drafts, locate_drafts, retry_draft, retry_failed_drafts,
 };
 use packrat_domain::PermissionSlug;
 use packrat_domain::asset::{AssetId, AssetName};
@@ -201,6 +201,34 @@ pub async fn approve_draft_handler(
         StatusCode::CREATED,
         Json(SuccessBody::new(AssetDto::from_asset_with_tags(asset))),
     ))
+}
+
+pub async fn retry_draft_handler(
+    State(state): State<AppState>,
+    Extension(session): Extension<AuthSession>,
+    Path((tenant_id, id)): Path<(i64, i64)>,
+) -> Result<StatusCode, ApiError> {
+    ensure_can_edit(&state, &session, tenant_id).await?;
+    retry_draft(
+        state.draft_command.as_ref(),
+        TenantId::from(tenant_id),
+        DraftId::from(id),
+    )
+    .await
+    .map(|_| StatusCode::NO_CONTENT)
+    .map_err(command_error)
+}
+
+pub async fn retry_failed_drafts_handler(
+    State(state): State<AppState>,
+    Extension(session): Extension<AuthSession>,
+    Path(tenant_id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    ensure_can_edit(&state, &session, tenant_id).await?;
+    retry_failed_drafts(state.draft_command.as_ref(), TenantId::from(tenant_id))
+        .await
+        .map(|_| StatusCode::NO_CONTENT)
+        .map_err(command_error)
 }
 
 pub async fn discard_draft_handler(

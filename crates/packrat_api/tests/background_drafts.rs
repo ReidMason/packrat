@@ -73,6 +73,11 @@ impl Client {
         assert_eq!(status, StatusCode::NO_CONTENT);
     }
 
+    async fn retry(&self, draft: i64) -> StatusCode {
+        let path = format!("{DRAFTS}/{draft}/retry");
+        self.send(Method::POST, &path, json!({})).await.0
+    }
+
     async fn states(&self) -> Vec<Value> {
         let (_, body) = self.send(Method::GET, DRAFTS, json!({})).await;
         let drafts = body["data"].as_array().unwrap();
@@ -318,14 +323,52 @@ async fn drafts_left_waiting_become_ready_once_the_host_removes_the_model() {
     assert_eq!(client.states().await, ["ready"]);
 }
 
-#[tokio::test]
+const MINUTE: Duration = Duration::from_secs(60);
+
+fn outage() -> DetailSuggestionError {
+    DetailSuggestionError::Unavailable("10.0.0.5 refused".into())
+}
+
+/// Lets every automatic attempt at the waiting drafts go by.
+async fn use_up_attempts(client: &Client) {
+    for _ in 0..12 {
+        while client.app.process_next_draft().await {}
+        tokio::time::advance(60 * MINUTE).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_draft_is_tried_again_after_growing_delays_until_it_runs_out_of_attempts() {
+    let model = FakeModel::replying(Err(outage()));
+    let client = Client::new(Some(model.clone())).await;
+    let id = client.draft().await;
+    assert_eq!(client.get(id).await["retrying"], false);
+
+    for minutes in [1, 5, 15, 60, 240] {
+        assert!(client.app.process_next_draft().await);
+        let draft = client.get(id).await;
+        assert_eq!(draft["state"], "waiting");
+        assert_eq!(draft["retrying"], true);
+        tokio::time::advance(minutes * MINUTE - Duration::from_secs(1)).await;
+        assert!(!client.app.process_next_draft().await);
+        tokio::time::advance(Duration::from_secs(1)).await;
+    }
+    assert!(client.app.process_next_draft().await);
+
+    let draft = client.get(id).await;
+    assert_eq!(draft["state"], "failed");
+    assert_eq!(draft["retrying"], false);
+    assert_eq!(model.asked().len(), 6);
+    tokio::time::advance(24 * 60 * MINUTE).await;
+    assert!(!client.app.process_next_draft().await);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_failed_draft_keeps_its_photo_and_can_be_filled_in_by_hand() {
-    let failure = DetailSuggestionError::Unavailable("10.0.0.5 refused".into());
-    let model = FakeModel::replying(Err(failure));
-    let client = Client::new(Some(model)).await;
+    let client = Client::new(Some(FakeModel::replying(Err(outage())))).await;
     let id = client.draft().await;
 
-    assert!(client.app.process_next_draft().await);
+    use_up_attempts(&client).await;
 
     let failed = client.get(id).await;
     assert_eq!(failed["state"], "failed");
@@ -390,4 +433,232 @@ async fn the_worker_picks_up_new_drafts_until_it_is_stopped() {
 
     client.app.stop_worker();
     worker.await.unwrap();
+}
+
+/// Starts on the next draft, then disappears as a killed server would.
+async fn crash_while_processing(app: &TestApp, model: &FakeModel) {
+    let asked = model.asked().len();
+    tokio::select! {
+        _ = app.process_next_draft() => panic!("the draft was finished"),
+        () = async {
+            while model.asked().len() == asked {
+                tokio::task::yield_now().await;
+            }
+        } => {}
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_draft_left_processing_by_a_crash_goes_back_in_the_queue() {
+    let model = FakeModel::never_replying();
+    let client = Client::new(Some(model.clone())).await;
+    let (id, next) = (client.draft().await, client.draft().await);
+    crash_while_processing(&client.app, &model).await;
+    assert_eq!(client.states().await, ["processing", "waiting"]);
+
+    let server = client
+        .app
+        .restarted(Some(FakeModel::replying(Ok(toolbox()))));
+    assert!(!server.process_next_draft().await);
+    tokio::time::advance(MINUTE).await;
+    assert!(server.process_next_draft().await);
+
+    assert_eq!(client.states().await, ["waiting", "waiting"]);
+    assert_eq!(client.get(id).await["retrying"], true);
+    assert!(server.process_next_draft().await);
+    assert_eq!(client.get(next).await["state"], "ready");
+    tokio::time::advance(MINUTE).await;
+    assert!(server.process_next_draft().await);
+    assert_eq!(client.get(id).await["name"], "Toolbox");
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_server_leaves_a_slow_draft_to_the_server_working_on_it() {
+    let model = FakeModel::never_replying();
+    let client = Client::new(Some(model.clone())).await;
+    let id = client.draft().await;
+    let other_model = FakeModel::replying(Ok(toolbox()));
+    let other_server = client.app.restarted(Some(other_model.clone()));
+
+    let slow = SuggestedDetails::new("Slow answer", "", &[] as &[&str], false);
+    while_processing(&client, &model, slow, async {
+        for _ in 0..3 * 60 {
+            tokio::time::sleep(MINUTE).await;
+            assert!(!other_server.process_next_draft().await);
+        }
+    })
+    .await;
+
+    assert_eq!(client.get(id).await["name"], "Slow answer");
+    assert!(other_model.asked().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_that_lost_its_draft_does_not_overwrite_the_newer_attempt() {
+    let frozen_model = FakeModel::never_replying();
+    let client = Client::new(Some(frozen_model.clone())).await;
+    let id = client.draft().await;
+    let model = FakeModel::never_replying();
+    let other_server = client.app.restarted(Some(model.clone()));
+    let mut frozen = Box::pin(client.app.process_next_draft());
+    while frozen_model.asked().is_empty() {
+        tokio::select! {
+            biased;
+            _ = &mut frozen => panic!("the draft was finished"),
+            () = tokio::task::yield_now() => {}
+        }
+    }
+
+    tokio::time::advance(MINUTE).await;
+    assert!(other_server.process_next_draft().await);
+    tokio::time::advance(MINUTE).await;
+    let (newer, ()) = tokio::join!(other_server.process_next_draft(), async {
+        while model.asked().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        let late = SuggestedDetails::new("Late answer", "", &["Late"], false);
+        frozen_model.reply(Ok(late));
+        assert!(frozen.await);
+        assert_eq!(client.get(id).await["state"], "processing");
+        assert_eq!(client.get(id).await["name"], Value::Null);
+        model.reply(Ok(toolbox()));
+    });
+
+    assert!(newer);
+    let draft = client.get(id).await;
+    assert_eq!(draft["name"], "Toolbox");
+    assert_eq!(draft["tags"], json!(["Storage"]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_draft_that_crashes_the_server_every_time_runs_out_of_attempts() {
+    let model = FakeModel::never_replying();
+    let client = Client::new(Some(model.clone())).await;
+    let id = client.draft().await;
+
+    for _ in 0..6 {
+        crash_while_processing(&client.app, &model).await;
+        tokio::time::advance(MINUTE).await;
+        assert!(client.app.process_next_draft().await);
+        tokio::time::advance(240 * MINUTE).await;
+    }
+
+    assert_eq!(client.get(id).await["state"], "failed");
+    assert!(!client.app.process_next_draft().await);
+    assert_eq!(model.asked().len(), 6);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_draft_discarded_after_a_crash_does_not_hold_up_the_queue() {
+    let model = FakeModel::never_replying();
+    let client = Client::new(Some(model.clone())).await;
+    let (id, next) = (client.draft().await, client.draft().await);
+    crash_while_processing(&client.app, &model).await;
+    client.discard(id).await;
+
+    tokio::time::advance(MINUTE).await;
+    model.reply(Ok(toolbox()));
+    assert!(client.app.process_next_draft().await);
+
+    assert_eq!(client.get(next).await["state"], "ready");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_draft_that_breaks_the_worker_is_a_failed_attempt() {
+    let client = Client::new(Some(FakeModel::panicking())).await;
+    client.draft().await;
+    client.draft().await;
+
+    assert!(client.app.process_next_draft().await);
+    assert!(client.app.process_next_draft().await);
+
+    assert_eq!(client.states().await, ["waiting", "waiting"]);
+    use_up_attempts(&client).await;
+    assert_eq!(client.states().await, ["failed", "failed"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_result_that_can_never_be_saved_does_not_hold_up_the_queue() {
+    let client = Client::new(Some(FakeModel::replying(Ok(toolbox())))).await;
+    client.app.store.refuse_results();
+    let id = client.draft().await;
+
+    let processed = tokio::time::timeout(5 * MINUTE, client.app.process_next_draft()).await;
+
+    assert_eq!(processed, Ok(true));
+    assert_eq!(client.get(id).await["retrying"], true);
+}
+
+#[tokio::test(start_paused = true)]
+async fn retrying_a_failed_draft_puts_it_back_in_the_queue_and_keeps_its_edits() {
+    let model = FakeModel::replying(Err(outage()));
+    let client = Client::new(Some(model.clone())).await;
+    let id = client.draft().await;
+    client.edit(id, json!({ "name": "Tackle box" })).await;
+    use_up_attempts(&client).await;
+    assert_eq!(client.get(id).await["state"], "failed");
+
+    for _ in 0..2 {
+        assert_eq!(client.retry(id).await, StatusCode::NO_CONTENT);
+        let draft = client.get(id).await;
+        assert_eq!(draft["state"], "waiting");
+        assert_eq!(draft["retrying"], false);
+    }
+
+    assert!(client.app.process_next_draft().await);
+    assert_eq!(client.get(id).await["retrying"], true);
+    model.reply(Ok(toolbox()));
+    tokio::time::advance(MINUTE).await;
+    assert!(client.app.process_next_draft().await);
+    let draft = client.get(id).await;
+    assert_eq!(draft["name"], "Tackle box");
+    assert_eq!(draft["description"], "Red steel toolbox");
+
+    assert_eq!(client.retry(id).await, StatusCode::NO_CONTENT);
+    assert_eq!(client.get(id).await["state"], "ready");
+    client.discard(id).await;
+    assert_eq!(client.retry(id).await, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(start_paused = true)]
+async fn fifty_drafts_outlast_an_outage_of_an_hour_without_anyone_asking() {
+    let model = FakeModel::replying(Err(outage()));
+    let client = Client::new(Some(model.clone())).await;
+    for _ in 0..50 {
+        client.draft().await;
+    }
+    let worker = tokio::spawn(client.app.run_worker());
+
+    tokio::time::sleep(60 * MINUTE).await;
+    assert_eq!(client.states().await, vec!["waiting"; 50]);
+    model.reply(Ok(toolbox()));
+    tokio::time::sleep(60 * MINUTE).await;
+
+    assert_eq!(client.states().await, vec!["ready"; 50]);
+    client.app.stop_worker();
+    worker.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_failed_draft_in_a_workspace_can_be_retried_at_once() {
+    let model = FakeModel::replying(Err(outage()));
+    let client = Client::new(Some(model.clone())).await;
+    client.upload_to(2).await;
+    for _ in 0..50 {
+        client.draft().await;
+    }
+    use_up_attempts(&client).await;
+    assert_eq!(client.states().await, vec!["failed"; 50]);
+    model.reply(Ok(toolbox()));
+
+    let path = format!("{DRAFTS}/retry");
+    let (status, _) = client.send(Method::POST, &path, json!({})).await;
+
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(client.states().await, vec!["waiting"; 50]);
+    while client.app.process_next_draft().await {}
+    assert_eq!(client.states().await, vec!["ready"; 50]);
+    let path = "/api/tenants/2/drafts";
+    let (_, elsewhere) = client.send(Method::GET, path, json!({})).await;
+    assert_eq!(elsewhere["data"][0]["state"], "failed");
 }

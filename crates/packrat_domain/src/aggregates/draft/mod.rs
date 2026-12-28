@@ -15,5 +15,15 @@ pub struct Draft {
     pub added_by: UserId,
     pub created: AssetTimestamp,
     pub state: DraftState,
+    /// How often getting suggested details was attempted since the draft was added or last retried
+    /// by hand, including any attempt under way.
+    pub attempts: u32,
     pub details: DraftDetails,
+}
+
+impl Draft {
+    /// Whether the last attempt failed and another will follow by itself.
+    pub fn is_retrying(&self) -> bool {
+        self.state == DraftState::Waiting && self.attempts > 0
+    }
 }

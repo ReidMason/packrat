@@ -22,10 +22,12 @@ pub fn DraftDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
         edits.settled().await;
         api_client::get_draft(&api_base(), tenant_id(), id(), auth_token().as_deref()).await
     };
+    let polled = use_polled(load, |draft: &DraftDto| draft.state.is_unfinished());
     let Polled {
         loaded: draft,
         gone,
-    } = use_polled(load, |draft: &DraftDto| draft.state.is_unfinished());
+        ..
+    } = polled;
 
     // The draft being approved or discarded here, which is not news when it is then gone.
     let handling = use_signal(|| Option::<i64>::None);
@@ -77,7 +79,7 @@ pub fn DraftDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
                                 h1 { class: "text-2xl font-semibold text-ui-text tracking-tight", "Draft" }
                                 p { class: "text-sm text-ui-text-muted break-words", "Added by {draft.added_by}" }
                                 if gone().is_none() {
-                                    SuggestionStatus { state: draft.state }
+                                    SuggestionStatus { draft: draft.clone(), on_retried: move |_| polled.restart() }
                                 }
                             }
                             DraftEditor { draft: draft.clone(), handling }
@@ -94,19 +96,72 @@ pub fn DraftDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
 }
 
 #[component]
-fn SuggestionStatus(state: DraftState) -> Element {
-    let message = match state {
+fn SuggestionStatus(draft: DraftDto, on_retried: EventHandler<()>) -> Element {
+    let edits = use_context::<DraftEdits>();
+    let handled = matches!(
+        edits.state(draft.id),
+        SaveState::Failed(DraftError::AlreadyHandled(_))
+    );
+    let message = match draft.state {
+        DraftState::Waiting if draft.retrying => {
+            "Details could not be suggested yet. Packrat will try again later. You can fill it in yourself in the meantime."
+        }
         DraftState::Waiting => {
             "Waiting for suggested details. You can fill it in yourself in the meantime."
         }
         DraftState::Processing => {
             "Getting suggested details. Anything you fill in yourself is kept."
         }
-        DraftState::Failed => "Details could not be suggested. Fill them in yourself.",
+        DraftState::Failed => "Details could not be suggested. Fill them in yourself, or try again.",
         DraftState::Ready => "",
     };
     rsx! {
         p { role: "status", class: "text-sm text-ui-text-muted", "{message}" }
+        if draft.state == DraftState::Failed && !handled {
+            RetryDraft { tenant_id: draft.tenant_id, id: draft.id, on_retried }
+        }
+    }
+}
+
+#[component]
+fn RetryDraft(tenant_id: i64, id: i64, on_retried: EventHandler<()>) -> Element {
+    let api_base = use_context::<Signal<String>>();
+    let auth_token = use_context::<Signal<Option<String>>>();
+    let edits = use_context::<DraftEdits>();
+
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| Option::<String>::None);
+
+    let retry = move |_| async move {
+        let to = SaveTo {
+            api_base: api_base(),
+            token: auth_token(),
+            tenant_id,
+            draft_id: id,
+        };
+        busy.set(true);
+        error.set(None);
+        let retried =
+            api_client::retry_draft(&to.api_base, tenant_id, id, to.token.as_deref()).await;
+        busy.set(false);
+        match retried {
+            Ok(()) => on_retried.call(()),
+            Err(DraftError::AlreadyHandled(message)) => edits.already_handled(to, message),
+            Err(DraftError::Other(message)) => error.set(Some(message)),
+        }
+    };
+
+    rsx! {
+        button {
+            r#type: "button",
+            class: "text-sm font-medium text-ui-primary hover:underline disabled:opacity-50",
+            disabled: busy(),
+            onclick: retry,
+            if busy() { "Retrying…" } else { "Retry" }
+        }
+        if let Some(message) = error() {
+            p { role: "alert", class: "text-sm text-ui-error", "{message}" }
+        }
     }
 }
 
