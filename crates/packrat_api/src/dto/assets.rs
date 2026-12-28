@@ -1,6 +1,6 @@
 use packrat_application::AssetWithTags;
 use packrat_domain::asset::Asset;
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::tags::TagDto;
 
@@ -9,6 +9,19 @@ pub struct CreateAssetDto {
     pub name: String,
     #[serde(default)]
     pub parent_id: Option<i64>,
+}
+
+/// Omitting `parent_id` keeps the current parent; `null` moves the asset to the top level.
+#[derive(serde::Deserialize)]
+pub struct UpdateAssetDto {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    pub parent_id: Option<Option<i64>>,
+}
+
+fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Option<i64>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
 }
 
 #[derive(serde::Deserialize)]

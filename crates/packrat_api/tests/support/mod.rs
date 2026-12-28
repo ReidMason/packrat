@@ -28,6 +28,7 @@ pub struct InMemory {
     tags: Mutex<Vec<Tag>>,
     hide_users_from_queries: AtomicBool,
     database_down: AtomicBool,
+    denied: Mutex<Vec<PermissionSlug>>,
 }
 
 pub const DATABASE_ERROR: &str = "connection to 10.0.0.5 refused";
@@ -36,6 +37,10 @@ impl InMemory {
     /// Fails every user, asset and tag operation. Sessions and permissions keep working.
     pub fn take_database_down(&self) {
         self.database_down.store(true, Ordering::Relaxed);
+    }
+
+    pub fn deny(&self, permission: PermissionSlug) {
+        self.denied.lock().unwrap().push(permission);
     }
 
     fn check<E>(&self, error: impl FnOnce(String) -> E) -> Result<(), E> {
@@ -231,9 +236,9 @@ impl AuthorizationQueryPort for InMemory {
         &self,
         _: UserId,
         _: TenantId,
-        _: PermissionSlug,
+        permission: PermissionSlug,
     ) -> Result<bool, String> {
-        Ok(true)
+        Ok(!self.denied.lock().unwrap().contains(&permission))
     }
 }
 
@@ -264,11 +269,41 @@ impl AssetCommandPort for InMemory {
 
     async fn update_asset(
         &self,
-        _: TenantId,
-        _: AssetId,
-        _: PartialAsset,
+        tenant_id: TenantId,
+        id: AssetId,
+        changes: PartialAsset,
     ) -> Result<(), AssetCommandError> {
-        unimplemented!()
+        self.check(AssetCommandError::Persist)?;
+        let mut assets = self.assets.lock().unwrap();
+        let find = |id| {
+            assets
+                .iter()
+                .map(|a| &a.asset)
+                .find(|a| a.id == id && !a.is_deleted())
+        };
+        if let Some(Some(parent)) = changes.parent {
+            match find(parent) {
+                None => return Err(AssetCommandError::ParentNotFound),
+                Some(a) if a.tenant_id != tenant_id => {
+                    return Err(AssetCommandError::ParentInAnotherTenant);
+                }
+                Some(_) => {}
+            }
+            let mut ancestor = Some(parent);
+            while let Some(current) = ancestor {
+                if current == id {
+                    return Err(AssetCommandError::ParentInsideAsset);
+                }
+                ancestor = find(current).and_then(|a| a.parent);
+            }
+        }
+        assets
+            .iter_mut()
+            .map(|a| &mut a.asset)
+            .find(|a| a.id == id && a.tenant_id == tenant_id && !a.is_deleted())
+            .ok_or(AssetCommandError::NotFound)?
+            .apply_partial(changes);
+        Ok(())
     }
 
     async fn delete_asset(
