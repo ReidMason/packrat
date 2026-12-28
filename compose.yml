@@ -1,12 +1,12 @@
 services:
   postgres:
-    image: postgres:14.22
+    image: postgres:18
     environment:
       POSTGRES_USER: packrat
       POSTGRES_PASSWORD: packrat
       POSTGRES_DB: packrat
     volumes:
-      - ./data/postgres:/var/lib/postgresql/data
+      - ./data/postgres:/var/lib/postgresql
     ports:
       - "127.0.0.1:5432:5432"
     healthcheck:
