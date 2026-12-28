@@ -2,6 +2,7 @@ use dioxus::core::Task;
 use dioxus::prelude::*;
 
 use crate::api_client::{self, SuggestDetailsRequest, SuggestedDetailsDto};
+use crate::features::use_has_model;
 
 /// Fields a person has changed, which suggestions must leave alone.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -30,12 +31,8 @@ pub fn SuggestDetails(
     let auth_token = use_context::<Signal<Option<String>>>();
     let mut message = use_signal(|| Option::<Result<&'static str, String>>::None);
 
-    let available = use_resource(move || async move {
-        api_client::fetch_features(&api_base(), auth_token().as_deref())
-            .await
-            .is_ok_and(|features| features.suggest_details)
-    });
-    if available() != Some(true) {
+    let has_model = use_has_model();
+    if has_model() != Some(true) {
         return rsx! {};
     }
 

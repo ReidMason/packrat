@@ -1,6 +1,7 @@
 //! HTTP client for the Packrat Axum API (`/api/*`).
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use reqwest::{RequestBuilder, StatusCode};
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 use crate::photo::Photo;
@@ -116,6 +117,21 @@ pub struct DraftDto {
     pub edited_fields: Vec<String>,
     /// Goes up with every change to the details above.
     pub revision: i64,
+}
+
+/// A photo of several things, until drafts replace it. It is never [`DraftState::Ready`].
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct GroupPhotoDto {
+    pub id: i64,
+    pub tenant_id: i64,
+    pub added_by: String,
+    pub created: String,
+    pub state: DraftState,
+    /// Splitting it failed, but the server will try again by itself.
+    #[serde(default)]
+    pub retrying: bool,
+    #[serde(default)]
+    pub model_problem: Option<ModelProblem>,
 }
 
 /// Where a draft would go if approved now.
@@ -281,6 +297,14 @@ fn tenant_drafts_url(base: &str, tenant_id: i64) -> String {
 
 fn draft_url(base: &str, tenant_id: i64, id: i64) -> String {
     format!("{}/{id}", tenant_drafts_url(base, tenant_id))
+}
+
+fn tenant_group_photos_url(base: &str, tenant_id: i64) -> String {
+    format!("{}/api/tenants/{tenant_id}/group-photos", http_base(base))
+}
+
+pub fn group_photo_url(base: &str, tenant_id: i64, id: i64) -> String {
+    format!("{}/{id}/photo", tenant_group_photos_url(base, tenant_id))
 }
 
 pub fn asset_photo_url(base: &str, tenant_id: i64, id: i64) -> String {
@@ -764,14 +788,20 @@ pub async fn list_drafts(
     Ok(body.data)
 }
 
-/// How many drafts are in the inbox, or `None` for someone who can't edit assets.
+/// How many drafts and group photos are in the inbox, or `None` for someone who can't edit assets.
 pub async fn inbox_size(
     base: &str,
     tenant_id: i64,
     token: Option<&str>,
 ) -> Result<Option<usize>, String> {
-    let req = reqwest::Client::new().get(tenant_drafts_url(base, tenant_id));
-    let resp = with_bearer(req, token)
+    // Before the drafts, so a photo split in between is counted twice, not left out.
+    let group_photos = count(tenant_group_photos_url(base, tenant_id), token).await?;
+    let drafts = count(tenant_drafts_url(base, tenant_id), token).await?;
+    Ok(group_photos.zip(drafts).map(|(a, b)| a + b))
+}
+
+async fn count(url: String, token: Option<&str>) -> Result<Option<usize>, String> {
+    let resp = with_bearer(reqwest::Client::new().get(url), token)
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -781,7 +811,7 @@ pub async fn inbox_size(
     if !resp.status().is_success() {
         return Err(map_api_error(resp).await);
     }
-    let body: SuccessBody<Vec<DraftDto>> = resp.json().await.map_err(|e| e.to_string())?;
+    let body: SuccessBody<Vec<IgnoredAny>> = resp.json().await.map_err(|e| e.to_string())?;
     Ok(Some(body.data.len()))
 }
 
@@ -809,25 +839,62 @@ pub async fn locate_drafts(
     Ok(body.data)
 }
 
-/// Uploads a photo, which becomes a draft in the inbox.
-pub async fn add_draft(
+/// Uploads a photo to the inbox. One of several things becomes a group photo, or a draft if the host
+/// has no model.
+pub async fn add_photo(
     base: &str,
     tenant_id: i64,
     photo: Photo,
     location_id: Option<i64>,
+    several_things: bool,
     token: Option<&str>,
-) -> Result<DraftDto, String> {
-    let mut url = tenant_drafts_url(base, tenant_id);
-    if let Some(location) = location_id {
-        url.push_str(&format!("?location_id={location}"));
-    }
+) -> Result<(), String> {
+    let location = location_id.map(|id| ("location_id", id.to_string()));
+    let several = several_things.then(|| ("several_things", "true".to_string()));
+    let query: Vec<_> = location.into_iter().chain(several).collect();
     let req = reqwest::Client::new()
-        .post(url)
+        .post(tenant_drafts_url(base, tenant_id))
+        .query(&query)
         .header(CONTENT_TYPE, photo.media_type)
         .body(photo.bytes);
+    send(req, token).await?;
+    Ok(())
+}
+
+pub async fn list_group_photos(
+    base: &str,
+    tenant_id: i64,
+    token: Option<&str>,
+) -> Result<Vec<GroupPhotoDto>, String> {
+    let req = reqwest::Client::new().get(tenant_group_photos_url(base, tenant_id));
     let resp = send(req, token).await?;
-    let body: SuccessBody<DraftDto> = resp.json().await.map_err(|e| e.to_string())?;
+    let body: SuccessBody<Vec<GroupPhotoDto>> = resp.json().await.map_err(|e| e.to_string())?;
     Ok(body.data)
+}
+
+/// Asks for it to be split again after every automatic attempt failed. [`DraftError::AlreadyHandled`]
+/// means it was split or discarded meanwhile.
+pub async fn retry_group_photo(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    token: Option<&str>,
+) -> Result<(), DraftError> {
+    let url = format!("{}/{id}/retry", tenant_group_photos_url(base, tenant_id));
+    let req = reqwest::Client::new().post(url);
+    send_about_draft(req, token).await.map(|_| ())
+}
+
+/// [`DraftError::AlreadyHandled`] means it was split or discarded meanwhile.
+pub async fn discard_group_photo(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    token: Option<&str>,
+) -> Result<(), DraftError> {
+    let url = format!("{}/{id}", tenant_group_photos_url(base, tenant_id));
+    let req = reqwest::Client::new().delete(url);
+    send_about_draft(req, token).await.map(|_| ())
 }
 
 #[derive(Debug, Deserialize)]
@@ -867,7 +934,7 @@ async fn send_about_draft(
 }
 
 /// What a person saw when they approved a draft.
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct DraftApproval {
     pub location_id: Option<i64>,
     pub revision: i64,
@@ -899,6 +966,18 @@ pub async fn discard_draft(
     send_about_draft(req, token).await.map(|_| ())
 }
 
+/// Turns the draft's photo a quarter clockwise.
+pub async fn rotate_draft_photo(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    token: Option<&str>,
+) -> Result<(), DraftError> {
+    let url = format!("{}/rotate", draft_photo_url(base, tenant_id, id));
+    let req = reqwest::Client::new().post(url);
+    send_about_draft(req, token).await.map(|_| ())
+}
+
 /// Asks for details again after every automatic attempt failed.
 pub async fn retry_draft(
     base: &str,
@@ -911,11 +990,8 @@ pub async fn retry_draft(
     send_about_draft(req, token).await.map(|_| ())
 }
 
-pub async fn retry_failed_drafts(
-    base: &str,
-    tenant_id: i64,
-    token: Option<&str>,
-) -> Result<(), String> {
+/// Retries every failed draft and group photo in the inbox.
+pub async fn retry_failed(base: &str, tenant_id: i64, token: Option<&str>) -> Result<(), String> {
     let url = format!("{}/retry", tenant_drafts_url(base, tenant_id));
     send(reqwest::Client::new().post(url), token)
         .await

@@ -146,7 +146,7 @@ async fn the_model_fills_in_a_waiting_draft_from_its_photo() {
     assert_eq!(filled["location_id"], Value::Null);
     assert_eq!(filled["edited_fields"], json!([]));
     let photo = Photo::parse(JPEG.to_vec()).unwrap();
-    assert_eq!(model.asked(), [(SuggestionSource::Photo(photo), vec![])]);
+    assert_eq!(model.asked(), [SuggestionSource::Photo(photo)]);
     assert!(!client.app.process_next_draft().await);
 }
 
@@ -241,7 +241,7 @@ async fn waiting_drafts_can_be_approved_or_discarded() {
 }
 
 #[tokio::test]
-async fn the_model_is_offered_the_tags_of_the_workspace_and_its_other_drafts() {
+async fn suggested_tags_use_the_spelling_of_the_workspace_and_its_other_drafts() {
     let model = FakeModel::replying(Ok(SuggestedDetails::new(
         "Spanner",
         "",
@@ -264,55 +264,11 @@ async fn the_model_is_offered_the_tags_of_the_workspace_and_its_other_drafts() {
 
     assert!(client.app.process_next_draft().await);
 
-    let offered = &model.asked()[2].1;
-    assert_eq!(offered, &["Tool", "Hand Tool"]);
     assert_eq!(client.get(id).await["tags"], json!(["Hand Tool", "Tool"]));
     assert_eq!(client.workspace_tags().await, ["Tool"]);
 
     client.approve(id).await;
     assert_eq!(client.workspace_tags().await, ["Hand Tool", "Tool"]);
-}
-
-#[tokio::test]
-async fn tags_proposed_by_drafts_are_offered_even_in_a_workspace_with_very_many_tags() {
-    let model = FakeModel::replying(Ok(toolbox()));
-    let client = Client::new(Some(model.clone())).await;
-    for n in 0..310 {
-        client.add_tag(1, &format!("Tag {n:03}")).await;
-    }
-    let other = client.draft().await;
-    client.edit(other, json!({ "tags": ["Camping"] })).await;
-    assert!(client.app.process_next_draft().await);
-    client.draft().await;
-
-    assert!(client.app.process_next_draft().await);
-
-    let alone = &model.asked()[0].1;
-    assert_eq!(alone.len(), 300);
-    let offered = &model.asked()[1].1;
-    assert_eq!(offered.len(), 300);
-    assert_eq!(offered[0], "Tag 000");
-    assert_eq!(offered[299], "Camping");
-}
-
-#[tokio::test]
-async fn a_full_inbox_does_not_crowd_out_the_tags_of_the_workspace() {
-    let model = FakeModel::replying(Ok(toolbox()));
-    let client = Client::new(Some(model.clone())).await;
-    for n in 0..310 {
-        client.add_tag(1, &format!("Tag {n:03}")).await;
-    }
-    let other = client.draft().await;
-    let proposed: Vec<String> = (0..200).map(|n| format!("Proposal {n}")).collect();
-    client.edit(other, json!({ "tags": proposed })).await;
-    assert!(client.app.process_next_draft().await);
-    client.draft().await;
-
-    assert!(client.app.process_next_draft().await);
-
-    let offered = &model.asked()[1].1;
-    let existing = offered.iter().filter(|tag| tag.starts_with("Tag"));
-    assert_eq!((existing.count(), offered.len()), (250, 300));
 }
 
 #[tokio::test]
@@ -335,7 +291,6 @@ async fn suggest_also_prefers_tags_proposed_by_drafts_in_the_workspace() {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["data"]["tags"], json!(["storage"]));
     }
-    assert!(model.asked().iter().all(|(_, tags)| tags == &["storage"]));
     assert_eq!(model.asked().len(), 2);
 }
 

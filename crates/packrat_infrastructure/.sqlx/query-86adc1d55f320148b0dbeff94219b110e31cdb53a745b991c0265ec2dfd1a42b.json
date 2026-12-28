@@ -1,0 +1,121 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH added AS (\n               INSERT INTO drafts (tenant_id, photo_id, added_by, name, description, tags,\n                                   is_container, location_id, edited_fields, state)\n               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)\n               RETURNING *\n           )\n           SELECT a.id, a.tenant_id, a.photo_id, a.added_by,\n                  a.created AS \"created: Timestamp\", a.state, a.attempts,\n                  a.model_problem, a.revision, a.name, a.description, a.tags,\n                  a.is_container, a.location_id, a.edited_fields, u.email AS author\n           FROM added a\n           INNER JOIN users u ON u.id = a.added_by",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "tenant_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "photo_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "added_by",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "created: Timestamp",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 5,
+        "name": "state",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "attempts",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 7,
+        "name": "model_problem",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "revision",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 9,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "description",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 11,
+        "name": "tags",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 12,
+        "name": "is_container",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 13,
+        "name": "location_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 14,
+        "name": "edited_fields",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 15,
+        "name": "author",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "Text",
+        "Text",
+        "TextArray",
+        "Bool",
+        "Int8",
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "86adc1d55f320148b0dbeff94219b110e31cdb53a745b991c0265ec2dfd1a42b"
+}

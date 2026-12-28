@@ -8,6 +8,7 @@ use views::{
 mod api_base;
 mod api_client;
 mod draft_edits;
+mod features;
 mod permissions;
 mod photo;
 mod polling;

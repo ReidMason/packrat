@@ -1,7 +1,10 @@
 mod support;
 
+use std::io::Cursor;
+
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, StatusCode, header};
+use image::{ImageFormat, Rgb, RgbImage};
 use packrat_domain::PermissionSlug;
 use serde_json::{Value, json};
 use support::TestApp;
@@ -335,6 +338,51 @@ async fn discarding_a_draft_removes_it_and_its_photo() {
 }
 
 #[tokio::test]
+async fn rotating_a_photo_turns_it_a_quarter_clockwise_and_the_asset_keeps_it() {
+    let client = Client::new().await;
+    let mut picture = RgbImage::from_pixel(80, 40, Rgb([240, 240, 240]));
+    for (x, _, pixel) in picture.enumerate_pixels_mut() {
+        if x < 20 {
+            *pixel = Rgb([220, 20, 20]);
+        }
+    }
+    let mut png = Cursor::new(Vec::new());
+    picture.write_to(&mut png, ImageFormat::Png).unwrap();
+    let (_, body) = client.upload_to(DRAFTS, png.into_inner()).await;
+    let id = body["data"]["id"].as_i64().unwrap();
+    let path = format!("{DRAFTS}/{id}/photo/rotate");
+
+    let (status, _) = client.send(Method::POST, &path, json!({})).await;
+
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, _, bytes) = client.photo(id).await;
+    let rotated = image::load_from_memory(&bytes).unwrap().into_rgb8();
+    assert_eq!(rotated.dimensions(), (40, 80));
+    assert!(
+        rotated.get_pixel(20, 5)[1] < 80,
+        "the left should be at the top"
+    );
+    assert!(rotated.get_pixel(20, 70)[1] > 200);
+    client.edit(id, json!({ "name": "Razor" })).await;
+    let (_, asset) = client.approve(id).await;
+    let asset = asset["data"]["id"].as_i64().unwrap();
+    assert_eq!(client.asset_photo(1, asset).await.2, bytes);
+}
+
+#[tokio::test]
+async fn a_photo_that_cannot_be_read_is_not_rotated() {
+    let client = Client::new().await;
+    let id = client.draft().await;
+    let path = format!("{DRAFTS}/{id}/photo/rotate");
+
+    let (status, body) = client.send(Method::POST, &path, json!({})).await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"]["message"], "this photo can't be rotated");
+    assert_eq!(client.photo(id).await.2, JPEG);
+}
+
+#[tokio::test]
 async fn drafts_require_permission_to_edit_assets() {
     let client = Client::new().await;
     let draft = format!("{DRAFTS}/{}", client.draft().await);
@@ -350,6 +398,7 @@ async fn drafts_require_permission_to_edit_assets() {
         (Method::PATCH, draft.clone()),
         (Method::POST, format!("{draft}/approve")),
         (Method::POST, format!("{draft}/retry")),
+        (Method::POST, format!("{draft}/photo/rotate")),
         (Method::POST, format!("{DRAFTS}/retry")),
         (Method::DELETE, draft),
     ] {
@@ -370,6 +419,7 @@ async fn a_draft_cannot_be_reached_through_another_workspace() {
         (Method::PATCH, elsewhere.clone()),
         (Method::POST, format!("{elsewhere}/approve")),
         (Method::POST, format!("{elsewhere}/retry")),
+        (Method::POST, format!("{elsewhere}/photo/rotate")),
         (Method::DELETE, elsewhere),
     ] {
         let (status, _) = client.send(method.clone(), &path, json!({})).await;

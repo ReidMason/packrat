@@ -87,7 +87,7 @@ async fn an_asset_without_a_photo_gets_suggestions_from_its_text() {
         json!({ "description": "Red steel toolbox", "tags": ["Storage"] })
     );
     let typed = TypedDetails::parse("tool box", "red").unwrap();
-    assert_eq!(model.asked(), [(SuggestionSource::Text(typed), vec![])]);
+    assert_eq!(model.asked(), [SuggestionSource::Text(typed)]);
     assert_eq!(client.asset(id).await, before);
     let (_, tags) = client
         .send(Method::POST, "/api/tenants/1/tags/search", json!({}))
@@ -110,7 +110,7 @@ async fn an_asset_with_a_photo_gets_suggestions_from_the_photo() {
         json!({ "description": "Chrome spanner", "tags": ["Tool"] })
     );
     let photo = Photo::parse(JPEG.to_vec()).unwrap();
-    assert_eq!(model.asked()[0].0, SuggestionSource::Photo(photo));
+    assert_eq!(model.asked()[0], SuggestionSource::Photo(photo));
 }
 
 #[tokio::test]

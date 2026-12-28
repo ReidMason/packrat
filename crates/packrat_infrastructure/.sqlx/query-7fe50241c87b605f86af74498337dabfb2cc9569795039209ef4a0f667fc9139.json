@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE group_photos SET state = 'waiting', attempts = 0, next_attempt = NOW(),\n                                     model_problem = NULL\n             WHERE id IN (\n                 SELECT id FROM group_photos\n                 WHERE tenant_id = $1 AND state = 'failed'\n                 ORDER BY id\n                 FOR UPDATE\n             )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7fe50241c87b605f86af74498337dabfb2cc9569795039209ef4a0f667fc9139"
+}

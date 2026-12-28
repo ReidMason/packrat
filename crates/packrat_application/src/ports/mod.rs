@@ -5,9 +5,12 @@ mod authorization_query_port;
 mod detail_suggestion_port;
 mod draft_command_port;
 mod draft_query_port;
-mod draft_queue_port;
+mod group_photo_port;
+mod inbox_error;
 mod password_hasher_port;
+mod photo_editor_port;
 mod photo_query_port;
+mod queue_port;
 mod readiness_port;
 mod tag_command_port;
 mod tag_query_port;
@@ -26,11 +29,16 @@ pub use detail_suggestion_port::{
     DetailSuggestionError, DetailSuggestionPort, SuggestedDetails, SuggestionSource, TypedDetails,
     TypedDetailsError,
 };
-pub use draft_command_port::{DraftApproval, DraftCommandError, DraftCommandPort};
-pub use draft_query_port::{DraftQueryError, DraftQueryPort};
-pub use draft_queue_port::{DraftClaim, DraftFailure, DraftOutcome, DraftQueuePort};
+pub use draft_command_port::{DraftApproval, DraftCommandPort};
+pub use draft_query_port::DraftQueryPort;
+pub use group_photo_port::{GroupPhotoCommandPort, GroupPhotoQueryPort};
+pub use inbox_error::{InboxCommandError, InboxQueryError};
 pub use password_hasher_port::PasswordHasherPort;
+pub use photo_editor_port::{PhotoEditError, PhotoEditorPort};
 pub use photo_query_port::{PhotoQueryError, PhotoQueryPort};
+pub use queue_port::{
+    EntryKind, FailedAttempt, QueueClaim, QueueEntry, QueueOutcome, QueuePort, SplitPhoto,
+};
 pub use readiness_port::ReadinessPort;
 pub use tag_command_port::{TagCommandError, TagCommandPort};
 pub use tag_query_port::{TagQueryError, TagQueryPort};

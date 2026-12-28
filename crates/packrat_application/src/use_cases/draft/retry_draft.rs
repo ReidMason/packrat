@@ -1,12 +1,12 @@
 use packrat_domain::draft::DraftId;
 use packrat_domain::tenant::TenantId;
 
-use crate::ports::{DraftCommandError, DraftCommandPort};
+use crate::ports::{DraftCommandPort, InboxCommandError};
 
 pub async fn execute(
     port: &dyn DraftCommandPort,
     tenant_id: TenantId,
     id: DraftId,
-) -> Result<(), DraftCommandError> {
+) -> Result<(), InboxCommandError> {
     port.retry_draft(tenant_id, id).await
 }

@@ -1,5 +1,6 @@
 use dioxus::prelude::*;
 
+use super::confirm_discard::ConfirmDiscard;
 use super::location_picker::{LocationChoice, LocationPicker};
 use super::photo_image::PhotoImage;
 use super::recent_store::{remember_recent, RecentBrief};
@@ -69,11 +70,7 @@ pub fn DraftDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
                 Some(Ok(draft)) if draft.id == id() => rsx! {
                     div {
                         class: "grid gap-6 lg:grid-cols-2 lg:items-start",
-                        PhotoImage {
-                            url: api_client::draft_photo_url(&api_base(), draft.tenant_id, draft.id),
-                            alt: "Photo added by {draft.added_by}",
-                            class: "w-full min-h-40 max-h-[45vh] lg:max-h-[80vh] rounded-xl object-contain bg-ui-bg-dim lg:sticky lg:top-8",
-                        }
+                        DraftPhoto { key: "{draft.id}", draft: draft.clone() }
                         section {
                             class: "min-w-0 rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-5 space-y-5",
                             div {
@@ -92,6 +89,68 @@ pub fn DraftDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
                 _ => rsx! {
                     p { class: "text-sm text-ui-text-muted", "Loading…" }
                 },
+            }
+        }
+    }
+}
+
+#[component]
+fn DraftPhoto(draft: DraftDto) -> Element {
+    let api_base = use_context::<Signal<String>>();
+    let auth_token = use_context::<Signal<Option<String>>>();
+    let edits = use_context::<DraftEdits>();
+
+    let (tenant_id, id) = (draft.tenant_id, draft.id);
+    let mut version = use_signal(|| 0);
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| Option::<String>::None);
+
+    let rotate = move |_| async move {
+        let to = SaveTo {
+            api_base: api_base(),
+            token: auth_token(),
+            tenant_id,
+            draft_id: id,
+        };
+        busy.set(true);
+        error.set(None);
+        let rotated =
+            api_client::rotate_draft_photo(&to.api_base, tenant_id, id, to.token.as_deref()).await;
+        busy.set(false);
+        match rotated {
+            Ok(()) => version += 1,
+            Err(DraftError::AlreadyHandled(message)) => edits.already_handled(to, message),
+            Err(DraftError::Other(message)) => {
+                error.set(Some(message));
+                version += 1;
+            }
+        }
+    };
+    let handled = matches!(
+        edits.state(id),
+        SaveState::Failed(DraftError::AlreadyHandled(_))
+    );
+
+    rsx! {
+        div {
+            class: "space-y-3 lg:sticky lg:top-8",
+            PhotoImage {
+                url: api_client::draft_photo_url(&api_base(), tenant_id, id),
+                alt: "Photo added by {draft.added_by}",
+                class: "w-full h-[45vh] lg:h-[70vh] rounded-xl object-contain bg-ui-bg-dim",
+                version,
+            }
+            if !handled {
+                button {
+                    r#type: "button",
+                    class: "rounded-lg border border-ui-bg-dim px-4 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-dim disabled:opacity-50",
+                    disabled: busy(),
+                    onclick: rotate,
+                    if busy() { "Rotating…" } else { "Rotate" }
+                }
+            }
+            if let Some(message) = error() {
+                p { role: "alert", class: "text-sm text-ui-error", "{message}" }
             }
         }
     }
@@ -494,25 +553,13 @@ fn DiscardDraft(tenant_id: i64, id: i64, handling: Signal<Option<i64>>) -> Eleme
                 p { class: "text-sm text-ui-text",
                     "Discard this draft? Its photo will be permanently deleted."
                 }
-                div {
-                    class: "flex flex-wrap gap-3",
-                    button {
-                        r#type: "button",
-                        class: "rounded-lg border border-ui-bg-dim px-4 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-dim",
-                        disabled: busy(),
-                        onclick: move |_| {
-                            confirming.set(false);
-                            error.set(None);
-                        },
-                        "Cancel"
-                    }
-                    button {
-                        r#type: "button",
-                        class: "rounded-lg bg-ui-error text-ui-bg px-4 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-50",
-                        disabled: busy(),
-                        onclick: discard,
-                        if busy() { "Discarding…" } else { "Discard permanently" }
-                    }
+                ConfirmDiscard {
+                    busy: busy(),
+                    on_cancel: move |_| {
+                        confirming.set(false);
+                        error.set(None);
+                    },
+                    on_discard: discard,
                 }
             } else {
                 button {

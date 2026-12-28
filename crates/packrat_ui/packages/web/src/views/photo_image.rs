@@ -7,11 +7,19 @@ use crate::photo::ObjectUrl;
 
 /// Shows a photo that needs the bearer token, which a plain image URL can't send.
 #[component]
-pub fn PhotoImage(url: ReadSignal<String>, alt: String, class: String) -> Element {
+pub fn PhotoImage(
+    url: ReadSignal<String>,
+    alt: String,
+    class: String,
+    /// Loads the photo again when this changes. The last one stays on screen until then.
+    #[props(default)]
+    version: ReadSignal<u32>,
+) -> Element {
     let auth_token = use_context::<Signal<Option<String>>>();
 
     let loaded = use_resource(move || {
         let url = url();
+        let _ = version();
         let token = auth_token();
         async move {
             let image = match api_client::fetch_photo(&url, token.as_deref()).await {

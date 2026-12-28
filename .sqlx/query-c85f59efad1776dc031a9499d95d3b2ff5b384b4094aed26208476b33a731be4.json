@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM photos p\n         WHERE p.id = $1\n           AND NOT EXISTS (SELECT 1 FROM drafts d WHERE d.photo_id = p.id)\n           AND NOT EXISTS (SELECT 1 FROM group_photos g WHERE g.photo_id = p.id)\n           AND NOT EXISTS (SELECT 1 FROM assets a WHERE a.photo_id = p.id)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c85f59efad1776dc031a9499d95d3b2ff5b384b4094aed26208476b33a731be4"
+}

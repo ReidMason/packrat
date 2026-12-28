@@ -39,19 +39,34 @@ Photos added to the inbox are filled in by the model in the background, one at a
 
 The model server does not have to run all the time. While Packrat can't reach it, drafts wait in the inbox for as long as it takes. Packrat checks every 30 seconds and carries on once the server is back. It does the same if the server answers 401, 403 or 404, and the inbox asks people to have you check the settings.
 
-If the model is running but takes too long, or its answer can't be used, Packrat tries that draft again after 1, 5, 15, 60 and 240 minutes. After that the draft is marked failed, and people can retry it, or every failed draft in the inbox at once. The server log says what went wrong. A draft that was being filled in when a server crashed goes back in the queue about a minute after a server is running again, which counts as one attempt.
+If the model is running but takes too long, or its answer can't be used, Packrat tries that draft again after 1, 5, 15, 60 and 240 minutes. After that the draft is marked failed, and people can retry it, or everything that failed in the inbox at once. The server log says what went wrong. A draft that was being filled in when a server crashed goes back in the queue about a minute after a server is running again, which counts as one attempt.
 
 Models are stored in `./data/ollama`. There is no recommended model yet; [#80](https://github.com/ReidMason/packrat/issues/80) will compare some.
+
+### Several things in one photo
+
+To catalogue a whole drawer at once, lay the things out with a gap between them, choose "Add new asset", then "From photos" and "Several things", then select the photo and upload it. The model finds the things in it, and Packrat replaces the photo with one draft per thing, each showing only its own part of the photo. The model then fills in each draft as usual.
+
+- Leave gaps. Things that overlap or sit close together may be missed, or show up in each other's pictures.
+- Lay things the right way up, as each picture keeps the way its thing was lying. A draft's photo can be rotated afterwards.
+- Identical things become one draft, whose description says how many there are.
+- One photo makes at most 30 drafts. If nothing is found, or Packrat can't cut the photo up, the whole photo becomes one draft.
+- The original photo is deleted once it is split.
+- A photo of ten things needs eleven requests, one after another, so it can take a while.
+
+This needs a model that gives boxes as left, top, right, bottom on a scale of 0 to 1000, which is what Qwen3-VL does. We recommend it: `qwen3-vl:8b-instruct` worked well in a trial of things laid out with gaps. A model that uses another format may crop the wrong area without any error.
+
+These photos share the queue with drafts. They wait for the model and are tried again in the same way, and people can retry one that failed.
 
 ### What is sent
 
 Each request to the model server contains only:
 
 - the photo, or the name and description someone has typed or saved
-- the names of up to 300 tags from the workspace and the drafts in its inbox, so the model can reuse them (up to 50 of them are kept for tags that only drafts have)
+- for a photo of several things, first the whole photo by itself, then the part showing each thing by itself
 - Packrat's fixed instructions, the model name and the API key, if you set one
 
-User details, workspace names, containers and locations are never sent. Requests go only to `PACKRAT_MODEL_URL`; redirects are not followed.
+User details, workspace names, tags, containers and locations are never sent. If a suggested tag matches one you already have, apart from capitals, Packrat uses yours. Requests go only to `PACKRAT_MODEL_URL`; redirects are not followed.
 
 ## Develop
 

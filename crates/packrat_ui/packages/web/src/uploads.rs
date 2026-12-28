@@ -2,7 +2,7 @@
 use dioxus::html::FileData;
 use dioxus::prelude::*;
 
-use crate::api_client::{self, DraftDto};
+use crate::api_client;
 use crate::photo;
 
 #[derive(Clone, PartialEq)]
@@ -10,8 +10,8 @@ pub struct ChosenPhoto {
     pub file: FileData,
     pub tenant_id: i64,
     pub location_id: Option<i64>,
-    /// Chosen by itself, so its draft opens once it is added.
-    pub alone: bool,
+    /// Shows several things, which should each become a draft.
+    pub several_things: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -50,7 +50,6 @@ pub struct Uploads {
     /// How many photos the last batch added.
     pub added: Signal<usize>,
     pub failed: Signal<Vec<FailedPhoto>>,
-    pub to_open: Signal<Option<DraftDto>>,
     /// Goes up when a batch ends, so the inbox knows to refresh.
     pub batches_ended: Signal<u32>,
 }
@@ -61,7 +60,6 @@ impl Uploads {
             progress: Signal::new(None),
             added: Signal::new(0),
             failed: Signal::new(vec![]),
-            to_open: Signal::new(None),
             batches_ended: Signal::new(0),
         }
     }
@@ -70,7 +68,6 @@ impl Uploads {
     pub fn forget(mut self) {
         self.failed.set(vec![]);
         self.added.set(0);
-        self.to_open.set(None);
     }
 
     /// Tries again, in the location each photo was meant for unless another is given.
@@ -108,7 +105,7 @@ impl Uploads {
         self.added.set(0);
         self.progress.set(Some(Progress { done: 0, total }));
 
-        // Outlives the inbox, so opening a draft doesn't lose the rest of the batch.
+        // Outlives the page, so leaving it doesn't lose the rest of the batch.
         dioxus::core::spawn_forever(async move {
             for (index, photo) in photos.into_iter().enumerate() {
                 let added = add(&base, &photo, token.as_deref()).await;
@@ -117,12 +114,7 @@ impl Uploads {
                     break;
                 }
                 match added {
-                    Ok(draft) => {
-                        self.added += 1;
-                        if photo.alone && total == 1 {
-                            self.to_open.set(Some(draft));
-                        }
-                    }
+                    Ok(()) => self.added += 1,
                     Err(message) => self.failed.write().push(FailedPhoto { photo, message }),
                 }
                 self.progress.set(Some(Progress {
@@ -136,9 +128,17 @@ impl Uploads {
     }
 }
 
-async fn add(base: &str, photo: &ChosenPhoto, token: Option<&str>) -> Result<DraftDto, String> {
+async fn add(base: &str, photo: &ChosenPhoto, token: Option<&str>) -> Result<(), String> {
     let shrunk = photo::shrink(&photo.file).await?;
-    api_client::add_draft(base, photo.tenant_id, shrunk, photo.location_id, token).await
+    api_client::add_photo(
+        base,
+        photo.tenant_id,
+        shrunk,
+        photo.location_id,
+        photo.several_things,
+        token,
+    )
+    .await
 }
 
 #[cfg(test)]

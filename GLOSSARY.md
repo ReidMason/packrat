@@ -32,6 +32,10 @@ _Avoid_: Prediction, recommendation
 A possible **Asset** started from a photo and awaiting review. It becomes an **Asset** only when a person approves it.
 _Avoid_: Pending asset, upload
 
+**Group photo**:
+A photo of several things, waiting to be split into **Drafts**.
+_Avoid_: Batch, collage
+
 **Inbox**:
-The **Drafts** in a **Workspace** that have not yet been approved or discarded.
+The **Drafts** and **Group photos** in a **Workspace** that are still being processed or need a person's attention.
 _Avoid_: Queue, review list

@@ -1,15 +1,16 @@
 use packrat_domain::draft::{Draft, ModelProblem};
 
-use super::get_draft_photo::{self, GetDraftPhotoError};
+use super::get_draft_photo;
 use crate::ports::{
-    DetailSuggestionError, DetailSuggestionPort, DraftQueryPort, PhotoQueryPort, SuggestedDetails,
-    SuggestionSource, TagQueryPort,
+    DetailSuggestionPort, DraftQueryPort, PhotoQueryPort, SuggestedDetails, SuggestionSource,
+    TagQueryPort,
 };
+use crate::use_cases::GetInboxPhotoError;
 use crate::use_cases::suggestion::suggest_details::{self, SuggestDetailsError};
 
 #[derive(Debug)]
 pub enum SuggestForDraftError {
-    Photo(GetDraftPhotoError),
+    Photo(GetInboxPhotoError),
     Suggest(SuggestDetailsError),
 }
 
@@ -19,13 +20,7 @@ impl SuggestForDraftError {
         let Self::Suggest(SuggestDetailsError::Model(err)) = self else {
             return None;
         };
-        match err {
-            DetailSuggestionError::Unreachable(_) => Some(ModelProblem::Unreachable),
-            DetailSuggestionError::Refused(_) => Some(ModelProblem::Refused),
-            DetailSuggestionError::TimedOut
-            | DetailSuggestionError::Unavailable(_)
-            | DetailSuggestionError::InvalidReply(_) => None,
-        }
+        err.model_problem()
     }
 }
 
@@ -60,7 +55,6 @@ pub async fn execute(
         drafts,
         draft.tenant_id,
         &SuggestionSource::Photo(photo),
-        Some(draft.id),
     )
     .await
     .map(Some)
