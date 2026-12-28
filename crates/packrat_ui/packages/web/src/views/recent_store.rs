@@ -49,7 +49,7 @@ pub fn remember_recent(
     id: i64,
     name: String,
 ) {
-    let mut v = recent();
+    let mut v = recent.peek().clone();
     v.retain(|e| e.id != id);
     v.insert(
         0,
@@ -65,7 +65,7 @@ pub fn remember_recent(
 }
 
 pub fn remove_recent(mut recent: Signal<Vec<RecentBrief>>, id: i64) {
-    let mut v = recent();
+    let mut v = recent.peek().clone();
     v.retain(|e| e.id != id);
     save_recent_disk(&v);
     recent.set(v);

@@ -41,8 +41,14 @@ pub use reveal::Reveal;
 mod segmented;
 pub use segmented::SegmentedControl;
 
+mod search_field;
+pub use search_field::SearchField;
+
 mod slider;
 pub use slider::{Slider, SliderKind};
+
+mod switch;
+pub use switch::Switch;
 
 mod tone;
 pub use tone::Tone;

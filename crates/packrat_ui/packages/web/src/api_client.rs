@@ -423,36 +423,6 @@ pub async fn fetch_api_status(base: &str) -> (Result<HealthDto, String>, Result<
     (h, r)
 }
 
-#[derive(Debug, Serialize)]
-struct SearchAssetsRequest {
-    text: String,
-}
-
-pub async fn search_assets(
-    base: &str,
-    tenant_id: i64,
-    text: &str,
-    token: Option<&str>,
-) -> Result<Vec<AssetDto>, String> {
-    let needle = text.trim();
-    if needle.is_empty() {
-        return Err("Search text must not be empty.".into());
-    }
-    let url = format!("{}/search", tenant_assets_base(base, tenant_id));
-    let body = SearchAssetsRequest {
-        text: needle.to_string(),
-    };
-    let resp = with_bearer(reqwest::Client::new().post(&url).json(&body), token)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        return Err(map_api_error(resp).await);
-    }
-    let wrapped: SuccessBody<Vec<AssetDto>> = resp.json().await.map_err(|e| e.to_string())?;
-    Ok(wrapped.data)
-}
-
 pub async fn list_assets(
     base: &str,
     tenant_id: i64,
@@ -485,28 +455,6 @@ pub async fn get_asset(
         return Err(map_api_error(resp).await);
     }
     let body: SuccessBody<AssetDto> = resp.json().await.map_err(|e| e.to_string())?;
-    Ok(body.data)
-}
-
-pub async fn list_child_assets(
-    base: &str,
-    tenant_id: i64,
-    parent_id: i64,
-    token: Option<&str>,
-) -> Result<Vec<AssetDto>, String> {
-    let url = format!(
-        "{}/{}/children",
-        tenant_assets_base(base, tenant_id),
-        parent_id
-    );
-    let resp = with_bearer(reqwest::Client::new().get(&url), token)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        return Err(map_api_error(resp).await);
-    }
-    let body: SuccessBody<Vec<AssetDto>> = resp.json().await.map_err(|e| e.to_string())?;
     Ok(body.data)
 }
 

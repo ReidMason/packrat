@@ -1,12 +1,14 @@
 use dioxus::prelude::*;
 
+use ui::{Icon, Shape, CONTROL};
+
 use crate::api_client::{self, SearchTagsRequest, TagDto};
 
 const OFFERED: usize = 6;
 
 /// Picks tags by name, marking those the workspace does not have yet. Saves nothing itself:
 /// `on_change` gets the whole new list. The caller owns `text`, so it can call
-/// [`unfinished_tag`] before saving.
+/// [`unfinished_tag`] before saving, and changes `refresh` when it has saved new tags.
 #[component]
 pub fn TagPicker(
     tenant_id: ReadSignal<i64>,
@@ -14,6 +16,7 @@ pub fn TagPicker(
     text: Signal<String>,
     on_change: EventHandler<Vec<String>>,
     #[props(default)] disabled: bool,
+    #[props(default)] refresh: ReadSignal<u32>,
 ) -> Element {
     let api_base = use_context::<Signal<String>>();
     let auth_token = use_context::<Signal<Option<String>>>();
@@ -21,6 +24,7 @@ pub fn TagPicker(
     let mut highlighted = use_signal(|| Option::<usize>::None);
 
     let mut existing = use_resource(move || async move {
+        refresh();
         let base = api_base();
         let token = auth_token();
         let all = SearchTagsRequest { prefix: None };
@@ -70,14 +74,14 @@ pub fn TagPicker(
                     for name in tags.iter().cloned() {
                         li {
                             key: "{name}",
-                            class: "inline-flex max-w-full items-center gap-1.5 rounded-full border border-ui-bg-dim bg-ui-bg-dim/50 py-1 pl-3 pr-1 text-xs font-medium text-ui-text",
+                            class: "inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-well py-0.5 pr-0.5 pl-3 text-xs font-medium",
                             span { class: "truncate", "{name}" }
                             if is_new(&name) {
                                 NewBadge {}
                             }
                             button {
                                 r#type: "button",
-                                class: "flex size-6 shrink-0 items-center justify-center rounded-full text-sm text-ui-text-muted hover:text-ui-error focus:outline-none focus-visible:ring-2 focus-visible:ring-ui-secondary",
+                                class: "flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground focus-ring focus-visible:-outline-offset-2 hover:bg-accent hover:text-foreground motion-safe:transition-colors motion-safe:duration-press motion-safe:ease-flow",
                                 aria_label: "Remove tag {name}",
                                 disabled,
                                 onclick: {
@@ -85,7 +89,7 @@ pub fn TagPicker(
                                     left.retain(|tag| *tag != name);
                                     move |_| on_change.call(left.clone())
                                 },
-                                "×"
+                                Icon { shape: Shape::Close, class: "size-3.5" }
                             }
                         }
                     }
@@ -95,7 +99,7 @@ pub fn TagPicker(
             div {
                 class: "relative",
                 input {
-                    class: "w-full bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-ui-text placeholder:text-ui-text-dim focus:outline-none focus:ring-2 focus:ring-ui-secondary",
+                    class: CONTROL,
                     role: "combobox",
                     aria_label: "Add a tag",
                     aria_autocomplete: "list",
@@ -160,7 +164,7 @@ pub fn TagPicker(
                         id: "tag-options",
                         role: "listbox",
                         aria_label: "Tags",
-                        class: "absolute inset-x-0 top-full z-10 mt-1 rounded-lg border border-ui-bg-dim bg-ui-bg p-1 shadow-lg shadow-black/30",
+                        class: "absolute inset-x-0 top-full z-10 mt-1 rounded-well bg-popover p-1.5 shadow-overlay motion-safe:transition-[opacity,translate] motion-safe:duration-overlay-in motion-safe:ease-flow motion-safe:starting:-translate-y-1 motion-safe:starting:opacity-0",
                         onmousedown: move |e| e.prevent_default(),
                         for (i , name) in options.iter().cloned().enumerate() {
                             li {
@@ -168,7 +172,7 @@ pub fn TagPicker(
                                 id: "tag-option-{i}",
                                 role: "option",
                                 aria_selected: highlighted() == Some(i),
-                                class: "flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-ui-text hover:bg-ui-bg-accent aria-selected:bg-ui-bg-accent",
+                                class: "flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 hover:bg-accent aria-selected:bg-accent",
                                 onclick: {
                                     let name = name.clone();
                                     move |_| add.call(name.clone())
@@ -188,7 +192,7 @@ pub fn TagPicker(
             }
 
             if let Some(Err(err)) = &loaded {
-                p { class: "text-xs text-ui-error", "Could not load existing tags: {err}" }
+                p { class: "text-xs text-destructive", "Could not load existing tags: {err}" }
             }
         }
     }
@@ -198,7 +202,7 @@ pub fn TagPicker(
 pub fn NewBadge() -> Element {
     rsx! {
         span {
-            class: "shrink-0 rounded-full bg-ui-warning px-2 py-0.5 text-xs font-medium text-ui-bg",
+            class: "shrink-0 rounded-full bg-tint px-2 py-0.5 text-xs font-medium text-foreground",
             "New"
         }
     }

@@ -1,18 +1,12 @@
 use dioxus::prelude::*;
+use ui::{Alert, Button, ButtonVariant, Dialog, EmptyState, Shape};
 
 use super::photo_image::PhotoImage;
-use super::photo_picker::{PhotoPicker, PickedPhoto};
+use super::photo_picker::{PhotoButtons, PickedPhoto};
 use crate::permissions::CanEditAssets;
 use crate::{api_client, photo};
 
-const QUIET_BUTTON: &str = "rounded-lg border border-ui-bg-dim px-4 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-dim disabled:opacity-50";
-
-#[derive(Clone, Copy, PartialEq)]
-enum Mode {
-    Showing,
-    Picking,
-    ConfirmingRemoval,
-}
+const FRAME: &str = "w-full min-h-48 max-h-[60vh] rounded-card bg-card object-contain shadow-lift";
 
 /// Shows an asset's photo, and lets people who can edit assets add, replace or remove it.
 #[component]
@@ -28,22 +22,18 @@ pub fn AssetPhoto(
     let auth_token = use_context::<Signal<Option<String>>>();
     let CanEditAssets(can_edit) = use_context();
 
-    let mut mode = use_signal(|| Mode::Showing);
     let mut picked = use_signal(|| Option::<PickedPhoto>::None);
+    let mut removing = use_signal(|| false);
     let mut version = use_signal(|| 0u32);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| Option::<String>::None);
 
-    let mut show = move || {
-        mode.set(Mode::Showing);
-        picked.set(None);
-        error.set(None);
-    };
     let mut finish = move |result: Result<(), String>| {
         busy.set(false);
+        removing.set(false);
         match result {
             Ok(()) => {
-                show();
+                picked.set(None);
                 version += 1;
                 on_saved.call(());
             }
@@ -87,85 +77,94 @@ pub fn AssetPhoto(
         });
     };
 
+    let can_change = can_edit() && !deleted;
+    let preview = picked().and_then(|photo| photo.preview);
+    let choose = move |label: &str| {
+        rsx! {
+            PhotoButtons {
+                label,
+                disabled: busy(),
+                on_pick: move |files: Vec<_>| {
+                    error.set(None);
+                    picked.set(files.into_iter().next().map(PickedPhoto::from));
+                },
+            }
+        }
+    };
+
+    if picked.read().is_none() && !has_photo && !can_change {
+        return rsx! {};
+    }
+
     rsx! {
         div {
-            class: "space-y-3",
-            if has_photo && picked.read().is_none() {
+            class: "grid gap-3",
+            if picked.read().is_some() {
+                if let Some(preview) = preview {
+                    img { class: FRAME, src: preview.as_str(), alt: "Chosen photo" }
+                }
+                div {
+                    class: "flex flex-wrap gap-2",
+                    Button { loading: busy(), onclick: save, "Save photo" }
+                    {choose("Choose another")}
+                    Button {
+                        variant: ButtonVariant::Ghost,
+                        disabled: busy(),
+                        onclick: move |_| {
+                            picked.set(None);
+                            error.set(None);
+                        },
+                        "Cancel"
+                    }
+                }
+            } else if has_photo {
                 PhotoImage {
                     url: api_client::asset_photo_url(&api_base(), tenant_id, asset_id),
                     alt: "Photo of {name}",
-                    class: "w-full min-h-40 max-h-[70vh] rounded-lg object-contain bg-ui-bg-dim",
+                    class: FRAME,
                     version,
                 }
-            }
-            if can_edit() && !deleted {
-                match mode() {
-                    Mode::Showing => rsx! {
-                        div {
-                            class: "flex gap-4 text-sm font-medium",
-                            button {
-                                r#type: "button",
-                                class: "text-ui-primary hover:underline",
-                                onclick: move |_| mode.set(Mode::Picking),
-                                if has_photo { "Replace photo" } else { "Add photo" }
-                            }
-                            if has_photo {
-                                button {
-                                    r#type: "button",
-                                    class: "text-ui-text-muted hover:text-ui-error",
-                                    onclick: move |_| mode.set(Mode::ConfirmingRemoval),
-                                    "Remove photo"
-                                }
-                            }
+                if can_change {
+                    div {
+                        class: "flex flex-wrap gap-2",
+                        {choose("Replace photo")}
+                        Button {
+                            variant: ButtonVariant::Ghost,
+                            onclick: move |_| removing.set(true),
+                            "Remove photo"
                         }
-                    },
-                    Mode::Picking => rsx! {
-                        PhotoPicker { label: "Choose photo", picked, disabled: busy() }
-                        div {
-                            class: "flex flex-wrap gap-3",
-                            if picked.read().is_some() {
-                                button {
-                                    r#type: "button",
-                                    class: "rounded-lg bg-ui-primary text-ui-bg px-4 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-50",
-                                    disabled: busy(),
-                                    onclick: save,
-                                    if busy() { "Saving…" } else { "Save photo" }
-                                }
-                            }
-                            button {
-                                r#type: "button",
-                                class: QUIET_BUTTON,
-                                disabled: busy(),
-                                onclick: move |_| show(),
-                                "Cancel"
-                            }
-                        }
-                    },
-                    Mode::ConfirmingRemoval => rsx! {
-                        p { class: "text-sm text-ui-text", "Remove this photo? This cannot be undone." }
-                        div {
-                            class: "flex flex-wrap gap-3",
-                            button {
-                                r#type: "button",
-                                class: QUIET_BUTTON,
-                                disabled: busy(),
-                                onclick: move |_| show(),
-                                "Cancel"
-                            }
-                            button {
-                                r#type: "button",
-                                class: "rounded-lg bg-ui-error text-ui-bg px-4 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-50",
-                                disabled: busy(),
-                                onclick: remove,
-                                if busy() { "Removing…" } else { "Remove permanently" }
-                            }
-                        }
-                    },
+                    }
+                }
+            } else {
+                EmptyState {
+                    shape: Shape::Box,
+                    title: "No photo yet",
+                    action: choose("Add photo"),
                 }
             }
             if let Some(e) = error() {
-                p { role: "alert", class: "text-sm text-ui-error", "{e}" }
+                Alert { title: "Could not change the photo", "{e}" }
             }
+        }
+        Dialog {
+            open: removing,
+            on_close: move |()| removing.set(false),
+            title: "Remove this photo?",
+            actions: rsx! {
+                Button {
+                    variant: ButtonVariant::Outline,
+                    disabled: busy(),
+                    onclick: move |_| removing.set(false),
+                    "Cancel"
+                }
+                Button {
+                    variant: ButtonVariant::Destructive,
+                    loading: busy(),
+                    onclick: remove,
+                    "Remove photo"
+                }
+            },
+            "This can't be undone."
         }
     }
 }

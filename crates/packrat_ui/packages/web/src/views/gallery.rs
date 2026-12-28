@@ -2,7 +2,8 @@
 use dioxus::prelude::*;
 use ui::{
     Alert, Badge, Button, ButtonSize, ButtonVariant, Card, Dialog, EmptyState, Field, Icon, List,
-    ListItem, SegmentedControl, Shape, Skeleton, Spinner, Tone, CONTROL, ROW_LINK,
+    ListItem, SearchField, SegmentedControl, Shape, Skeleton, Spinner, Switch, Tone, CONTROL,
+    ROW_LINK,
 };
 
 #[component]
@@ -10,6 +11,8 @@ pub fn Gallery() -> Element {
     let mut asking = use_signal(|| false);
     let mut size = use_signal(|| "Medium".to_string());
     let mut name = use_signal(String::new);
+    let mut search = use_signal(String::new);
+    let mut holds = use_signal(|| true);
     let mut checked = use_signal(|| false);
     let error = (checked() && name().trim().is_empty()).then(|| "Enter a name.".to_string());
 
@@ -76,6 +79,8 @@ pub fn Gallery() -> Element {
                     value: size(),
                     onchange: move |chosen| size.set(chosen),
                 }
+                Switch { label: "Can hold other assets", checked: holds(), onchange: move |on| holds.set(on) }
+                SearchField { label: "Search assets", value: search, oninput: move |text| search.set(text) }
                 div {
                     class: "flex items-center gap-3 text-muted-foreground",
                     Spinner { class: "text-primary" }

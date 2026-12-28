@@ -5,7 +5,7 @@ use dioxus::prelude::*;
 
 use crate::photo::{empty_file_input, ObjectUrl};
 
-const BUTTON: &str = "items-center rounded-lg border border-ui-primary px-4 py-2.5 text-sm font-medium text-ui-primary cursor-pointer hover:bg-ui-primary/10 focus-within:ring-2 focus-within:ring-ui-secondary has-disabled:opacity-50 has-disabled:cursor-default";
+const BUTTON: &str = "h-10 cursor-pointer items-center rounded-full border border-input px-4 text-sm font-medium hover:bg-accent active:bg-foreground/15 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-primary has-disabled:cursor-not-allowed has-disabled:opacity-60 motion-safe:transition-[background-color,scale] motion-safe:duration-press motion-safe:ease-flow motion-safe:active:scale-[0.97]";
 
 /// A photo someone has picked but not uploaded yet.
 #[derive(Clone)]
@@ -38,7 +38,7 @@ pub fn PhotoButtons(
 
     rsx! {
         div {
-            class: "flex flex-wrap gap-3",
+            class: "flex flex-wrap gap-2",
             label {
                 class: "hidden pointer-coarse:inline-flex {BUTTON}",
                 "Take photo"
@@ -80,7 +80,7 @@ pub fn PhotoPicker(
     rsx! {
         if let Some(preview) = preview {
             img {
-                class: "h-48 w-full rounded-lg bg-ui-bg-dim object-contain",
+                class: "h-48 w-full rounded-well bg-well object-contain",
                 src: preview.as_str(),
                 alt: "Chosen photo",
             }

@@ -9,6 +9,7 @@ mod api_base;
 mod api_client;
 mod draft_edits;
 mod features;
+mod inventory;
 mod nav;
 mod permissions;
 mod photo;
@@ -59,6 +60,10 @@ impl Route {
 /// Signs out, first asking about drafts that are not saved yet.
 #[derive(Clone, Copy)]
 struct SignOut(Callback<()>);
+
+/// How many drafts and group photos the inbox of the active workspace holds.
+#[derive(Clone, Copy)]
+struct InboxSize(Memo<usize>);
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 
@@ -114,10 +119,11 @@ fn AppShell() -> Element {
     // The links below lead to the active workspace, which need not be the one on screen.
     let can_edit_active =
         use_memo(move || !matches!(inbox_size().flatten(), None | Some(Ok(None))));
-    let waiting = match inbox_size().flatten() {
+    let waiting = use_memo(move || match inbox_size().flatten() {
         Some(Ok(Some(size))) => size,
         _ => 0,
-    };
+    });
+    use_context_provider(|| InboxSize(waiting));
 
     let mut leaving = use_signal(|| false);
     let mut sign_out = move || {
@@ -172,7 +178,7 @@ fn AppShell() -> Element {
             nav::Nav {
                 tenant_id: active_tenant(),
                 can_edit: can_edit_active(),
-                inbox_size: waiting,
+                inbox_size: waiting(),
             }
             main {
                 class: "min-w-0 flex-1 pb-24 md:pb-0",

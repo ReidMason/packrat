@@ -1,5 +1,7 @@
 use dioxus::prelude::*;
 
+use ui::{Alert, Button, ButtonVariant, Card};
+
 use super::location_picker::{LocationChoice, LocationPicker};
 use super::tag_picker::{contains, find, NewBadge};
 use crate::api_client::{
@@ -135,39 +137,30 @@ pub fn ImproveAsset(asset: ReadSignal<AssetDto>, on_change: EventHandler<()>) ->
     let current_tags: Vec<String> = asset.read().tags.iter().map(|t| t.name.clone()).collect();
 
     rsx! {
-        div {
-            class: "pt-2 border-t border-ui-bg-dim space-y-3",
-            div {
-                class: "flex items-center justify-between gap-3",
-                h2 { class: "text-sm font-semibold text-ui-text", "Suggestions" }
-                if open() {
-                    button {
-                        r#type: "button",
-                        class: "text-sm font-medium text-ui-primary hover:underline disabled:opacity-50",
-                        disabled: saving(),
-                        onclick: move |_| {
-                            open.set(false);
-                            accepted.set(Accepted::default());
-                            saved.set(None);
-                        },
-                        "Close"
-                    }
+        Card {
+            title: "Suggestions",
+            description: help,
+            action: open().then(|| rsx! {
+                Button {
+                    variant: ButtonVariant::Ghost,
+                    disabled: saving(),
+                    onclick: move |_| {
+                        open.set(false);
+                        accepted.set(Accepted::default());
+                        saved.set(None);
+                    },
+                    "Close"
                 }
-            }
-            p { class: "text-xs text-ui-text-muted leading-relaxed", "{help}" }
+            }),
 
             if !open() || has_model() == Some(true) {
-                button {
-                    r#type: "button",
-                    class: "rounded-lg border border-ui-bg-dim px-4 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-dim disabled:opacity-50",
-                    disabled: has_model().is_none() || suggesting() || saving(),
-                    onclick: suggest,
-                    if suggesting() {
-                        "Suggesting…"
-                    } else if suggested.read().is_some() {
-                        "Suggest again"
-                    } else {
-                        "Suggest"
+                div {
+                    Button {
+                        variant: ButtonVariant::Outline,
+                        disabled: has_model().is_none() || saving(),
+                        loading: suggesting(),
+                        onclick: suggest,
+                        if suggested.read().is_some() { "Suggest again" } else { "Suggest" }
                     }
                 }
             }
@@ -176,11 +169,11 @@ pub fn ImproveAsset(asset: ReadSignal<AssetDto>, on_change: EventHandler<()>) ->
                 if has_model() == Some(true) {
                     div {
                         role: "status",
-                        class: "text-xs text-ui-text-muted",
+                        class: "text-muted-foreground",
                         match &*suggested.read() {
                             _ if suggesting() => rsx! { "This can take a while. You can pick a location in the meantime." },
                             Some(Err(err)) => rsx! {
-                                span { class: "text-ui-error", "{err}" }
+                                Alert { title: "Could not make suggestions", "{err}" }
                             },
                             Some(Ok(_)) if *left.read() == AssetImprovementsDto::default() => rsx! {
                                 "No other description or tags to suggest."
@@ -199,10 +192,10 @@ pub fn ImproveAsset(asset: ReadSignal<AssetDto>, on_change: EventHandler<()>) ->
                             }
                         },
                         label {
-                            class: "flex items-start gap-3 text-ui-text",
+                            class: "flex items-start gap-3",
                             input {
                                 r#type: "checkbox",
-                                class: "mt-1 accent-ui-primary",
+                                class: "mt-0.5 size-4 shrink-0 accent-primary focus-ring",
                                 aria_label: "Use the suggested description",
                                 checked: accepted.read().description,
                                 disabled: saving(),
@@ -227,10 +220,10 @@ pub fn ImproveAsset(asset: ReadSignal<AssetDto>, on_change: EventHandler<()>) ->
                                 li {
                                     key: "{tag}",
                                     label {
-                                        class: "flex items-center gap-3 text-ui-text",
+                                        class: "flex items-center gap-3",
                                         input {
                                             r#type: "checkbox",
-                                            class: "accent-ui-primary",
+                                            class: "size-4 shrink-0 accent-primary focus-ring",
                                             checked: contains(&accepted.read().tags, &tag),
                                             disabled: saving(),
                                             onchange: {
@@ -264,7 +257,7 @@ pub fn ImproveAsset(asset: ReadSignal<AssetDto>, on_change: EventHandler<()>) ->
                         if accepted.read().location.is_some() {
                             button {
                                 r#type: "button",
-                                class: "mt-1 text-left font-medium text-ui-primary hover:underline disabled:opacity-50",
+                                class: "mt-1 rounded-sm text-left font-medium text-foreground underline underline-offset-4 focus-ring disabled:opacity-60",
                                 disabled: saving(),
                                 onclick: move |_| accepted.write().location = None,
                                 "Keep this location"
@@ -288,19 +281,20 @@ pub fn ImproveAsset(asset: ReadSignal<AssetDto>, on_change: EventHandler<()>) ->
                     }
                 }
 
-                button {
-                    r#type: "button",
-                    class: "rounded-lg bg-ui-primary text-ui-bg px-4 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-50",
-                    disabled: saving() || changes.read().is_none(),
-                    onclick: save,
-                    if saving() { "Saving…" } else { "Save accepted suggestions" }
+                div {
+                    Button {
+                        loading: saving(),
+                        disabled: changes.read().is_none(),
+                        onclick: save,
+                        "Save accepted suggestions"
+                    }
                 }
                 match &*saved.read() {
                     Some(Ok(())) => rsx! {
-                        p { role: "status", class: "text-sm text-ui-text-muted", "Saved." }
+                        p { role: "status", class: "text-muted-foreground", "Saved." }
                     },
                     Some(Err(err)) => rsx! {
-                        p { role: "alert", class: "text-sm text-ui-error", "Could not save the suggestions. {err}" }
+                        Alert { title: "Could not save the suggestions", "{err}" }
                     },
                     None => rsx! {},
                 }
@@ -314,18 +308,18 @@ fn Comparison(title: String, current: Element, children: Element) -> Element {
     rsx! {
         section {
             aria_label: "{title}",
-            class: "rounded-lg border border-ui-bg-dim bg-ui-bg-dim/30 p-4 space-y-3 text-sm",
-            h3 { class: "font-medium text-ui-text", "{title}" }
+            class: "grid gap-3 rounded-well bg-well p-4",
+            h3 { class: "font-medium", "{title}" }
             div {
                 class: "grid gap-4 sm:grid-cols-2",
                 div {
-                    class: "min-w-0 space-y-1 text-ui-text-muted",
+                    class: "min-w-0 space-y-1 text-muted-foreground",
                     p { class: "text-xs", "Now" }
                     {current}
                 }
                 div {
                     class: "min-w-0 space-y-1",
-                    p { class: "text-xs text-ui-text-muted", "Suggested" }
+                    p { class: "text-xs text-muted-foreground", "Suggested" }
                     {children}
                 }
             }

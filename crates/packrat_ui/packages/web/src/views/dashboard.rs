@@ -1,190 +1,191 @@
 use dioxus::prelude::*;
+use ui::{
+    button_class, Alert, Button, ButtonSize, ButtonVariant, EmptyState, Icon, Page, PageHeader,
+    SearchField, Shape, ROW_LINK,
+};
 
-use super::asset_row::AssetCard;
-use super::recent_store::{remember_recent, save_recent_disk, RecentBrief};
-use crate::api_client::{self, AssetDto};
+use super::asset_row::{AssetList, AssetListSkeleton, AssetRow};
+use super::recent_store::{save_recent_disk, RecentBrief};
+use crate::inventory::{use_inventory, Inventory};
 use crate::permissions::CanEditAssets;
-use crate::Route;
+use crate::{InboxSize, Route};
 
-fn spawn_search(
-    base: String,
-    tenant_id: i64,
-    query: String,
-    token: Option<String>,
-    mut search_busy: Signal<bool>,
-    mut search_results: Signal<Option<Result<Vec<AssetDto>, String>>>,
-    recent: Signal<Vec<RecentBrief>>,
-) {
-    search_busy.set(true);
-    spawn(async move {
-        let res = if query.trim().is_empty() {
-            Err("Enter a search term.".into())
-        } else {
-            api_client::search_assets(&base, tenant_id, &query, token.as_deref()).await
-        };
-        if let Ok(ref list) = res {
-            if let Some(asset) = list.first() {
-                remember_recent(recent, asset.tenant_id, asset.id, asset.name.clone());
-            }
-        }
-        search_results.set(Some(res));
-        search_busy.set(false);
-    });
-}
+const NEWEST_SHOWN: usize = 5;
 
 #[component]
 pub fn Dashboard() -> Element {
-    let api_base = use_context::<Signal<String>>();
-    let auth_token = use_context::<Signal<Option<String>>>();
     let active_tenant = use_context::<Signal<Option<i64>>>();
-    let mut recent = use_context::<Signal<Vec<RecentBrief>>>();
-    let CanEditAssets(can_edit) = use_context();
+    rsx! {
+        Page {
+            if let Some(tenant_id) = active_tenant() {
+                Overview { tenant_id }
+            } else {
+                PageHeader { title: "Dashboard" }
+                EmptyState {
+                    shape: Shape::Shelves,
+                    title: "No workspace yet",
+                    description: "A workspace holds your assets and the people who share them.",
+                    action: rsx! {
+                        Link {
+                            class: button_class(ButtonVariant::Primary, ButtonSize::Medium),
+                            to: Route::Account {},
+                            "Create a workspace"
+                        }
+                    },
+                }
+            }
+        }
+    }
+}
 
-    let mut search_term = use_signal(String::new);
-    let mut search_results = use_signal(|| Option::<Result<Vec<AssetDto>, String>>::None);
-    let search_busy = use_signal(|| false);
+#[component]
+fn Overview(tenant_id: ReadSignal<i64>) -> Element {
+    let recent = use_context::<Signal<Vec<RecentBrief>>>();
+    let mut text = use_signal(String::new);
+    let inventory = use_inventory(tenant_id);
+    let searching = !text.read().trim().is_empty();
 
     rsx! {
-        div {
-            class: "max-w-6xl mx-auto px-4 py-8 space-y-8",
+        PageHeader { title: "Dashboard", actions: rsx! { NewAssetLink { tenant_id: tenant_id() } } }
+        SearchField { label: "Search assets", value: text, oninput: move |typed| text.set(typed) }
+        if !searching {
+            InboxNote { tenant_id: tenant_id() }
+        }
+        match &*inventory.read() {
+            None => rsx! { AssetListSkeleton {} },
+            Some(Err(e)) => rsx! {
+                Alert { title: "Could not load your assets", "{e}" }
+            },
+            Some(Ok(inventory)) if inventory.all().is_empty() => rsx! { NoAssets { tenant_id: tenant_id() } },
+            Some(Ok(inventory)) if searching => rsx! {
+                SearchResults { inventory: inventory.clone(), text: text() }
+            },
+            Some(Ok(inventory)) => {
+                let recent = recent.read();
+                let opened: Vec<_> = recent
+                    .iter()
+                    .filter(|entry| entry.tenant_id == tenant_id())
+                    .filter_map(|entry| inventory.get(entry.id))
+                    .collect();
+                if opened.is_empty() {
+                    rsx! {
+                        Section {
+                            title: "Newest",
+                            AssetList { assets: AssetRow::listed(inventory.newest(NEWEST_SHOWN), inventory) }
+                        }
+                    }
+                } else {
+                    rsx! {
+                        Section {
+                            title: "Recent",
+                            action: rsx! { ClearRecent {} },
+                            AssetList { assets: AssetRow::listed(opened, inventory) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
+#[component]
+fn Section(title: String, action: Option<Element>, children: Element) -> Element {
+    rsx! {
+        section {
+            class: "grid gap-3",
             div {
-                class: "space-y-1",
-                h1 { class: "text-2xl font-semibold text-ui-text tracking-tight", "Dashboard" }
-                p { class: "text-sm text-ui-text-muted max-w-2xl leading-relaxed",
-                    "Search assets by name or description. Recent opens stay in this browser only. ",
-                    "API URL and health checks are under Debug."
-                }
-                {
-                    match active_tenant() {
-                        Some(tid) if can_edit() => rsx! {
-                            Link {
-                                class: "inline-flex mt-4 rounded-lg bg-ui-primary text-ui-bg px-4 py-2.5 text-sm font-medium hover:opacity-90",
-                                to: Route::NewAsset { tenant_id: tid },
-                                "Add new asset"
-                            }
-                        },
-                        Some(_) => rsx! {},
-                        None => rsx! {
-                            p { class: "mt-4 text-sm text-ui-text-muted",
-                                "Create a workspace in Account to add assets."
-                            }
-                        },
-                    }
-                }
+                class: "flex min-h-8 items-center justify-between gap-3",
+                h2 { class: "text-base font-semibold tracking-[-0.015em]", "{title}" }
+                {action}
             }
+            {children}
+        }
+    }
+}
 
-            section {
-                class: "rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-5 space-y-4 max-w-2xl",
-                h2 { class: "text-lg font-medium text-ui-text", "Search assets" }
-                p { class: "text-sm text-ui-text-muted",
-                    "Case-insensitive partial match on the name or description. Click a result to open its page."
-                }
-                div {
-                    class: "flex flex-col sm:flex-row gap-3 sm:items-end",
-                    form {
-                        class: "contents",
-                        onsubmit: move |ev| {
-                            ev.prevent_default();
-                            if search_busy() {
-                                return;
-                            }
-                            let Some(tenant_id) = active_tenant() else {
-                                search_results.set(Some(Err(
-                                    "Choose a workspace under Account first.".into(),
-                                )));
-                                return;
-                            };
-                            let base = api_base();
-                            let token = auth_token();
-                            let q = search_term().trim().to_string();
-                            spawn_search(
-                                base,
-                                tenant_id,
-                                q,
-                                token,
-                                search_busy,
-                                search_results,
-                                recent,
-                            );
-                        },
-                        label {
-                            class: "flex-1 flex flex-col gap-1 text-sm text-ui-text-muted",
-                            span { "Name contains" }
-                            input {
-                                class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2 text-ui-text focus:outline-none focus:ring-2 focus:ring-ui-secondary",
-                                r#type: "search",
-                                placeholder: "e.g. toolbox",
-                                value: "{search_term}",
-                                oninput: move |e| *search_term.write() = e.value(),
-                            }
-                        }
-                        button {
-                            r#type: "submit",
-                            class: "shrink-0 rounded-lg bg-ui-secondary text-ui-bg px-4 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-50",
-                            disabled: search_busy(),
-                            if search_busy() { "Searching…" } else { "Search" }
-                        }
-                    }
-                }
-                if let Some(res) = search_results() {
-                    match res {
-                        Ok(assets) if assets.is_empty() => rsx! {
-                            p { class: "text-sm text-ui-text-muted", "No matches." }
-                        },
-                        Ok(assets) => rsx! {
-                            div { class: "space-y-3",
-                                for it in assets {
-                                    Link {
-                                        key: "{it.id}",
-                                        class: "block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-secondary",
-                                        to: Route::AssetDetail { tenant_id: it.tenant_id, id: it.id },
-                                        AssetCard { asset: it }
-                                    }
-                                }
-                            }
-                        },
-                        Err(e) => rsx! {
-                            p { class: "text-sm text-ui-error", "{e}" }
-                        },
-                    }
-                }
+#[component]
+fn ClearRecent() -> Element {
+    let mut recent = use_context::<Signal<Vec<RecentBrief>>>();
+    rsx! {
+        Button {
+            variant: ButtonVariant::Ghost,
+            size: ButtonSize::Small,
+            onclick: move |_| {
+                recent.set(Vec::new());
+                save_recent_disk(&[]);
+            },
+            "Clear"
+        }
+    }
+}
+
+#[component]
+fn InboxNote(tenant_id: i64) -> Element {
+    let InboxSize(size) = use_context();
+    if size() == 0 {
+        return rsx! {};
+    }
+    rsx! {
+        Link {
+            class: "{ROW_LINK} rounded-card bg-card text-sm shadow-lift",
+            to: Route::Inbox { tenant_id },
+            span {
+                class: "flex size-12 shrink-0 items-center justify-center rounded-control bg-tint",
+                Icon { shape: Shape::Inbox }
             }
+            span {
+                class: "grid min-w-0 flex-1 gap-0.5",
+                span { class: "font-medium", "{size} in your inbox" }
+                span { class: "text-muted-foreground", "Review drafts to turn them into assets" }
+            }
+            Icon { shape: Shape::ChevronRight, class: "size-4 text-muted-foreground" }
+        }
+    }
+}
 
-            if !recent().is_empty() {
-                section {
-                    class: "rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-5 space-y-3 max-w-2xl",
-                    div {
-                        class: "flex items-center justify-between gap-4",
-                        h2 { class: "text-lg font-medium text-ui-text", "Recent in this browser" }
-                        button {
-                            class: "text-xs text-ui-text-muted hover:text-ui-error",
-                            onclick: move |_| {
-                                recent.set(Vec::new());
-                                save_recent_disk(&[]);
-                            },
-                            "Clear"
-                        }
-                    }
-                    ul {
-                        class: "divide-y divide-ui-bg-dim",
-                        for entry in recent().into_iter() {
-                            li {
-                                key: "{entry.id}",
-                                class: "flex items-center justify-between gap-3 py-3 first:pt-0",
-                                div {
-                                    class: "min-w-0",
-                                    p { class: "text-sm font-medium text-ui-text truncate", "{entry.name}" }
-                                }
-                                Link {
-                                    class: "shrink-0 rounded-lg border border-ui-bg-dim px-3 py-1.5 text-xs font-medium text-ui-text hover:bg-ui-bg-dim",
-                                    to: Route::AssetDetail { tenant_id: entry.tenant_id, id: entry.id },
-                                    "Open"
-                                }
-                            }
-                        }
-                    }
-                }
+#[component]
+pub fn SearchResults(inventory: Inventory, text: String) -> Element {
+    let found = inventory.matching(&text);
+    let count = found.len();
+    rsx! {
+        div {
+            role: "status",
+            class: if count == 0 { "" } else { "sr-only" },
+            if count == 0 {
+                EmptyState { shape: Shape::Search, title: "Nothing matches “{text.trim()}”" }
+            } else {
+                "{count} found"
+            }
+        }
+        if count > 0 {
+            AssetList { assets: AssetRow::listed(found, &inventory) }
+        }
+    }
+}
+
+#[component]
+pub fn NoAssets(tenant_id: i64) -> Element {
+    rsx! {
+        EmptyState {
+            shape: Shape::Shelves,
+            title: "No assets yet",
+            description: "Add something you own and say where it lives.",
+            action: rsx! { NewAssetLink { tenant_id } },
+        }
+    }
+}
+
+/// Shows nothing to people who can't add assets.
+#[component]
+pub fn NewAssetLink(tenant_id: i64) -> Element {
+    let CanEditAssets(can_edit) = use_context();
+    rsx! {
+        if can_edit() {
+            Link {
+                class: button_class(ButtonVariant::Primary, ButtonSize::Medium),
+                to: Route::NewAsset { tenant_id },
+                Icon { shape: Shape::Plus, class: "size-4" }
+                "New asset"
             }
         }
     }

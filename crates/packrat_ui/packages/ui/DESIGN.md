@@ -25,7 +25,7 @@ Bigger things are rounder, so a shape fits inside its container's corners.
 |---|---|
 | full | Buttons, badges, navigation items, the current choice |
 | `control`, 14px | Inputs, icon tiles |
-| `well`, 20px | Areas set into a surface, alerts |
+| `well`, 20px | Areas set into a surface, alerts, search, menus |
 | `card`, 24px | Cards, lists |
 | `panel`, 28px | Navigation, dialogs |
 
@@ -42,7 +42,7 @@ Motion shows where something went or came from. Everything settles on `ease-flow
 | Motion | Duration | Use |
 |---|---|---|
 | Press | 150ms | Buttons shrink by 3%, and hover colours change |
-| Stretch | 200ms leading edge, 380ms trailing | The current choice in navigation and segmented controls |
+| Stretch | 200ms leading edge, 380ms trailing | The current choice in navigation and segmented controls, switches |
 | Overlay | 240ms in, 150ms out | Dialogs |
 | Reveal | 300ms | Pages arriving, and errors opening and closing |
 | Theme change | 620ms | A circle opening from the chosen option |
@@ -56,6 +56,8 @@ Motion shows where something went or came from. Everything settles on `ease-flow
 - `Page` sets the width and spacing, and `PageHeader` holds the title and actions.
 - From 768px, navigation is a floating sidebar. Below that, it floats along the bottom, within reach of a thumb.
 - Controls are 40px high: 32px when small, 48px when large.
+- An asset in a list is an `AssetList` row: its photo or a box, its name, then where it is.
+- Lists filter as the person types. Settings that save by themselves are a `Switch`.
 
 ## Words
 

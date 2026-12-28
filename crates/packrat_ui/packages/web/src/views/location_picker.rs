@@ -1,5 +1,7 @@
 use dioxus::prelude::*;
 
+use ui::CONTROL;
+
 use crate::api_client::{self, AssetDto, SuggestLocationsRequest};
 use crate::timer::{pause, within};
 
@@ -148,7 +150,7 @@ pub fn LocationPicker(
 
     rsx! {
         div {
-            class: "flex flex-col gap-2 text-sm text-ui-text-muted",
+            class: "flex flex-col gap-2 text-sm text-muted-foreground",
             span { "Location" }
 
             if has_containers() {
@@ -171,7 +173,7 @@ pub fn LocationPicker(
                                         key: "{suggestion.id}",
                                         button {
                                             r#type: "button",
-                                            class: "w-full rounded-lg border border-ui-bg-dim bg-ui-bg-dim/50 px-3 py-2 text-left hover:border-ui-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-ui-secondary aria-pressed:border-ui-primary disabled:opacity-50",
+                                            class: "w-full rounded-control border border-input bg-field px-3 py-2 text-left focus-ring hover:bg-accent aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:inset-ring aria-pressed:inset-ring-primary disabled:cursor-not-allowed disabled:opacity-60 motion-safe:transition-colors motion-safe:duration-press motion-safe:ease-flow",
                                             aria_pressed: selected == Some(suggestion.id),
                                             disabled: disabled(),
                                             onclick: move |_| {
@@ -185,11 +187,11 @@ pub fn LocationPicker(
                                                 on_change.call(LocationChoice::Picked(Some(suggestion.id)));
                                             },
                                             span {
-                                                class: "flex items-center gap-2 font-medium text-ui-text",
+                                                class: "flex items-center gap-2 font-medium text-foreground",
                                                 span { class: "min-w-0 break-words", "{suggestion.name}" }
                                                 if is_suggested(suggestion.id) {
                                                     span {
-                                                        class: "shrink-0 rounded-full bg-ui-primary px-2 py-0.5 text-xs font-medium text-ui-bg",
+                                                        class: "shrink-0 rounded-full bg-tint px-2 py-0.5 text-xs font-medium text-foreground",
                                                         "Suggested"
                                                     }
                                                 }
@@ -201,7 +203,7 @@ pub fn LocationPicker(
                             }
                         },
                         Some(Err(err)) => rsx! {
-                            p { class: "text-xs text-ui-error", "Could not suggest locations: {err}" }
+                            p { class: "text-xs text-destructive", "Could not suggest locations: {err}" }
                         },
                         _ => rsx! {},
                     }
@@ -210,10 +212,10 @@ pub fn LocationPicker(
 
             match containers() {
                 None => rsx! {
-                    p { class: "text-ui-text-dim", "Loading containers…" }
+                    p { "Loading containers…" }
                 },
                 Some(Err(err)) => rsx! {
-                    p { class: "text-ui-error", "Could not load containers: {err}" }
+                    p { class: "text-destructive", "Could not load containers: {err}" }
                     if selected.is_none() {
                         p { "No location is chosen." }
                     }
@@ -221,7 +223,7 @@ pub fn LocationPicker(
                 Some(Ok(list)) => rsx! {
                     select {
                         aria_label: "Location",
-                        class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-ui-text focus:outline-none focus:ring-2 focus:ring-ui-secondary",
+                        class: CONTROL,
                         disabled: disabled(),
                         onchange: move |e| on_change.call(LocationChoice::Picked(e.value().parse().ok())),
                         option { value: "", selected: selected.is_none(), "— None (top level) —" }
@@ -251,12 +253,12 @@ pub fn LocationPicker(
                         }
                     }
                     if unavailable.is_some() {
-                        p { class: "text-ui-error",
+                        p { class: "text-destructive",
                             "The chosen location was removed or is no longer a container. Choose another."
                         }
                     }
                     if list.is_empty() {
-                        p { class: "text-xs text-ui-text-dim",
+                        p { class: "text-xs",
                             "No containers yet. Mark an asset as a container to store others in it."
                         }
                     }

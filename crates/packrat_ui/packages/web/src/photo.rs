@@ -50,6 +50,7 @@ pub async fn shrink(_file: &FileData) -> Result<Photo, String> {
 }
 
 /// A `blob:` URL that lasts as long as this value.
+#[derive(PartialEq)]
 pub struct ObjectUrl(String);
 
 impl ObjectUrl {
