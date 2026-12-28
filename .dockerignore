@@ -1,4 +1,7 @@
-target
+**/target
+**/node_modules
+crates/packrat_ui/packages/ui/assets/tailwind.css
+data
 .git
 .github
 .cursor
