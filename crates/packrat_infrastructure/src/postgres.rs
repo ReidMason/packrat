@@ -10,6 +10,7 @@ use packrat_domain::aggregates::partial_asset::PartialAsset;
 use packrat_domain::asset::{
     Asset, AssetDescription, AssetId, AssetName, AssetTimestamp, NewAsset,
 };
+use packrat_domain::photo::PhotoId;
 use packrat_domain::tag::{Tag, TagId, TagName};
 use packrat_domain::tenant::TenantId;
 use sqlx::postgres::PgPoolOptions;
@@ -25,6 +26,7 @@ struct AssetRow {
     description: Option<String>,
     parent_id: Option<i64>,
     is_container: bool,
+    photo_id: Option<i64>,
     created: Timestamp,
     deleted: Option<Timestamp>,
 }
@@ -38,6 +40,7 @@ impl From<AssetRow> for Asset {
             description: row.description.map(AssetDescription::from),
             parent: row.parent_id.map(AssetId::from),
             is_container: row.is_container,
+            photo: row.photo_id.map(PhotoId::from),
             created: from_db(row.created),
             deleted: row.deleted.map(from_db),
         }
@@ -113,6 +116,43 @@ async fn lock_and_check_holds_assets(
     .map_err(persist_error)
 }
 
+/// Creates the asset and any missing tags, locking its location first.
+pub(crate) async fn insert_asset(
+    conn: &mut PgConnection,
+    tenant_id: TenantId,
+    new_asset: NewAsset,
+    photo: Option<PhotoId>,
+) -> Result<AssetWithTags, AssetCommandError> {
+    let tid = i64::from(tenant_id);
+    if let Some(parent) = new_asset.parent {
+        lock_parent(&mut *conn, tid, i64::from(parent)).await?;
+    }
+
+    let created = AssetTimestamp::now();
+    let id: i64 = sqlx::query_scalar!(
+        r#"INSERT INTO assets
+               (name, description, parent_id, is_container, photo_id, created, tenant_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           RETURNING id"#,
+        new_asset.name.as_str(),
+        new_asset.description.as_ref().map(AssetDescription::as_str),
+        new_asset.parent.map(i64::from),
+        new_asset.is_container,
+        photo.map(i64::from),
+        to_db(created) as _,
+        tid,
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(persist_error)?;
+    let tags = tag_new_asset(conn, tenant_id, id, &new_asset.tags)
+        .await
+        .map_err(persist_error)?;
+
+    let asset = new_asset.into_asset(AssetId::from(id), tenant_id, photo, created);
+    Ok(AssetWithTags::new(asset, tags))
+}
+
 pub struct PostgresAssetCommand {
     pool: PgPool,
 }
@@ -130,34 +170,10 @@ impl AssetCommandPort for PostgresAssetCommand {
         tenant_id: TenantId,
         new_asset: NewAsset,
     ) -> Result<AssetWithTags, AssetCommandError> {
-        let tid = i64::from(tenant_id);
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
-        if let Some(parent) = new_asset.parent {
-            lock_parent(&mut tx, tid, i64::from(parent)).await?;
-        }
-
-        let created = AssetTimestamp::now();
-        let id: i64 = sqlx::query_scalar!(
-            r#"INSERT INTO assets (name, description, parent_id, is_container, created, tenant_id)
-               VALUES ($1, $2, $3, $4, $5, $6)
-               RETURNING id"#,
-            new_asset.name.as_str(),
-            new_asset.description.as_ref().map(AssetDescription::as_str),
-            new_asset.parent.map(i64::from),
-            new_asset.is_container,
-            to_db(created) as _,
-            tid,
-        )
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(persist_error)?;
-        let tags = tag_new_asset(&mut tx, tenant_id, id, &new_asset.tags)
-            .await
-            .map_err(persist_error)?;
+        let created = insert_asset(&mut tx, tenant_id, new_asset, None).await?;
         tx.commit().await.map_err(persist_error)?;
-
-        let asset = new_asset.into_asset(AssetId::from(id), tenant_id, created);
-        Ok(AssetWithTags::new(asset, tags))
+        Ok(created)
     }
 
     async fn update_asset(
@@ -322,7 +338,7 @@ impl AssetQueryPort for PostgresAssetQuery {
     ) -> Result<Option<AssetWithTags>, AssetQueryError> {
         let Some(row) = sqlx::query_as!(
             AssetRow,
-            r#"SELECT id, tenant_id, name, description, parent_id, is_container, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE id = $1 AND tenant_id = $2"#,
+            r#"SELECT id, tenant_id, name, description, parent_id, is_container, photo_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE id = $1 AND tenant_id = $2"#,
             i64::from(id),
             i64::from(tenant_id),
         )
@@ -345,7 +361,7 @@ impl AssetQueryPort for PostgresAssetQuery {
     ) -> Result<Vec<AssetWithTags>, AssetQueryError> {
         let rows = sqlx::query_as!(
             AssetRow,
-            r#"SELECT id, tenant_id, name, description, parent_id, is_container, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE deleted IS NULL AND tenant_id = $1 ORDER BY (parent_id IS NULL) DESC, LOWER(name) ASC"#,
+            r#"SELECT id, tenant_id, name, description, parent_id, is_container, photo_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE deleted IS NULL AND tenant_id = $1 ORDER BY (parent_id IS NULL) DESC, LOWER(name) ASC"#,
             i64::from(tenant_id),
         )
         .fetch_all(&self.pool)
@@ -375,7 +391,7 @@ impl AssetQueryPort for PostgresAssetQuery {
 
         let rows = sqlx::query_as!(
             AssetRow,
-            r#"SELECT id, tenant_id, name, description, parent_id, is_container, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets
+            r#"SELECT id, tenant_id, name, description, parent_id, is_container, photo_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets
                WHERE deleted IS NULL AND tenant_id = $1
                  AND ($2::text IS NULL OR name = $2)
                  AND ($3::text IS NULL OR strpos(lower(name), lower($3)) > 0)
@@ -402,7 +418,7 @@ impl AssetQueryPort for PostgresAssetQuery {
     ) -> Result<Vec<AssetWithTags>, AssetQueryError> {
         let rows = sqlx::query_as!(
             AssetRow,
-            r#"SELECT id, tenant_id, name, description, parent_id, is_container, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE deleted IS NULL AND tenant_id = $1 AND parent_id = $2 ORDER BY LOWER(name) ASC"#,
+            r#"SELECT id, tenant_id, name, description, parent_id, is_container, photo_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE deleted IS NULL AND tenant_id = $1 AND parent_id = $2 ORDER BY LOWER(name) ASC"#,
             i64::from(tenant_id),
             i64::from(parent_id),
         )

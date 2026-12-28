@@ -6,11 +6,12 @@ pub mod tenant;
 pub mod user;
 
 pub use asset::{
-    create_asset, delete_asset, get_asset, list_assets, list_child_assets, search_assets,
-    update_asset,
+    GetAssetPhotoError, create_asset, delete_asset, get_asset, get_asset_photo, list_assets,
+    list_child_assets, search_assets, update_asset,
 };
 pub use draft::{
-    GetDraftPhotoError, add_draft, discard_draft, get_draft, get_draft_photo, list_drafts,
+    GetDraftPhotoError, add_draft, approve_draft, discard_draft, edit_draft, get_draft,
+    get_draft_photo, list_drafts,
 };
 pub use health::check_readiness;
 pub use tag::{ensure_tag, list_tags, set_asset_tags};

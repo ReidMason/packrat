@@ -66,6 +66,39 @@ impl Client {
         body["data"]["id"].as_i64().unwrap()
     }
 
+    async fn edit(&self, draft: i64, changes: Value) -> (StatusCode, Value) {
+        let path = format!("{DRAFTS}/{draft}");
+        self.send(Method::PATCH, &path, changes).await
+    }
+
+    async fn approve(&self, draft: i64) -> (StatusCode, Value) {
+        let path = format!("{DRAFTS}/{draft}/approve");
+        self.send(Method::POST, &path, json!({})).await
+    }
+
+    async fn details(&self, draft: i64) -> Value {
+        let (status, body) = self.get(&format!("{DRAFTS}/{draft}")).await;
+        assert_eq!(status, StatusCode::OK);
+        let mut details = body["data"].clone();
+        for key in ["id", "tenant_id", "added_by", "created"] {
+            details.as_object_mut().unwrap().remove(key);
+        }
+        details
+    }
+
+    async fn asset_photo(&self, tenant_id: i64, asset: i64) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let path = format!("/api/tenants/{tenant_id}/assets/{asset}/photo");
+        self.app
+            .send_raw(
+                Method::GET,
+                &path,
+                Some(&self.token),
+                "application/json",
+                Body::empty(),
+            )
+            .await
+    }
+
     async fn photo(&self, draft: i64) -> (StatusCode, HeaderMap, Vec<u8>) {
         let path = format!("{DRAFTS}/{draft}/photo");
         self.app
@@ -262,6 +295,8 @@ async fn drafts_require_permission_to_edit_assets() {
         (Method::GET, DRAFTS.to_string()),
         (Method::GET, draft.clone()),
         (Method::GET, format!("{draft}/photo")),
+        (Method::PATCH, draft.clone()),
+        (Method::POST, format!("{draft}/approve")),
         (Method::DELETE, draft),
     ] {
         let (status, _) = client.send(method.clone(), &path, json!({})).await;
@@ -278,6 +313,8 @@ async fn a_draft_cannot_be_reached_through_another_workspace() {
     for (method, path) in [
         (Method::GET, elsewhere.clone()),
         (Method::GET, format!("{elsewhere}/photo")),
+        (Method::PATCH, elsewhere.clone()),
+        (Method::POST, format!("{elsewhere}/approve")),
         (Method::DELETE, elsewhere),
     ] {
         let (status, _) = client.send(method.clone(), &path, json!({})).await;
@@ -299,4 +336,274 @@ async fn drafts_stay_out_of_asset_lists_and_search() {
 
     assert_eq!(listed["data"], json!([]));
     assert_eq!(found["data"], json!([]));
+}
+
+#[tokio::test]
+async fn a_new_draft_has_blank_details_that_nobody_has_edited() {
+    let client = Client::new().await;
+    let draft = client.draft().await;
+
+    assert_eq!(
+        client.details(draft).await,
+        json!({
+            "name": null, "description": null, "tags": [], "location_id": null,
+            "is_container": false, "edited_fields": [],
+        })
+    );
+}
+
+#[tokio::test]
+async fn every_detail_of_a_draft_can_be_edited() {
+    let client = Client::new().await;
+    let drawer = client.asset(1, true).await;
+    let draft = client.draft().await;
+
+    let (status, _) = client
+        .edit(
+            draft,
+            json!({
+                "name": " Toolbox ", "description": " Red ", "tags": ["Tool", "metal"],
+                "location_id": drawer, "is_container": true,
+            }),
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        client.details(draft).await,
+        json!({
+            "name": "Toolbox", "description": "Red", "tags": ["Tool", "metal"],
+            "location_id": drawer, "is_container": true,
+            "edited_fields": ["name", "description", "tags", "location", "is_container"],
+        })
+    );
+    let (_, tags) = client
+        .send(Method::POST, "/api/tenants/1/tags/search", json!({}))
+        .await;
+    assert_eq!(tags["data"], json!([]), "tags are only created on approval");
+}
+
+#[tokio::test]
+async fn an_edit_changes_and_records_only_the_fields_it_names() {
+    let client = Client::new().await;
+    let draft = client.draft().await;
+
+    client.edit(draft, json!({ "name": "Spanner" })).await;
+    client.edit(draft, json!({ "tags": ["Tool"] })).await;
+    client.edit(draft, json!({})).await;
+
+    let details = client.details(draft).await;
+    assert_eq!(details["name"], "Spanner");
+    assert_eq!(details["tags"], json!(["Tool"]));
+    assert_eq!(details["edited_fields"], json!(["name", "tags"]));
+}
+
+#[tokio::test]
+async fn a_detail_cleared_on_purpose_still_counts_as_edited() {
+    let client = Client::new().await;
+    let drawer = client.asset(1, true).await;
+
+    for cleared in [json!(null), json!("  ")] {
+        let draft = client.draft().await;
+        client
+            .edit(
+                draft,
+                json!({ "name": "Drill", "description": "Red", "location_id": drawer }),
+            )
+            .await;
+        let (status, _) = client
+            .edit(
+                draft,
+                json!({
+                    "name": cleared, "description": cleared, "tags": [], "location_id": null,
+                    "is_container": false,
+                }),
+            )
+            .await;
+
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(
+            client.details(draft).await,
+            json!({
+                "name": null, "description": null, "tags": [], "location_id": null,
+                "is_container": false,
+                "edited_fields": ["name", "description", "tags", "location", "is_container"],
+            })
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_unusable_edit_changes_nothing() {
+    let client = Client::new().await;
+    let spanner = client.asset(1, false).await;
+    let draft = client.draft().await;
+    let before = client.details(draft).await;
+
+    for (changes, status) in [
+        (
+            json!({ "name": "Bolt", "location_id": spanner }),
+            StatusCode::CONFLICT,
+        ),
+        (
+            json!({ "name": "Bolt", "location_id": 999 }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({ "name": "Bolt", "tags": [" "] }),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        assert_eq!(client.edit(draft, changes).await.0, status);
+        assert_eq!(client.details(draft).await, before);
+    }
+}
+
+#[tokio::test]
+async fn approving_a_draft_turns_it_into_an_asset_with_its_photo() {
+    let client = Client::new().await;
+    let drawer = client.asset(1, true).await;
+    let draft = client.draft().await;
+    client
+        .edit(
+            draft,
+            json!({
+                "name": "Toolbox", "description": "Red", "tags": ["Tool"],
+                "location_id": drawer, "is_container": true,
+            }),
+        )
+        .await;
+
+    let (status, approved) = client.approve(draft).await;
+
+    assert_eq!(status, StatusCode::CREATED);
+    let asset = &approved["data"];
+    assert_eq!(asset["name"], "Toolbox");
+    assert_eq!(asset["description"], "Red");
+    assert_eq!(asset["tags"][0]["name"], "Tool");
+    assert_eq!(asset["parent_id"], drawer);
+    assert_eq!(asset["is_container"], true);
+    assert_eq!(asset["has_photo"], true);
+    let id = asset["id"].as_i64().unwrap();
+    let (_, stored) = client.get(&format!("/api/tenants/1/assets/{id}")).await;
+    assert_eq!(stored, approved);
+
+    let (status, headers, bytes) = client.asset_photo(1, id).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/jpeg");
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(bytes, JPEG);
+    let (_, inbox) = client.get(DRAFTS).await;
+    assert_eq!(inbox["data"], json!([]));
+}
+
+#[tokio::test]
+async fn approving_needs_a_name_but_not_a_location() {
+    let client = Client::new().await;
+    let draft = client.draft().await;
+
+    let (status, body) = client.approve(draft).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        body["error"]["message"],
+        "a draft needs a name before it can be approved"
+    );
+
+    client.edit(draft, json!({ "name": "Spanner" })).await;
+    let (status, body) = client.approve(draft).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(body["data"]["parent_id"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_draft_someone_else_approved_was_already_handled() {
+    let mut client = Client::new().await;
+    let draft = client.draft().await;
+    client.edit(draft, json!({ "name": "Spanner" })).await;
+    client.approve(draft).await;
+    client.token = Client::member(&client.app, "grace@example.com").await;
+
+    let path = format!("{DRAFTS}/{draft}");
+    let discard = client.send(Method::DELETE, &path, json!({}));
+    for (status, body) in [
+        client.approve(draft).await,
+        client.edit(draft, json!({ "name": "Drill" })).await,
+        discard.await,
+    ] {
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(
+            body["error"]["message"],
+            "draft not found; someone may have already handled it"
+        );
+    }
+
+    let (_, assets) = client.get("/api/tenants/1/assets").await;
+    assert_eq!(assets["data"].as_array().unwrap().len(), 1);
+    let id = assets["data"][0]["id"].as_i64().unwrap();
+    assert_eq!(client.asset_photo(1, id).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn approving_into_a_location_that_became_unusable_keeps_the_draft() {
+    let client = Client::new().await;
+    let deleted = client.asset(1, true).await;
+    let unmarked = client.asset(1, true).await;
+    let mut drafts = vec![];
+    for location in [deleted, unmarked] {
+        let draft = client.draft().await;
+        let changes = json!({ "name": "Spanner", "location_id": location, "tags": ["Tool"] });
+        client.edit(draft, changes).await;
+        drafts.push(draft);
+    }
+    let path = |asset| format!("/api/tenants/1/assets/{asset}");
+    client.send(Method::DELETE, &path(deleted), json!({})).await;
+    let unmark = json!({ "is_container": false });
+    client.send(Method::PATCH, &path(unmarked), unmark).await;
+
+    for (draft, status, message) in [
+        (
+            drafts[0],
+            StatusCode::BAD_REQUEST,
+            "location not found; choose another container",
+        ),
+        (
+            drafts[1],
+            StatusCode::CONFLICT,
+            "that location is not a container; choose another",
+        ),
+    ] {
+        let (actual, body) = client.approve(draft).await;
+        assert_eq!(actual, status);
+        assert_eq!(body["error"]["message"], message);
+        assert_eq!(client.photo(draft).await.0, StatusCode::OK);
+
+        let renamed = client.edit(draft, json!({ "name": "Wrench" })).await;
+        assert_eq!(renamed.0, StatusCode::NO_CONTENT);
+        client.edit(draft, json!({ "location_id": null })).await;
+        assert_eq!(client.approve(draft).await.0, StatusCode::CREATED);
+    }
+}
+
+#[tokio::test]
+async fn an_asset_photo_is_shown_only_to_people_who_can_read_the_workspace() {
+    let client = Client::new().await;
+    let draft = client.draft().await;
+    client.edit(draft, json!({ "name": "Spanner" })).await;
+    let (_, approved) = client.approve(draft).await;
+    let id = approved["data"]["id"].as_i64().unwrap();
+    let without_photo = client.asset(1, false).await;
+
+    client.app.store.deny(PermissionSlug::AssetsWrite);
+    assert_eq!(client.asset_photo(1, id).await.0, StatusCode::OK);
+    assert_eq!(client.asset_photo(2, id).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        client.asset_photo(1, without_photo).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let path = format!("/api/tenants/1/assets/{id}/photo");
+    let (status, _) = client.app.send(Method::GET, &path, None, json!({})).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    client.app.store.deny(PermissionSlug::AssetsRead);
+    assert_eq!(client.asset_photo(1, id).await.0, StatusCode::FORBIDDEN);
 }
