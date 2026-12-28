@@ -88,6 +88,9 @@ pub struct DraftDto {
     pub added_by: String,
     pub created: String,
     pub state: DraftState,
+    /// Suggesting details failed, but the server will try again by itself.
+    #[serde(default)]
+    pub retrying: bool,
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
@@ -860,6 +863,29 @@ pub async fn discard_draft(
 ) -> Result<(), DraftError> {
     let req = reqwest::Client::new().delete(draft_url(base, tenant_id, id));
     send_about_draft(req, token).await.map(|_| ())
+}
+
+/// Asks for details again after every automatic attempt failed.
+pub async fn retry_draft(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    token: Option<&str>,
+) -> Result<(), DraftError> {
+    let url = format!("{}/retry", draft_url(base, tenant_id, id));
+    let req = reqwest::Client::new().post(url);
+    send_about_draft(req, token).await.map(|_| ())
+}
+
+pub async fn retry_failed_drafts(
+    base: &str,
+    tenant_id: i64,
+    token: Option<&str>,
+) -> Result<(), String> {
+    let url = format!("{}/retry", tenant_drafts_url(base, tenant_id));
+    send(reqwest::Client::new().post(url), token)
+        .await
+        .map(|_| ())
 }
 
 pub async fn fetch_photo(url: &str, token: Option<&str>) -> Result<Photo, String> {

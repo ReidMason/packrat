@@ -51,11 +51,11 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
         shown.set(rows.clone());
         Ok(rows)
     };
-    let rows = use_polled(load, |rows: &Vec<InboxRow>| {
+    let polled = use_polled(load, |rows: &Vec<InboxRow>| {
         rows.iter()
             .any(|row| !row.handled && row.draft.state.is_unfinished())
-    })
-    .loaded;
+    });
+    let rows = polled.loaded;
     let mut approved = use_signal(Vec::<i64>::new);
     let InboxVersion(mut inbox_version) = use_context();
     let on_approved = move |id| {
@@ -99,18 +99,28 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                     }
                 },
                 Some(Ok(rows)) => {
-                    let left = rows
+                    let unhandled: Vec<_> = rows
                         .iter()
                         .filter(|row| !row.handled && !approved.read().contains(&row.draft.id))
-                        .count();
+                        .collect();
+                    let left = unhandled.len();
+                    let any_failed = unhandled
+                        .iter()
+                        .any(|row| row.draft.state == DraftState::Failed);
                     rsx! {
                         section {
                             class: "space-y-3",
-                            p { role: "status", class: "text-sm text-ui-text-muted",
-                                match left {
-                                    0 => "The inbox is clear.".to_string(),
-                                    1 => "1 draft".to_string(),
-                                    left => format!("{left} drafts"),
+                            div {
+                                class: "flex flex-wrap items-center justify-between gap-x-4",
+                                p { role: "status", class: "text-sm text-ui-text-muted",
+                                    match left {
+                                        0 => "The inbox is clear.".to_string(),
+                                        1 => "1 draft".to_string(),
+                                        left => format!("{left} drafts"),
+                                    }
+                                }
+                                if any_failed {
+                                    RetryFailed { tenant_id: tenant_id(), on_retried: move |_| polled.restart() }
                                 }
                             }
                             if let Some(Err(e)) = &*locations.read() {
@@ -142,6 +152,41 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Shares a line with the draft count, so the drafts below stay in place as it comes and goes.
+#[component]
+fn RetryFailed(tenant_id: i64, on_retried: EventHandler<()>) -> Element {
+    let api_base = use_context::<Signal<String>>();
+    let auth_token = use_context::<Signal<Option<String>>>();
+
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| Option::<String>::None);
+
+    let retry = move |_| async move {
+        busy.set(true);
+        error.set(None);
+        let retried =
+            api_client::retry_failed_drafts(&api_base(), tenant_id, auth_token().as_deref()).await;
+        busy.set(false);
+        match retried {
+            Ok(()) => on_retried.call(()),
+            Err(message) => error.set(Some(message)),
+        }
+    };
+
+    rsx! {
+        button {
+            r#type: "button",
+            class: "text-sm font-medium text-ui-primary hover:underline disabled:opacity-50",
+            disabled: busy(),
+            onclick: retry,
+            if busy() { "Retrying…" } else { "Retry all failed" }
+        }
+        if let Some(message) = error() {
+            p { role: "alert", class: "basis-full text-sm text-ui-error", "{message}" }
         }
     }
 }
@@ -297,7 +342,7 @@ fn DraftRow(
                 } else if handled {
                     p { class: "text-sm text-ui-text-muted", "Already handled" }
                 } else {
-                    StateBadge { state: draft.state }
+                    StateBadge { state: draft.state, retrying: draft.retrying }
                 }
             }
         }
@@ -317,8 +362,9 @@ fn DraftRow(
 }
 
 #[component]
-fn StateBadge(state: DraftState) -> Element {
+fn StateBadge(state: DraftState, retrying: bool) -> Element {
     let (label, tone) = match state {
+        DraftState::Waiting if retrying => ("Will retry", "border-ui-text-dim text-ui-text-muted"),
         DraftState::Waiting => ("Waiting", "border-ui-text-dim text-ui-text-muted"),
         DraftState::Processing => ("Processing", "border-ui-secondary text-ui-secondary"),
         DraftState::Ready => ("Ready", "border-ui-success text-ui-success"),

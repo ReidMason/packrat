@@ -8,11 +8,27 @@ use crate::api_client::DraftError;
 #[cfg(target_arch = "wasm32")]
 const POLL_EVERY_MS: u32 = 2000;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(PartialEq)]
 pub struct Polled<T: 'static> {
     pub loaded: Signal<Option<Result<T, DraftError>>>,
     /// Why what was loaded can no longer be used, if someone has handled it since.
     pub gone: Signal<Option<String>>,
+    restarts: Signal<u32>,
+}
+
+impl<T> Clone for Polled<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Polled<T> {}
+
+impl<T> Polled<T> {
+    /// Reloads now, and keeps reloading while unfinished, after something changed on the server.
+    pub fn restart(mut self) {
+        self.restarts += 1;
+    }
 }
 
 /// Loads something, then keeps reloading it while `unfinished`. Starts again when a signal that
@@ -28,12 +44,21 @@ where
 {
     let mut loaded = use_signal(|| None);
     let mut gone = use_signal(|| None);
+    let restarts = use_signal(|| 0);
+    let mut restarts_seen = use_signal(|| 0);
 
     use_resource(move || async move {
+        let restarted = restarts() != *restarts_seen.peek();
+        restarts_seen.set(restarts());
         let first = load().await;
         gone.set(None);
-        let mut again = first.as_ref().is_ok_and(unfinished);
-        loaded.set(Some(first));
+        let mut again = match &first {
+            Ok(first) => unfinished(first),
+            Err(_) => restarted,
+        };
+        if first.is_ok() || !restarted {
+            loaded.set(Some(first));
+        }
         while again {
             pause().await;
             match load().await {
@@ -53,7 +78,11 @@ where
         }
     });
 
-    Polled { loaded, gone }
+    Polled {
+        loaded,
+        gone,
+        restarts,
+    }
 }
 
 async fn pause() {
