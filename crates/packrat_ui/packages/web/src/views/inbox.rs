@@ -1,8 +1,9 @@
 use dioxus::prelude::*;
 
-use super::add_photo::AddPhoto;
+use super::add_photos::AddPhotos;
 use super::photo_image::PhotoImage;
 use crate::api_client::{self, DraftDto};
+use crate::uploads::Uploads;
 use crate::Route;
 
 #[component]
@@ -10,7 +11,10 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
     let api_base = use_context::<Signal<String>>();
     let auth_token = use_context::<Signal<Option<String>>>();
 
+    let uploads = use_context::<Uploads>();
+
     let drafts = use_resource(move || async move {
+        let _ = (uploads.batches_ended)();
         api_client::list_drafts(&api_base(), tenant_id(), auth_token().as_deref()).await
     });
 
@@ -26,7 +30,7 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                 }
             }
 
-            AddPhoto { tenant_id: tenant_id() }
+            AddPhotos { tenant_id }
 
             match drafts() {
                 None => rsx! {
@@ -36,7 +40,9 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                     p { class: "text-sm text-ui-error", "{e}" }
                 },
                 Some(Ok(drafts)) if drafts.is_empty() => rsx! {
-                    p { class: "text-sm text-ui-text-muted", "No drafts to review." }
+                    p { class: "text-sm text-ui-text-muted",
+                        if (uploads.progress)().is_some() { "Drafts will appear here once the photos are uploaded." } else { "No drafts to review." }
+                    }
                 },
                 Some(Ok(drafts)) => rsx! {
                     section {

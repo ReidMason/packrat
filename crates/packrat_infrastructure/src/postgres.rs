@@ -61,7 +61,7 @@ fn query_error(err: sqlx::Error) -> AssetQueryError {
 }
 
 /// Checks that `parent` can hold assets, and keeps it that way until the transaction ends.
-async fn lock_parent(
+pub(crate) async fn lock_parent(
     conn: &mut PgConnection,
     tenant_id: i64,
     parent: i64,

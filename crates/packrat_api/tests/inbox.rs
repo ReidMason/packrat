@@ -58,6 +58,14 @@ impl Client {
         body["data"]["id"].as_i64().unwrap()
     }
 
+    async fn asset(&self, tenant_id: i64, is_container: bool) -> i64 {
+        let path = format!("/api/tenants/{tenant_id}/assets");
+        let asset = json!({ "name": "Drawer", "is_container": is_container });
+        let (status, body) = self.send(Method::POST, &path, asset).await;
+        assert_eq!(status, StatusCode::CREATED);
+        body["data"]["id"].as_i64().unwrap()
+    }
+
     async fn photo(&self, draft: i64) -> (StatusCode, HeaderMap, Vec<u8>) {
         let path = format!("{DRAFTS}/{draft}/photo");
         self.app
@@ -80,6 +88,8 @@ async fn an_uploaded_photo_becomes_a_draft_that_can_be_viewed() {
 
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(created["data"]["added_by"], "ada@example.com");
+    assert_eq!(created["data"]["location_id"], Value::Null);
+    assert_eq!(created["data"]["edited_fields"], json!([]));
     let id = created["data"]["id"].as_i64().unwrap();
     assert_eq!(
         client.get(&format!("{DRAFTS}/{id}")).await,
@@ -90,6 +100,53 @@ async fn an_uploaded_photo_becomes_a_draft_that_can_be_viewed() {
     assert_eq!(headers[header::CONTENT_TYPE], "image/jpeg");
     assert_eq!(headers[header::CACHE_CONTROL], "no-store");
     assert_eq!(bytes, JPEG);
+}
+
+#[tokio::test]
+async fn a_location_chosen_at_upload_is_kept_on_the_draft_as_a_persons_choice() {
+    let client = Client::new().await;
+    let drawer = client.asset(1, true).await;
+
+    let (status, created) = client
+        .upload_to(&format!("{DRAFTS}?location_id={drawer}"), JPEG)
+        .await;
+
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(created["data"]["location_id"], drawer);
+    assert_eq!(created["data"]["edited_fields"], json!(["location"]));
+    let id = created["data"]["id"].as_i64().unwrap();
+    let (_, opened) = client.get(&format!("{DRAFTS}/{id}")).await;
+    assert_eq!(opened, created);
+}
+
+#[tokio::test]
+async fn an_unusable_location_is_refused_without_adding_a_draft() {
+    let client = Client::new().await;
+    let spanner = client.asset(1, false).await;
+    let elsewhere = client.asset(2, true).await;
+    let deleted = client.asset(1, true).await;
+    let path = format!("/api/tenants/1/assets/{deleted}");
+    client.send(Method::DELETE, &path, json!({})).await;
+    let missing = "location not found; choose another container";
+
+    for (location, status, message) in [
+        (
+            spanner,
+            StatusCode::CONFLICT,
+            "that location is not a container; choose another",
+        ),
+        (elsewhere, StatusCode::BAD_REQUEST, missing),
+        (deleted, StatusCode::BAD_REQUEST, missing),
+        (999, StatusCode::BAD_REQUEST, missing),
+    ] {
+        let path = format!("{DRAFTS}?location_id={location}");
+        let (actual, body) = client.upload_to(&path, JPEG).await;
+        assert_eq!(actual, status);
+        assert_eq!(body["error"]["message"], message);
+    }
+
+    let (_, inbox) = client.get(DRAFTS).await;
+    assert_eq!(inbox["data"], json!([]));
 }
 
 #[tokio::test]

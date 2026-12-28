@@ -269,7 +269,7 @@
               }
             },
             "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts",
-            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). The body is the photo itself: a JPEG, PNG or WebP image of at most 5 MB. **415** for other types, **413** when too large."
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). The body is the photo itself: a JPEG, PNG or WebP image of at most 5 MB. **415** for other types, **413** when too large. Optional `?location_id=` sets the draft's location, which counts as chosen by a person: **400** when it does not exist, **409** when it is not a container."
           },
           "response": []
         },
