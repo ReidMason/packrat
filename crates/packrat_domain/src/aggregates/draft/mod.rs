@@ -1,6 +1,6 @@
 pub mod models;
 
-pub use models::{DraftDetails, DraftField, DraftId};
+pub use models::{DraftDetails, DraftEdits, DraftField, DraftId};
 
 use crate::aggregates::asset::AssetTimestamp;
 use crate::aggregates::photo::PhotoId;

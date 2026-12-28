@@ -15,7 +15,7 @@ use packrat_domain::PermissionSlug;
 use packrat_domain::aggregates::partial_asset::PartialAsset;
 use packrat_domain::aggregates::user_session::{TokenHash, UserSession};
 use packrat_domain::asset::{AssetId, AssetTimestamp, NewAsset};
-use packrat_domain::draft::{Draft, DraftDetails, DraftId};
+use packrat_domain::draft::{Draft, DraftDetails, DraftEdits, DraftId};
 use packrat_domain::photo::{Photo, PhotoId};
 use packrat_domain::tag::{Tag, TagId, TagName};
 use packrat_domain::tenant::{Tenant, TenantId, TenantName};
@@ -74,6 +74,31 @@ impl InMemory {
             .filter(|a| a.asset.tenant_id == tenant_id && !a.asset.is_deleted())
             .cloned()
             .collect()
+    }
+
+    fn insert_asset(
+        &self,
+        tenant_id: TenantId,
+        new_asset: NewAsset,
+        photo: Option<PhotoId>,
+    ) -> Result<AssetWithTags, AssetCommandError> {
+        let mut assets = self.assets.lock().unwrap();
+        if let Some(parent) = new_asset.parent {
+            check_parent(&assets, tenant_id, parent)?;
+        }
+        let id = AssetId::from(assets.len() as i64 + 1);
+        let mut tags: Vec<Tag> = Vec::new();
+        for name in &new_asset.tags {
+            let tag = self.find_or_create_tag(tenant_id, name);
+            if !tags.contains(&tag) {
+                tags.push(tag);
+            }
+        }
+        tags.sort_by_key(|tag| tag.name.normalized());
+        let asset = new_asset.into_asset(id, tenant_id, photo, AssetTimestamp::now());
+        let created = AssetWithTags::new(asset, tags);
+        assets.push(created.clone());
+        Ok(created)
     }
 
     fn find_or_create_tag(&self, tenant_id: TenantId, name: &TagName) -> Tag {
@@ -395,23 +420,7 @@ impl AssetCommandPort for InMemory {
         new_asset: NewAsset,
     ) -> Result<AssetWithTags, AssetCommandError> {
         self.check(AssetCommandError::Persist)?;
-        let mut assets = self.assets.lock().unwrap();
-        if let Some(parent) = new_asset.parent {
-            check_parent(&assets, tenant_id, parent)?;
-        }
-        let id = AssetId::from(assets.len() as i64 + 1);
-        let mut tags: Vec<Tag> = Vec::new();
-        for name in &new_asset.tags {
-            let tag = self.find_or_create_tag(tenant_id, name);
-            if !tags.contains(&tag) {
-                tags.push(tag);
-            }
-        }
-        tags.sort_by_key(|tag| tag.name.normalized());
-        let asset = new_asset.into_asset(id, tenant_id, AssetTimestamp::now());
-        let created = AssetWithTags::new(asset, tags);
-        assets.push(created.clone());
-        Ok(created)
+        self.insert_asset(tenant_id, new_asset, None)
     }
 
     async fn update_asset(
@@ -608,6 +617,46 @@ impl DraftCommandPort for InMemory {
         Ok(added)
     }
 
+    async fn edit_draft(
+        &self,
+        tenant_id: TenantId,
+        id: DraftId,
+        edits: DraftEdits,
+    ) -> Result<(), DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut drafts = self.drafts.lock().unwrap();
+        let draft = drafts
+            .iter_mut()
+            .find(|d| d.id == id && d.tenant_id == tenant_id)
+            .ok_or(DraftCommandError::NotFound)?;
+        if let Some(Some(location)) = edits.location {
+            check_parent(&self.assets.lock().unwrap(), tenant_id, location)?;
+        }
+        draft.details.edit(edits);
+        Ok(())
+    }
+
+    async fn approve_draft(
+        &self,
+        tenant_id: TenantId,
+        id: DraftId,
+    ) -> Result<AssetWithTags, DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut drafts = self.drafts.lock().unwrap();
+        let index = drafts
+            .iter()
+            .position(|d| d.id == id && d.tenant_id == tenant_id)
+            .ok_or(DraftCommandError::NotFound)?;
+        let draft = drafts[index].clone();
+        let new_asset = draft
+            .details
+            .into_new_asset()
+            .ok_or(DraftCommandError::NameMissing)?;
+        let approved = self.insert_asset(tenant_id, new_asset, Some(draft.photo_id))?;
+        drafts.remove(index);
+        Ok(approved)
+    }
+
     async fn discard_draft(
         &self,
         tenant_id: TenantId,
@@ -620,7 +669,10 @@ impl DraftCommandPort for InMemory {
             .position(|d| d.id == id && d.tenant_id == tenant_id)
             .ok_or(DraftCommandError::NotFound)?;
         let photo_id = drafts.remove(index).photo_id;
-        if !drafts.iter().any(|d| d.photo_id == photo_id) {
+        let assets = self.assets.lock().unwrap();
+        let in_use = drafts.iter().any(|d| d.photo_id == photo_id)
+            || assets.iter().any(|a| a.asset.photo == Some(photo_id));
+        if !in_use {
             self.photos.lock().unwrap().retain(|p| p.0 != photo_id);
         }
         Ok(())

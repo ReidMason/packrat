@@ -4,7 +4,7 @@ use super::add_photos::AddPhotos;
 use super::asset_row::AssetCard;
 use super::recent_store::{remember_recent, save_recent_disk, RecentBrief};
 use crate::api_client::{self, AssetDto};
-use crate::Route;
+use crate::{CanEditAssets, Route};
 
 fn spawn_search(
     base: String,
@@ -38,6 +38,7 @@ pub fn Dashboard() -> Element {
     let auth_token = use_context::<Signal<Option<String>>>();
     let active_tenant = use_context::<Signal<Option<i64>>>();
     let mut recent = use_context::<Signal<Vec<RecentBrief>>>();
+    let CanEditAssets(can_edit) = use_context();
 
     let mut search_term = use_signal(String::new);
     let mut search_results = use_signal(|| Option::<Result<Vec<AssetDto>, String>>::None);
@@ -56,7 +57,7 @@ pub fn Dashboard() -> Element {
                 }
                 {
                     match active_tenant() {
-                        Some(tid) => rsx! {
+                        Some(tid) if can_edit() => rsx! {
                             Link {
                                 class: "inline-flex mt-4 rounded-lg bg-ui-primary text-ui-bg px-4 py-2.5 text-sm font-medium hover:opacity-90",
                                 to: Route::NewAsset { tenant_id: tid },
@@ -64,6 +65,7 @@ pub fn Dashboard() -> Element {
                             }
                             div { class: "mt-3", AddPhotos { tenant_id: tid } }
                         },
+                        Some(_) => rsx! {},
                         None => rsx! {
                             p { class: "mt-4 text-sm text-ui-text-muted",
                                 "Create a workspace in Account to add assets."

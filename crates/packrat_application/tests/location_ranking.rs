@@ -18,6 +18,7 @@ impl Home {
             parent,
             is_container: holds,
             created: AssetTimestamp::static_for_tests(),
+            photo: None,
             deleted: None,
         };
         let tags = tags

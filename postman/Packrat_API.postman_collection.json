@@ -122,6 +122,16 @@
       "name": "Assets",
       "item": [
         {
+          "name": "Get asset photo",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/assets/1/photo",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.read` for this tenant (**403** otherwise). Returns the image bytes, or **404** when the asset has no photo."
+          },
+          "response": []
+        },
+        {
           "name": "List assets",
           "request": {
             "method": "GET",
@@ -324,6 +334,35 @@
             "header": [],
             "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts/1/photo",
             "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Returns the image bytes."
+          },
+          "response": []
+        },
+        {
+          "name": "Edit draft",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Toolbox\",\n  \"description\": \"Red\",\n  \"tags\": [\"Tool\"],\n  \"location_id\": null,\n  \"is_container\": true\n}"
+            },
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts/1",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Omitted fields are unchanged; `null` or blank clears one. Every field sent is recorded in the draft's `edited_fields`. **204** on success, **400** or **409** when the location can't be used, **404** when the draft was already handled."
+          },
+          "response": []
+        },
+        {
+          "name": "Approve draft",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/drafts/1/approve",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Replaces the draft with an asset that keeps its photo. **201** with the AssetDto. **409** when the draft has no name or its location is not a container, **400** when the location is gone, **404** when the draft was already handled."
           },
           "response": []
         },

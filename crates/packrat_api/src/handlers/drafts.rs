@@ -5,16 +5,18 @@ use axum::extract::{Extension, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use packrat_application::{
-    DraftCommandError, add_draft, discard_draft, get_draft, get_draft_photo, list_drafts,
+    DraftCommandError, add_draft, approve_draft, discard_draft, edit_draft, get_draft,
+    get_draft_photo, list_drafts,
 };
 use packrat_domain::PermissionSlug;
-use packrat_domain::asset::AssetId;
-use packrat_domain::draft::DraftId;
+use packrat_domain::asset::{AssetId, AssetName};
+use packrat_domain::draft::{DraftEdits, DraftId};
 use packrat_domain::photo::{Photo, PhotoError};
 use packrat_domain::tenant::TenantId;
 
+use super::assets::{parse_description, parse_tags};
 use crate::authorization::ensure_tenant_permission;
-use crate::dto::{AddDraftQuery, DraftDto, SuccessBody};
+use crate::dto::{AddDraftQuery, AssetDto, DraftDto, EditDraftDto, SuccessBody};
 use crate::error::{ApiError, api_error, internal_error};
 use crate::middleware::AuthSession;
 use crate::state::AppState;
@@ -38,7 +40,9 @@ fn command_error(err: DraftCommandError) -> ApiError {
     let status = match err {
         DraftCommandError::NotFound => StatusCode::NOT_FOUND,
         DraftCommandError::LocationNotFound => StatusCode::BAD_REQUEST,
-        DraftCommandError::LocationNotAContainer => StatusCode::CONFLICT,
+        DraftCommandError::NameMissing | DraftCommandError::LocationNotAContainer => {
+            StatusCode::CONFLICT
+        }
         DraftCommandError::Persist(_) => return internal_error(err),
     };
     api_error(status, err.to_string())
@@ -129,6 +133,52 @@ pub async fn get_draft_photo_handler(
     Ok(photo_response(photo))
 }
 
+pub async fn edit_draft_handler(
+    State(state): State<AppState>,
+    Extension(session): Extension<AuthSession>,
+    Path((tenant_id, id)): Path<(i64, i64)>,
+    Json(body): Json<EditDraftDto>,
+) -> Result<StatusCode, ApiError> {
+    ensure_can_edit(&state, &session, tenant_id).await?;
+    let edits = DraftEdits {
+        name: body
+            .name
+            .map(|name| name.as_deref().and_then(AssetName::parse)),
+        description: body.description.map(parse_description),
+        tags: body.tags.as_deref().map(parse_tags).transpose()?,
+        location: body.location_id.map(|id| id.map(AssetId::from)),
+        is_container: body.is_container,
+    };
+    edit_draft(
+        state.draft_command.as_ref(),
+        TenantId::from(tenant_id),
+        DraftId::from(id),
+        edits,
+    )
+    .await
+    .map(|_| StatusCode::NO_CONTENT)
+    .map_err(command_error)
+}
+
+pub async fn approve_draft_handler(
+    State(state): State<AppState>,
+    Extension(session): Extension<AuthSession>,
+    Path((tenant_id, id)): Path<(i64, i64)>,
+) -> Result<(StatusCode, Json<SuccessBody<AssetDto>>), ApiError> {
+    ensure_can_edit(&state, &session, tenant_id).await?;
+    let asset = approve_draft(
+        state.draft_command.as_ref(),
+        TenantId::from(tenant_id),
+        DraftId::from(id),
+    )
+    .await
+    .map_err(command_error)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(SuccessBody::new(AssetDto::from_asset_with_tags(asset))),
+    ))
+}
+
 pub async fn discard_draft_handler(
     State(state): State<AppState>,
     Extension(session): Extension<AuthSession>,
@@ -145,7 +195,7 @@ pub async fn discard_draft_handler(
     .map_err(command_error)
 }
 
-fn photo_response(photo: Photo) -> impl IntoResponse {
+pub(super) fn photo_response(photo: Photo) -> impl IntoResponse {
     (
         [
             (header::CONTENT_TYPE, photo.format().media_type()),

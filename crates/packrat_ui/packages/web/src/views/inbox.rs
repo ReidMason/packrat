@@ -3,8 +3,9 @@ use dioxus::prelude::*;
 use super::add_photos::AddPhotos;
 use super::photo_image::PhotoImage;
 use crate::api_client::{self, DraftDto};
+use crate::draft_edits::DraftEdits;
 use crate::uploads::Uploads;
-use crate::Route;
+use crate::{CanEditAssets, Route};
 
 #[component]
 pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
@@ -12,9 +13,12 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
     let auth_token = use_context::<Signal<Option<String>>>();
 
     let uploads = use_context::<Uploads>();
+    let edits = use_context::<DraftEdits>();
+    let CanEditAssets(can_edit) = use_context();
 
     let drafts = use_resource(move || async move {
         let _ = (uploads.batches_ended)();
+        edits.settled().await;
         api_client::list_drafts(&api_base(), tenant_id(), auth_token().as_deref()).await
     });
 
@@ -30,7 +34,9 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                 }
             }
 
-            AddPhotos { tenant_id }
+            if can_edit() {
+                AddPhotos { tenant_id }
+            }
 
             match drafts() {
                 None => rsx! {
@@ -78,7 +84,10 @@ fn DraftRow(draft: DraftDto) -> Element {
             }
             div {
                 class: "min-w-0 space-y-1",
-                p { class: "text-sm font-medium text-ui-text truncate", "Added by {draft.added_by}" }
+                p { class: "text-sm font-medium text-ui-text truncate",
+                    if let Some(name) = &draft.name { "{name}" } else { "No name yet" }
+                }
+                p { class: "text-xs text-ui-text-muted truncate", "Added by {draft.added_by}" }
                 p { class: "font-mono text-xs text-ui-text-muted truncate", "{draft.created}" }
             }
         }

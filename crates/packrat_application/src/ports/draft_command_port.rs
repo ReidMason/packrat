@@ -1,15 +1,16 @@
 use async_trait::async_trait;
-use packrat_domain::draft::{DraftDetails, DraftId};
+use packrat_domain::draft::{DraftDetails, DraftEdits, DraftId};
 use packrat_domain::photo::Photo;
 use packrat_domain::tenant::TenantId;
 use packrat_domain::user::UserId;
 
-use crate::DraftWithAuthor;
 use crate::ports::AssetCommandError;
+use crate::{AssetWithTags, DraftWithAuthor};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum DraftCommandError {
     NotFound,
+    NameMissing,
     LocationNotFound,
     LocationNotAContainer,
     Persist(String),
@@ -20,6 +21,9 @@ impl std::fmt::Display for DraftCommandError {
         match self {
             Self::NotFound => {
                 write!(f, "draft not found; someone may have already handled it")
+            }
+            Self::NameMissing => {
+                write!(f, "a draft needs a name before it can be approved")
             }
             Self::LocationNotFound => {
                 write!(f, "location not found; choose another container")
@@ -57,7 +61,23 @@ pub trait DraftCommandPort: Send + Sync {
         details: DraftDetails,
     ) -> Result<DraftWithAuthor, DraftCommandError>;
 
-    /// Permanently deletes the draft, and its photo once no other draft uses it.
+    /// Applies the edits, and records which fields they changed, as one step.
+    async fn edit_draft(
+        &self,
+        tenant_id: TenantId,
+        id: DraftId,
+        edits: DraftEdits,
+    ) -> Result<(), DraftCommandError>;
+
+    /// Replaces the draft with an asset that has its details, new tags and photo, or changes
+    /// nothing. Only one approval of a draft can succeed.
+    async fn approve_draft(
+        &self,
+        tenant_id: TenantId,
+        id: DraftId,
+    ) -> Result<AssetWithTags, DraftCommandError>;
+
+    /// Permanently deletes the draft, and its photo once no other draft or asset uses it.
     async fn discard_draft(
         &self,
         tenant_id: TenantId,

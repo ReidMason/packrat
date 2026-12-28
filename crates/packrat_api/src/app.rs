@@ -9,13 +9,13 @@ use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
 use crate::handlers::assets::{
-    create_asset_handler, delete_asset_handler, get_asset_handler, list_assets_handler,
-    list_child_assets_handler, search_assets_handler, update_asset_handler,
+    create_asset_handler, delete_asset_handler, get_asset_handler, get_asset_photo_handler,
+    list_assets_handler, list_child_assets_handler, search_assets_handler, update_asset_handler,
 };
 use crate::handlers::auth::{login_handler, logout_handler};
 use crate::handlers::drafts::{
-    add_draft_handler, discard_draft_handler, get_draft_handler, get_draft_photo_handler,
-    list_drafts_handler,
+    add_draft_handler, approve_draft_handler, discard_draft_handler, edit_draft_handler,
+    get_draft_handler, get_draft_photo_handler, list_drafts_handler,
 };
 use crate::handlers::features::features_handler;
 use crate::handlers::health::health_handler;
@@ -71,6 +71,10 @@ fn api_router(state: AppState) -> Router {
                 .delete(delete_asset_handler),
         )
         .route(
+            "/tenants/{tenant_id}/assets/{id}/photo",
+            get(get_asset_photo_handler),
+        )
+        .route(
             "/tenants/{tenant_id}/locations/suggestions",
             post(suggest_locations_handler),
         )
@@ -82,7 +86,13 @@ fn api_router(state: AppState) -> Router {
         )
         .route(
             "/tenants/{tenant_id}/drafts/{id}",
-            get(get_draft_handler).delete(discard_draft_handler),
+            get(get_draft_handler)
+                .patch(edit_draft_handler)
+                .delete(discard_draft_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/drafts/{id}/approve",
+            post(approve_draft_handler),
         )
         .route(
             "/tenants/{tenant_id}/drafts/{id}/photo",

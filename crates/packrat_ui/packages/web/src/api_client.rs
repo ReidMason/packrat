@@ -55,6 +55,8 @@ pub struct AssetDto {
     pub parent_id: Option<i64>,
     #[serde(default)]
     pub is_container: bool,
+    #[serde(default)]
+    pub has_photo: bool,
     pub created: String,
     pub deleted: Option<String>,
     #[serde(default)]
@@ -69,7 +71,46 @@ pub struct DraftDto {
     pub added_by: String,
     pub created: String,
     #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
     pub location_id: Option<i64>,
+    #[serde(default)]
+    pub is_container: bool,
+}
+
+/// Changes to a draft. `None` leaves a field alone; a blank or `null` one is cleared on purpose.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct DraftChanges {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location_id: Option<Option<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_container: Option<bool>,
+}
+
+/// Why a request about a draft failed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DraftError {
+    /// Someone approved or discarded it.
+    AlreadyHandled(String),
+    Other(String),
+}
+
+impl DraftError {
+    pub fn message(self) -> String {
+        match self {
+            Self::AlreadyHandled(message) | Self::Other(message) => message,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -167,6 +208,10 @@ fn tenant_drafts_url(base: &str, tenant_id: i64) -> String {
 
 fn draft_url(base: &str, tenant_id: i64, id: i64) -> String {
     format!("{}/{id}", tenant_drafts_url(base, tenant_id))
+}
+
+pub fn asset_photo_url(base: &str, tenant_id: i64, id: i64) -> String {
+    format!("{}/{id}/photo", tenant_assets_base(base, tenant_id))
 }
 
 pub fn draft_photo_url(base: &str, tenant_id: i64, id: i64) -> String {
@@ -685,6 +730,40 @@ pub async fn add_draft(
         .body(photo.bytes);
     let resp = send(req, token).await?;
     let body: SuccessBody<DraftDto> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
+}
+
+pub async fn edit_draft(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    changes: &DraftChanges,
+    token: Option<&str>,
+) -> Result<(), DraftError> {
+    let req = reqwest::Client::new()
+        .patch(draft_url(base, tenant_id, id))
+        .json(changes);
+    let resp = with_bearer(req, token)
+        .send()
+        .await
+        .map_err(|e| DraftError::Other(e.to_string()))?;
+    match resp.status() {
+        status if status.is_success() => Ok(()),
+        StatusCode::NOT_FOUND => Err(DraftError::AlreadyHandled(map_api_error(resp).await)),
+        _ => Err(DraftError::Other(map_api_error(resp).await)),
+    }
+}
+
+/// Turns the draft into an asset.
+pub async fn approve_draft(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    token: Option<&str>,
+) -> Result<AssetDto, String> {
+    let url = format!("{}/approve", draft_url(base, tenant_id, id));
+    let resp = send(reqwest::Client::new().post(url), token).await?;
+    let body: SuccessBody<AssetDto> = resp.json().await.map_err(|e| e.to_string())?;
     Ok(body.data)
 }
 

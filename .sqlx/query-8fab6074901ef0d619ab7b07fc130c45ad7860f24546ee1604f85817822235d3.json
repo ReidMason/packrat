@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO assets (name, description, parent_id, is_container, created, tenant_id)\n               VALUES ($1, $2, $3, $4, $5, $6)\n               RETURNING id",
+  "query": "INSERT INTO assets\n               (name, description, parent_id, is_container, photo_id, created, tenant_id)\n           VALUES ($1, $2, $3, $4, $5, $6, $7)\n           RETURNING id",
   "describe": {
     "columns": [
       {
@@ -15,6 +15,7 @@
         "Text",
         "Int8",
         "Bool",
+        "Int8",
         "Timestamptz",
         "Int8"
       ]
@@ -23,5 +24,5 @@
       false
     ]
   },
-  "hash": "ef65c62f5eda3682098a09a6cc3feceabea9a0bda4bb0ff44d4b10d33f1b5509"
+  "hash": "8fab6074901ef0d619ab7b07fc130c45ad7860f24546ee1604f85817822235d3"
 }

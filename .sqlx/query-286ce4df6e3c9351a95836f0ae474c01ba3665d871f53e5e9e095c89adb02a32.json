@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT d.id, d.tenant_id, d.photo_id, d.added_by,\n                      d.created AS \"created: Timestamp\", d.location_id, d.edited_fields,\n                      u.email AS author\n               FROM drafts d\n               INNER JOIN users u ON u.id = d.added_by\n               WHERE d.tenant_id = $1 AND d.id = $2",
+  "query": "SELECT d.id, d.tenant_id, d.photo_id, d.added_by,\n                  d.created AS \"created: Timestamp\", d.name, d.description, d.tags,\n                  d.is_container, d.location_id, d.edited_fields, u.email AS author\n           FROM drafts d\n           INNER JOIN users u ON u.id = d.added_by\n           WHERE d.tenant_id = $1 AND d.id = $2",
   "describe": {
     "columns": [
       {
@@ -30,16 +30,36 @@
       },
       {
         "ordinal": 5,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "description",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "tags",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 8,
+        "name": "is_container",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 9,
         "name": "location_id",
         "type_info": "Int8"
       },
       {
-        "ordinal": 6,
+        "ordinal": 10,
         "name": "edited_fields",
         "type_info": "TextArray"
       },
       {
-        "ordinal": 7,
+        "ordinal": 11,
         "name": "author",
         "type_info": "Text"
       }
@@ -57,9 +77,13 @@
       false,
       false,
       true,
+      true,
+      false,
+      false,
+      true,
       false,
       false
     ]
   },
-  "hash": "c59228960c9287e27c6f0003100bfdfa3ec0cd577f19bc75a5f0f1eca970da74"
+  "hash": "286ce4df6e3c9351a95836f0ae474c01ba3665d871f53e5e9e095c89adb02a32"
 }

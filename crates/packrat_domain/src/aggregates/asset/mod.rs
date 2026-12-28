@@ -6,6 +6,7 @@ pub use models::{
 };
 
 use crate::aggregates::partial_asset::PartialAsset;
+use crate::aggregates::photo::PhotoId;
 use crate::aggregates::tag::TagName;
 use crate::aggregates::tenant::TenantId;
 
@@ -17,6 +18,7 @@ pub struct Asset {
     pub description: Option<AssetDescription>,
     pub parent: Option<AssetId>,
     pub is_container: bool,
+    pub photo: Option<PhotoId>,
     pub created: AssetTimestamp,
     pub deleted: Option<AssetTimestamp>,
 }
@@ -32,7 +34,13 @@ pub struct NewAsset {
 }
 
 impl NewAsset {
-    pub fn into_asset(self, id: AssetId, tenant_id: TenantId, created: AssetTimestamp) -> Asset {
+    pub fn into_asset(
+        self,
+        id: AssetId,
+        tenant_id: TenantId,
+        photo: Option<PhotoId>,
+        created: AssetTimestamp,
+    ) -> Asset {
         Asset {
             id,
             tenant_id,
@@ -40,6 +48,7 @@ impl NewAsset {
             description: self.description,
             parent: self.parent,
             is_container: self.is_container,
+            photo,
             created,
             deleted: None,
         }

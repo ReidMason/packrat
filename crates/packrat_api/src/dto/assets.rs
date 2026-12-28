@@ -31,7 +31,7 @@ pub struct UpdateAssetDto {
     pub is_container: Option<bool>,
 }
 
-fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+pub(super) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<Option<T>>, D::Error> {
     Option::deserialize(deserializer).map(Some)
@@ -55,6 +55,7 @@ pub struct AssetDto {
     pub description: Option<String>,
     pub parent_id: Option<i64>,
     pub is_container: bool,
+    pub has_photo: bool,
     pub created: String,
     pub deleted: Option<String>,
     #[serde(default)]
@@ -70,6 +71,7 @@ impl AssetDto {
             description: e.asset.description.map(String::from),
             parent_id: e.asset.parent.map(i64::from),
             is_container: e.asset.is_container,
+            has_photo: e.asset.photo.is_some(),
             created: e.asset.created.to_string(),
             deleted: e.asset.deleted.map(|d| d.to_string()),
             tags: e.tags.into_iter().map(TagDto::from_tag).collect(),
