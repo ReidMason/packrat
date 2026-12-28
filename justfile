@@ -29,17 +29,23 @@ coverage:
     cargo tarpaulin --workspace --timeout 300 --out Html --output-dir coverage
 
 
-# HTTP API (Axum). Needs Postgres (e.g. `docker compose up -d postgres`).
-[group('api')]
-run-api:
+_require-api-port-free:
     #!/usr/bin/env bash
     set -euo pipefail
 
-    if lsof -t -i :3000 > /dev/null; then
-        echo "Cleaning up existing API process on port 3000..."
-        kill -9 $(lsof -t -i :3000) || true
-        sleep 0.5
+    listen_addr="${LISTEN_ADDR:-127.0.0.1:3000}"
+    port="${listen_addr##*:}"
+    if listeners="$(lsof -nP -iTCP:"$port" -sTCP:LISTEN)"; then
+        echo "Port $port is already in use:" >&2
+        echo "$listeners" >&2
+        exit 1
     fi
+
+# HTTP API (Axum). Needs Postgres (e.g. `docker compose up -d postgres`).
+[group('api')]
+run-api: _require-api-port-free
+    #!/usr/bin/env bash
+    set -euo pipefail
 
     export DATABASE_URL="{{db_url}}"
     export LISTEN_ADDR="${LISTEN_ADDR:-127.0.0.1:3000}"
@@ -48,17 +54,21 @@ run-api:
 
 # Run both the API and the UI - args are [web, desktop, android]
 [group('fullstack-dev')]
-dev platform="web":
+dev platform="web": _require-api-port-free
     #!/usr/bin/env bash
     set -euo pipefail
 
     echo "Starting API..."
+    # Own process group, so cleanup reaches cargo and the API as well as just.
+    set -m
     just run-api &
     api_pid=$!
+    set +m
 
     cleanup() {
         echo "Shutting down stack..."
-        kill "$api_pid" 2>/dev/null || true
+        kill -- -"$api_pid" 2>/dev/null || true
+        wait "$api_pid" 2>/dev/null || true
     }
     trap cleanup EXIT INT TERM
 
