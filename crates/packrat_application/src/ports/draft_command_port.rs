@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use packrat_domain::asset::AssetId;
-use packrat_domain::draft::{DraftDetails, DraftEdits, DraftId, DraftState};
+use packrat_domain::draft::{DraftDetails, DraftEdits, DraftId, DraftRevision, DraftState};
 use packrat_domain::photo::Photo;
 use packrat_domain::tenant::TenantId;
 use packrat_domain::user::UserId;
@@ -12,6 +12,7 @@ use crate::{AssetWithTags, DraftWithAuthor};
 pub enum DraftCommandError {
     NotFound,
     NameMissing,
+    ChangedMeanwhile,
     LocationNotFound,
     LocationNotAContainer,
     Persist(String),
@@ -26,6 +27,10 @@ impl std::fmt::Display for DraftCommandError {
             Self::NameMissing => {
                 write!(f, "a draft needs a name before it can be approved")
             }
+            Self::ChangedMeanwhile => write!(
+                f,
+                "this draft changed since you last saw it; check it and approve it again"
+            ),
             Self::LocationNotFound => {
                 write!(f, "location not found; choose another container")
             }
@@ -51,6 +56,15 @@ impl From<AssetCommandError> for DraftCommandError {
     }
 }
 
+/// What a person approves. The default is the draft as it is.
+#[derive(Debug, PartialEq, Eq, Copy, Clone, Default)]
+pub struct DraftApproval {
+    /// Used instead of the draft's own location; `Some(None)` is no location.
+    pub location: Option<Option<AssetId>>,
+    /// The revision the person saw. Any other is refused.
+    pub revision: Option<DraftRevision>,
+}
+
 #[async_trait]
 pub trait DraftCommandPort: Send + Sync {
     /// Stores the photo and a draft for it, or neither.
@@ -63,22 +77,22 @@ pub trait DraftCommandPort: Send + Sync {
         state: DraftState,
     ) -> Result<DraftWithAuthor, DraftCommandError>;
 
-    /// Applies the edits, and records which fields they changed, as one step.
+    /// Applies the edits, and records which fields they changed, as one step. Returns the revision
+    /// this made.
     async fn edit_draft(
         &self,
         tenant_id: TenantId,
         id: DraftId,
         edits: DraftEdits,
-    ) -> Result<(), DraftCommandError>;
+    ) -> Result<DraftRevision, DraftCommandError>;
 
     /// Replaces the draft with an asset that has its details, new tags and photo, or changes
-    /// nothing. Only one approval of a draft can succeed. A given `location` is used instead of the
-    /// draft's own; `Some(None)` is no location.
+    /// nothing. Only one approval of a draft can succeed.
     async fn approve_draft(
         &self,
         tenant_id: TenantId,
         id: DraftId,
-        location: Option<Option<AssetId>>,
+        approval: DraftApproval,
     ) -> Result<AssetWithTags, DraftCommandError>;
 
     /// Puts a failed draft back in the queue with all its attempts, and its details unchanged. Any

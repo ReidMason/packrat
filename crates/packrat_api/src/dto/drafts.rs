@@ -31,6 +31,14 @@ pub struct ApproveDraftDto {
     /// Used instead of the draft's own location when given; `null` is no location.
     #[serde(default, deserialize_with = "present")]
     pub location_id: Option<Option<i64>>,
+    /// The revision being approved. If given, any other is refused.
+    #[serde(default)]
+    pub revision: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EditedDraftDto {
+    pub revision: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -43,12 +51,16 @@ pub struct DraftDto {
     pub state: &'static str,
     /// Suggesting details failed, but will be tried again without anyone asking.
     pub retrying: bool,
+    /// The last attempt failed because of how the host set up the model.
+    pub model_refused: bool,
     pub name: Option<String>,
     pub description: Option<String>,
     pub tags: Vec<String>,
     pub location_id: Option<i64>,
     pub is_container: bool,
     pub edited_fields: Vec<&'static str>,
+    /// Goes up with every change to the details above.
+    pub revision: i64,
 }
 
 impl From<DraftWithAuthor> for DraftDto {
@@ -62,12 +74,14 @@ impl From<DraftWithAuthor> for DraftDto {
             created: draft.created.to_string(),
             state: draft.state.as_str(),
             retrying,
+            model_refused: draft.model_refused,
             name: details.name.map(String::from),
             description: details.description.map(String::from),
             tags: details.tags.into_iter().map(String::from).collect(),
             location_id: details.location.map(i64::from),
             is_container: details.is_container,
             edited_fields: details.edited.iter().map(|f| f.as_str()).collect(),
+            revision: draft.revision.into(),
         }
     }
 }

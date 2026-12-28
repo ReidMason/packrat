@@ -21,7 +21,7 @@ pub use suggestion::{
     suggest_for_asset,
 };
 pub use tag::{ensure_tag, list_tags, set_asset_tags};
-pub use tenant::{create_tenant, list_tenants_for_user};
+pub use tenant::{create_tenant, list_permissions, list_tenants_for_user};
 pub use user::{
     CreateUserError, CreateUserUseCase, LoginError, LoginResponse, LoginUseCase, logout,
 };

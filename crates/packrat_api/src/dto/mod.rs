@@ -11,7 +11,9 @@ mod tenants;
 mod users;
 
 pub use assets::{AssetDto, CreateAssetDto, SearchAssetsDto, UpdateAssetDto};
-pub use drafts::{AddDraftQuery, ApproveDraftDto, DraftDto, EditDraftDto, LocatedDraftDto};
+pub use drafts::{
+    AddDraftQuery, ApproveDraftDto, DraftDto, EditDraftDto, EditedDraftDto, LocatedDraftDto,
+};
 pub use envelope::{ErrorBody, SuccessBody};
 pub use features::FeaturesDto;
 pub use health::HealthDto;

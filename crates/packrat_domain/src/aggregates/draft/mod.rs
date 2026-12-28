@@ -1,6 +1,6 @@
 pub mod models;
 
-pub use models::{DraftDetails, DraftEdits, DraftField, DraftId, DraftState};
+pub use models::{DraftDetails, DraftEdits, DraftField, DraftId, DraftRevision, DraftState};
 
 use crate::aggregates::asset::AssetTimestamp;
 use crate::aggregates::photo::PhotoId;
@@ -18,6 +18,10 @@ pub struct Draft {
     /// How often getting suggested details was attempted since the draft was added or last retried
     /// by hand, including any attempt under way.
     pub attempts: u32,
+    /// Whether the last attempt failed because the model server turned Packrat away, which only the
+    /// host can fix.
+    pub model_refused: bool,
+    pub revision: DraftRevision,
     pub details: DraftDetails,
 }
 

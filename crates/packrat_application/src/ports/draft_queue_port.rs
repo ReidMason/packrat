@@ -10,13 +10,18 @@ use crate::ports::{DraftCommandError, SuggestedDetails};
 pub enum DraftOutcome {
     /// Ready for review, with any details that were suggested.
     Ready(Option<SuggestedDetails>),
-    /// Failed for now, so the draft goes back in the queue after a delay.
-    RetryAfter(Duration),
-    /// Failed for the last time, until a person retries it.
-    Failed,
+    Failed(DraftFailure),
     /// Stopped before there was a result, so the draft goes back in the queue. It does not count as
     /// an attempt.
     Interrupted,
+}
+
+#[derive(Debug, PartialEq, Eq, Copy, Clone)]
+pub struct DraftFailure {
+    /// When the draft goes back in the queue, or `None` once only a person can retry it.
+    pub retry_after: Option<Duration>,
+    /// The model server turned Packrat away, which only the host can fix.
+    pub model_refused: bool,
 }
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -30,20 +35,23 @@ const RETRY_DELAYS: [Duration; 5] = [
     MINUTE.saturating_mul(240),
 ];
 
-impl DraftOutcome {
+impl DraftFailure {
     /// What happens to a draft after `attempts` that all failed.
-    pub fn after_failure(attempts: u32) -> Self {
+    pub fn after(attempts: u32) -> Self {
         let failed_before = attempts.saturating_sub(1) as usize;
-        RETRY_DELAYS
-            .get(failed_before)
-            .map_or(Self::Failed, |delay| Self::RetryAfter(*delay))
+        Self {
+            retry_after: RETRY_DELAYS.get(failed_before).copied(),
+            model_refused: false,
+        }
     }
+}
 
+impl DraftOutcome {
     pub fn state(&self) -> DraftState {
         match self {
             Self::Ready(_) => DraftState::Ready,
-            Self::Failed => DraftState::Failed,
-            Self::RetryAfter(_) | Self::Interrupted => DraftState::Waiting,
+            Self::Failed(failure) if failure.retry_after.is_none() => DraftState::Failed,
+            Self::Failed(_) | Self::Interrupted => DraftState::Waiting,
         }
     }
 }

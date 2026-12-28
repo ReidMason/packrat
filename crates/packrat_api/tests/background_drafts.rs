@@ -57,7 +57,7 @@ impl Client {
     async fn edit(&self, draft: i64, changes: Value) {
         let path = format!("{DRAFTS}/{draft}");
         let (status, _) = self.send(Method::PATCH, &path, changes).await;
-        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(status, StatusCode::OK);
     }
 
     async fn approve(&self, draft: i64) -> Value {
@@ -274,6 +274,48 @@ async fn the_model_is_offered_the_tags_of_the_workspace_and_its_other_drafts() {
 }
 
 #[tokio::test]
+async fn tags_proposed_by_drafts_are_offered_even_in_a_workspace_with_very_many_tags() {
+    let model = FakeModel::replying(Ok(toolbox()));
+    let client = Client::new(Some(model.clone())).await;
+    for n in 0..310 {
+        client.add_tag(1, &format!("Tag {n:03}")).await;
+    }
+    let other = client.draft().await;
+    client.edit(other, json!({ "tags": ["Camping"] })).await;
+    assert!(client.app.process_next_draft().await);
+    client.draft().await;
+
+    assert!(client.app.process_next_draft().await);
+
+    let alone = &model.asked()[0].1;
+    assert_eq!(alone.len(), 300);
+    let offered = &model.asked()[1].1;
+    assert_eq!(offered.len(), 300);
+    assert_eq!(offered[0], "Tag 000");
+    assert_eq!(offered[299], "Camping");
+}
+
+#[tokio::test]
+async fn a_full_inbox_does_not_crowd_out_the_tags_of_the_workspace() {
+    let model = FakeModel::replying(Ok(toolbox()));
+    let client = Client::new(Some(model.clone())).await;
+    for n in 0..310 {
+        client.add_tag(1, &format!("Tag {n:03}")).await;
+    }
+    let other = client.draft().await;
+    let proposed: Vec<String> = (0..200).map(|n| format!("Proposal {n}")).collect();
+    client.edit(other, json!({ "tags": proposed })).await;
+    assert!(client.app.process_next_draft().await);
+    client.draft().await;
+
+    assert!(client.app.process_next_draft().await);
+
+    let offered = &model.asked()[1].1;
+    let existing = offered.iter().filter(|tag| tag.starts_with("Tag"));
+    assert_eq!((existing.count(), offered.len()), (250, 300));
+}
+
+#[tokio::test]
 async fn suggest_also_prefers_tags_proposed_by_drafts_in_the_workspace() {
     let model = FakeModel::replying(Ok(toolbox()));
     let client = Client::new(Some(model.clone())).await;
@@ -323,10 +365,87 @@ async fn drafts_left_waiting_become_ready_once_the_host_removes_the_model() {
     assert_eq!(client.states().await, ["ready"]);
 }
 
+#[tokio::test]
+async fn suggested_details_nobody_has_seen_are_not_approved() {
+    let client = Client::new(Some(FakeModel::replying(Ok(toolbox())))).await;
+    let id = client.draft().await;
+    client.edit(id, json!({ "name": "Tackle box" })).await;
+    let shown = client.get(id).await;
+    assert!(client.app.process_next_draft().await);
+
+    let path = format!("{DRAFTS}/{id}/approve");
+    let approval = json!({ "revision": shown["revision"] });
+    let (status, _) = client.send(Method::POST, &path, approval).await;
+
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(client.get(id).await["tags"], json!(["Storage"]));
+}
+
+#[tokio::test]
+async fn a_result_that_changes_nothing_does_not_get_in_the_way_of_approving() {
+    let client = Client::new(Some(FakeModel::replying(Ok(toolbox())))).await;
+    let id = client.draft().await;
+    let everything = json!({
+        "name": "Tackle box", "description": null, "tags": [], "is_container": false,
+    });
+    client.edit(id, everything).await;
+    let shown = client.get(id).await;
+
+    assert!(client.app.process_next_draft().await);
+
+    assert_eq!(client.get(id).await["revision"], shown["revision"]);
+}
+
 const MINUTE: Duration = Duration::from_secs(60);
 
 fn outage() -> DetailSuggestionError {
     DetailSuggestionError::Unavailable("10.0.0.5 refused".into())
+}
+
+fn wrong_key() -> DetailSuggestionError {
+    DetailSuggestionError::Refused("it answered 401 for key sk-1".into())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_model_that_refuses_packrat_is_reported_at_once_but_still_tried_again() {
+    let model = FakeModel::replying(Err(wrong_key()));
+    let client = Client::new(Some(model.clone())).await;
+    let id = client.draft().await;
+    assert_eq!(client.get(id).await["model_refused"], false);
+
+    assert!(client.app.process_next_draft().await);
+
+    let draft = client.get(id).await;
+    assert_eq!(draft["retrying"], true);
+    assert_eq!(draft["model_refused"], true);
+    assert!(!draft.to_string().contains("sk-1"));
+    tokio::time::advance(MINUTE).await;
+    model.reply(Err(outage()));
+    assert!(client.app.process_next_draft().await);
+    assert_eq!(client.get(id).await["model_refused"], false);
+
+    tokio::time::advance(5 * MINUTE).await;
+    model.reply(Err(wrong_key()));
+    assert!(client.app.process_next_draft().await);
+    assert_eq!(client.get(id).await["model_refused"], true);
+    tokio::time::advance(15 * MINUTE).await;
+    model.reply(Ok(toolbox()));
+    assert!(client.app.process_next_draft().await);
+    assert_eq!(client.get(id).await["model_refused"], false);
+}
+
+#[tokio::test(start_paused = true)]
+async fn retrying_by_hand_gives_a_model_that_refused_packrat_a_fresh_start() {
+    let client = Client::new(Some(FakeModel::replying(Err(wrong_key())))).await;
+    let id = client.draft().await;
+    use_up_attempts(&client).await;
+    let failed = client.get(id).await;
+    assert_eq!(failed["state"], "failed");
+    assert_eq!(failed["model_refused"], true);
+
+    client.retry(id).await;
+
+    assert_eq!(client.get(id).await["model_refused"], false);
 }
 
 /// Lets every automatic attempt at the waiting drafts go by.

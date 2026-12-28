@@ -37,7 +37,7 @@ To use a model server you already run, leave out `COMPOSE_PROFILES` and set the 
 
 Photos added to the inbox are filled in by the model in the background, one at a time across the whole server. Drafts can be edited, approved or discarded without waiting for it.
 
-If that fails, Packrat tries again after 1, 5, 15, 60 and 240 minutes, so an outage of a few hours needs no attention. After that the draft is marked failed, and people can retry it, or every failed draft in the inbox at once. The server log says what went wrong. A draft that was being filled in when a server crashed goes back in the queue about a minute after a server is running again, which counts as one attempt.
+If that fails, Packrat tries again after 1, 5, 15, 60 and 240 minutes, so an outage of a few hours needs no attention. After that the draft is marked failed, and people can retry it, or every failed draft in the inbox at once. The server log says what went wrong. If the model server answers 401, 403 or 404, the inbox tells people right away to ask you to check the settings, and Packrat keeps trying on the same schedule. A draft that was being filled in when a server crashed goes back in the queue about a minute after a server is running again, which counts as one attempt.
 
 Models are stored in `./data/ollama`. There is no recommended model yet; [#80](https://github.com/ReidMason/packrat/issues/80) will compare some.
 
@@ -46,7 +46,7 @@ Models are stored in `./data/ollama`. There is no recommended model yet; [#80](h
 Each request to the model server contains only:
 
 - the photo, or the name and description someone has typed or saved
-- the names of up to 300 tags from the workspace and the drafts in its inbox, so the model can reuse them
+- the names of up to 300 tags from the workspace and the drafts in its inbox, so the model can reuse them (up to 50 of them are kept for tags that only drafts have)
 - Packrat's fixed instructions, the model name and the API key, if you set one
 
 User details, workspace names, containers and locations are never sent. Requests go only to `PACKRAT_MODEL_URL`; redirects are not followed.

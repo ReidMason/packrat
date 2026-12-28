@@ -29,6 +29,10 @@ fn suggestion_error(err: SuggestDetailsError) -> ApiError {
             StatusCode::BAD_GATEWAY,
             "the model could not be used; try again or carry on without it",
         ),
+        DetailSuggestionError::Refused(_) => (
+            StatusCode::BAD_GATEWAY,
+            "the model isn't working; ask whoever hosts Packrat to check its model settings, or carry on without it",
+        ),
         DetailSuggestionError::InvalidReply(_) => (
             StatusCode::BAD_GATEWAY,
             "the model's reply could not be used; try again or carry on without it",

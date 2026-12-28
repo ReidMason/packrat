@@ -6,6 +6,8 @@ pub enum PermissionSlug {
 }
 
 impl PermissionSlug {
+    pub const ALL: [Self; 3] = [Self::AssetsRead, Self::AssetsWrite, Self::AssetsDelete];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::AssetsRead => "assets.read",

@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use packrat_application::{
-    DetailSuggestionPort, DraftClaim, DraftCommandError, DraftOutcome, DraftQueryPort,
-    DraftQueuePort, PhotoQueryPort, TagQueryPort, suggest_for_draft,
+    DetailSuggestionPort, DraftClaim, DraftCommandError, DraftFailure, DraftOutcome,
+    DraftQueryPort, DraftQueuePort, PhotoQueryPort, TagQueryPort, suggest_for_draft,
 };
 use packrat_domain::draft::Draft;
 use tokio::sync::watch;
@@ -65,7 +65,7 @@ impl DraftWorker {
     ) -> Result<bool, DraftCommandError> {
         if let Some(abandoned) = self.queue.take_over_claim(ABANDONED_AFTER).await? {
             let draft = &abandoned.draft;
-            let outcome = DraftOutcome::after_failure(draft.attempts);
+            let outcome = DraftOutcome::Failed(DraftFailure::after(draft.attempts));
             tracing::warn!(
                 draft = i64::from(draft.id),
                 attempt = draft.attempts,
@@ -117,7 +117,7 @@ impl DraftWorker {
             Some(Ok(outcome)) => outcome,
             _ => {
                 tracing::error!(draft = i64::from(draft.id), "filling in a draft panicked");
-                DraftOutcome::after_failure(draft.attempts)
+                DraftOutcome::Failed(DraftFailure::after(draft.attempts))
             }
         }
     }
@@ -144,7 +144,7 @@ impl DraftWorker {
                 Err(_) => {}
             }
             if refused == MAX_REFUSED_SAVES {
-                outcome = DraftOutcome::after_failure(claim.draft.attempts);
+                outcome = DraftOutcome::Failed(DraftFailure::after(claim.draft.attempts));
             }
         }
         Ok(())
@@ -165,7 +165,10 @@ impl DraftWorker {
         match suggested {
             Ok(details) => DraftOutcome::Ready(details),
             Err(err) => {
-                let outcome = DraftOutcome::after_failure(draft.attempts);
+                let outcome = DraftOutcome::Failed(DraftFailure {
+                    model_refused: err.is_model_refusal(),
+                    ..DraftFailure::after(draft.attempts)
+                });
                 tracing::warn!(
                     draft = i64::from(draft.id),
                     attempt = draft.attempts,

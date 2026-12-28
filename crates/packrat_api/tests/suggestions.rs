@@ -200,6 +200,11 @@ async fn model_failures_give_a_clear_message_without_the_cause() {
             "the model could not be used; try again or carry on without it",
         ),
         (
+            DetailSuggestionError::Refused("it answered 401".into()),
+            StatusCode::BAD_GATEWAY,
+            "the model isn't working; ask whoever hosts Packrat to check its model settings, or carry on without it",
+        ),
+        (
             DetailSuggestionError::InvalidReply("expected value".into()),
             StatusCode::BAD_GATEWAY,
             "the model's reply could not be used; try again or carry on without it",
