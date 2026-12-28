@@ -156,14 +156,32 @@ impl DraftEdits {
     }
 
     /// Waits until every edit to the draft is stored, trying failed ones once more.
-    pub async fn finish(self, draft_id: i64) -> Result<(), String> {
+    pub async fn finish(self, draft_id: i64) -> Result<(), DraftError> {
         self.retry(draft_id);
         self.settled().await;
         let unsaved = self.unsaved.peek();
         match unsaved.get(&draft_id).and_then(|entry| entry.error.clone()) {
             None => Ok(()),
-            Some(error) => Err(error.message()),
+            Some(error) => Err(error),
         }
+    }
+
+    /// Records that someone else approved or discarded the draft, so it takes no more edits.
+    pub fn already_handled(mut self, to: SaveTo, message: String) {
+        self.unsaved.write().insert(
+            to.draft_id,
+            Unsaved {
+                to,
+                changes: DraftChanges::default(),
+                saving: false,
+                error: Some(DraftError::AlreadyHandled(message)),
+            },
+        );
+    }
+
+    /// Drops any edits to a draft that has been discarded.
+    pub fn abandon(mut self, draft_id: i64) {
+        self.unsaved.write().remove(&draft_id);
     }
 
     /// Drops edits that could not be saved for someone who has signed out.

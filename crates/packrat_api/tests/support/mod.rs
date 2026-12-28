@@ -649,6 +649,7 @@ impl DraftCommandPort for InMemory {
         &self,
         tenant_id: TenantId,
         id: DraftId,
+        location: Option<Option<AssetId>>,
     ) -> Result<AssetWithTags, DraftCommandError> {
         self.check(DraftCommandError::Persist)?;
         let mut drafts = self.drafts.lock().unwrap();
@@ -656,7 +657,10 @@ impl DraftCommandPort for InMemory {
             .iter()
             .position(|d| d.id == id && d.tenant_id == tenant_id)
             .ok_or(DraftCommandError::NotFound)?;
-        let draft = drafts[index].clone();
+        let mut draft = drafts[index].clone();
+        if let Some(location) = location {
+            draft.details.location = location;
+        }
         let new_asset = draft
             .details
             .into_new_asset()

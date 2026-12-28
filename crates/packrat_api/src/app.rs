@@ -15,7 +15,7 @@ use crate::handlers::assets::{
 use crate::handlers::auth::{login_handler, logout_handler};
 use crate::handlers::drafts::{
     add_draft_handler, approve_draft_handler, discard_draft_handler, edit_draft_handler,
-    get_draft_handler, get_draft_photo_handler, list_drafts_handler,
+    get_draft_handler, get_draft_photo_handler, list_drafts_handler, locate_drafts_handler,
 };
 use crate::handlers::features::features_handler;
 use crate::handlers::health::health_handler;
@@ -87,6 +87,10 @@ fn api_router(state: AppState) -> Router {
             get(list_drafts_handler)
                 .post(add_draft_handler)
                 .layer(DefaultBodyLimit::max(Photo::MAX_BYTES)),
+        )
+        .route(
+            "/tenants/{tenant_id}/drafts/locations",
+            get(locate_drafts_handler),
         )
         .route(
             "/tenants/{tenant_id}/drafts/{id}",

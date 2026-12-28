@@ -16,7 +16,7 @@ pub struct SuggestLocationsDto {
     pub tags: Vec<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct LocationSuggestionDto {
     pub id: i64,
     pub name: String,

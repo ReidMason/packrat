@@ -76,6 +76,36 @@ impl Client {
         self.send(Method::POST, &path, json!({})).await
     }
 
+    async fn approve_into(&self, draft: i64, location: Value) -> (StatusCode, Value) {
+        let path = format!("{DRAFTS}/{draft}/approve");
+        let shown = json!({ "location_id": location });
+        self.send(Method::POST, &path, shown).await
+    }
+
+    async fn locations(&self) -> Value {
+        let (status, body) = self.get(&format!("{DRAFTS}/locations")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["data"].clone()
+    }
+
+    async fn container(&self, name: &str) -> i64 {
+        let container = json!({ "name": name, "is_container": true });
+        let (status, body) = self
+            .send(Method::POST, "/api/tenants/1/assets", container)
+            .await;
+        assert_eq!(status, StatusCode::CREATED);
+        body["data"]["id"].as_i64().unwrap()
+    }
+
+    async fn named_draft(&self, name: &str, tags: &[&str]) -> i64 {
+        let draft = self.draft().await;
+        let (status, _) = self
+            .edit(draft, json!({ "name": name, "tags": tags }))
+            .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        draft
+    }
+
     async fn details(&self, draft: i64) -> Value {
         let (status, body) = self.get(&format!("{DRAFTS}/{draft}")).await;
         assert_eq!(status, StatusCode::OK);
@@ -293,6 +323,7 @@ async fn drafts_require_permission_to_edit_assets() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     for (method, path) in [
         (Method::GET, DRAFTS.to_string()),
+        (Method::GET, format!("{DRAFTS}/locations")),
         (Method::GET, draft.clone()),
         (Method::GET, format!("{draft}/photo")),
         (Method::PATCH, draft.clone()),
@@ -606,4 +637,126 @@ async fn an_asset_photo_is_shown_only_to_people_who_can_read_the_workspace() {
 
     client.app.store.deny(PermissionSlug::AssetsRead);
     assert_eq!(client.asset_photo(1, id).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn approving_with_a_location_uses_it_instead_of_the_drafts_own() {
+    let client = Client::new().await;
+    let stored = client.asset(1, true).await;
+    let shown = client.asset(1, true).await;
+
+    for location in [json!(shown), json!(null)] {
+        let draft = client.draft().await;
+        let changes = json!({ "name": "Spanner", "location_id": stored });
+        client.edit(draft, changes).await;
+
+        let (status, approved) = client.approve_into(draft, location.clone()).await;
+
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(approved["data"]["parent_id"], location);
+    }
+}
+
+#[tokio::test]
+async fn a_location_given_for_an_approval_that_fails_is_not_kept_on_the_draft() {
+    let client = Client::new().await;
+    let drawer = client.asset(1, true).await;
+    let spanner = client.asset(1, false).await;
+    let draft = client.draft().await;
+
+    let (status, _) = client.approve_into(draft, json!(drawer)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "it has no name");
+    client.edit(draft, json!({ "name": "Drill" })).await;
+    for (location, status) in [
+        (spanner, StatusCode::CONFLICT),
+        (999, StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(client.approve_into(draft, json!(location)).await.0, status);
+    }
+
+    let details = client.details(draft).await;
+    assert_eq!(details["location_id"], Value::Null);
+    assert_eq!(details["edited_fields"], json!(["name"]));
+}
+
+#[tokio::test]
+async fn approving_a_draft_improves_the_suggestions_for_the_rest() {
+    let client = Client::new().await;
+    let loft = client.container("Loft").await;
+    for name in ["Drawer", "Shed"] {
+        client.container(name).await;
+    }
+    let first = client.named_draft("Tent", &["Camping"]).await;
+    let second = client.named_draft("Lantern", &["Camping"]).await;
+    assert_eq!(
+        client.locations().await,
+        json!([
+            { "draft_id": first, "state": "none" },
+            { "draft_id": second, "state": "none" },
+        ]),
+        "drafts are not evidence for each other"
+    );
+
+    client.approve_into(first, json!(loft)).await;
+
+    assert_eq!(
+        client.locations().await,
+        json!([{
+            "draft_id": second, "state": "suggested", "id": loft, "name": "Loft",
+            "reasons": ["Holds 1 thing tagged Camping"],
+        }])
+    );
+    let details = client.details(second).await;
+    assert_eq!(details["location_id"], Value::Null);
+    assert_eq!(details["edited_fields"], json!(["name", "tags"]));
+}
+
+#[tokio::test]
+async fn a_draft_with_a_chosen_location_is_not_an_example_of_what_belongs_there() {
+    let client = Client::new().await;
+    let loft = client.container("Loft").await;
+    client.container("Drawer").await;
+    let placed = client.named_draft("Tent", &["Camping"]).await;
+    client.edit(placed, json!({ "location_id": loft })).await;
+    let tent = json!({ "name": "Tent", "tags": ["Camping"] });
+
+    let (_, suggested) = client
+        .send(Method::POST, "/api/tenants/1/locations/suggestions", tent)
+        .await;
+
+    assert_eq!(suggested["data"], json!([]));
+}
+
+#[tokio::test]
+async fn a_chosen_location_is_never_replaced_by_a_suggestion() {
+    let client = Client::new().await;
+    let loft = client.container("Loft").await;
+    let drawer = client.container("Drawer").await;
+    let shed = client.container("Shed").await;
+    let tent = client.named_draft("Tent", &["Camping"]).await;
+    client.approve_into(tent, json!(loft)).await;
+    let picked = client.named_draft("Lantern", &["Camping"]).await;
+    client.edit(picked, json!({ "location_id": drawer })).await;
+    let (_, batch) = client
+        .upload_to(&format!("{DRAFTS}?location_id={drawer}"), JPEG)
+        .await;
+    let batch = batch["data"]["id"].as_i64().unwrap();
+    client.edit(batch, json!({ "tags": ["Camping"] })).await;
+    let nowhere = client.named_draft("Stove", &["Camping"]).await;
+    client.edit(nowhere, json!({ "location_id": null })).await;
+    let removed = client.named_draft("Mat", &["Camping"]).await;
+    client.edit(removed, json!({ "location_id": shed })).await;
+    let unmark = json!({ "is_container": false });
+    let path = format!("/api/tenants/1/assets/{shed}");
+    client.send(Method::PATCH, &path, unmark).await;
+
+    assert_eq!(
+        client.locations().await,
+        json!([
+            { "draft_id": picked, "state": "chosen", "id": drawer, "name": "Drawer" },
+            { "draft_id": batch, "state": "chosen", "id": drawer, "name": "Drawer" },
+            { "draft_id": nowhere, "state": "none" },
+            { "draft_id": removed, "state": "unavailable" },
+        ])
+    );
 }
