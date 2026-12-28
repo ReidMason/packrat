@@ -1,7 +1,7 @@
 //! Reviewing drafts one after another.
 use dioxus::prelude::*;
 
-use crate::api_client::{self, DraftDto, DraftState};
+use crate::api_client::{self, DraftDto, DraftState, GroupPhotoDto, ModelProblem};
 use crate::polling::Pace;
 use crate::Route;
 
@@ -22,21 +22,49 @@ pub fn is_ready(draft: &DraftDto) -> bool {
 
 /// How soon the draft may change by itself, or `None` if it won't.
 pub fn pace(draft: &DraftDto) -> Option<Pace> {
-    match draft.state {
-        DraftState::Waiting | DraftState::Processing if draft.model_problem.is_some() => {
-            Some(Pace::Slow)
-        }
-        DraftState::Waiting if draft.retrying => Some(Pace::Slow),
+    pace_in(draft.state, draft.retrying, draft.model_problem)
+}
+
+fn pace_in(state: DraftState, retrying: bool, problem: Option<ModelProblem>) -> Option<Pace> {
+    match state {
+        DraftState::Waiting | DraftState::Processing if problem.is_some() => Some(Pace::Slow),
+        DraftState::Waiting if retrying => Some(Pace::Slow),
         DraftState::Waiting | DraftState::Processing => Some(Pace::Fast),
         DraftState::Ready | DraftState::Failed => None,
     }
 }
 
-pub fn inbox_pace(rows: &[InboxRow]) -> Option<Pace> {
-    let unhandled = || rows.iter().filter(|row| !row.handled);
-    let soonest = unhandled().filter_map(|row| pace(&row.draft)).min();
-    let model_down = unhandled().any(|row| row.draft.model_problem.is_some());
+pub fn inbox_pace(inbox: &InboxContents) -> Option<Pace> {
+    let unhandled = || inbox.rows.iter().filter(|row| !row.handled);
+    let photos = || inbox.group_photos.iter();
+    let drafts = unhandled().filter_map(|row| pace(&row.draft));
+    let photo_paces = photos().filter_map(|p| pace_in(p.state, p.retrying, p.model_problem));
+    let soonest = drafts.chain(photo_paces).min();
+    let model_down = unhandled().any(|row| row.draft.model_problem.is_some())
+        || photos().any(|photo| photo.model_problem.is_some());
     soonest.map(|pace| if model_down { Pace::Slow } else { pace })
+}
+
+/// What the inbox shows.
+#[derive(Clone, PartialEq)]
+pub struct InboxContents {
+    pub rows: Vec<InboxRow>,
+    pub group_photos: Vec<GroupPhotoDto>,
+}
+
+/// How much is left to deal with, as people read it.
+pub fn describe_inbox(drafts: usize, group_photos: usize) -> String {
+    let count = |number: usize, name: &str| match number {
+        0 => None,
+        1 => Some(format!("1 {name}")),
+        number => Some(format!("{number} {name}s")),
+    };
+    let counts = [count(drafts, "draft"), count(group_photos, "group photo")];
+    let counts: Vec<_> = counts.into_iter().flatten().collect();
+    if counts.is_empty() {
+        return "The inbox is clear.".into();
+    }
+    counts.join(" and ")
 }
 
 /// A draft as the inbox shows it.
@@ -105,9 +133,21 @@ pub fn sample_draft(id: i64) -> DraftDto {
 }
 
 #[cfg(test)]
+pub fn sample_group_photo(id: i64) -> GroupPhotoDto {
+    GroupPhotoDto {
+        id,
+        tenant_id: 1,
+        added_by: "ada@example.com".into(),
+        created: String::new(),
+        state: DraftState::Waiting,
+        retrying: false,
+        model_problem: None,
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api_client::ModelProblem;
 
     fn draft(id: i64, state: DraftState) -> DraftDto {
         DraftDto {
@@ -143,7 +183,8 @@ mod tests {
         let processing = draft(2, DraftState::Processing);
         let (ready, failed) = (draft(3, DraftState::Ready), draft(4, DraftState::Failed));
         let pace = |drafts: &[&DraftDto]| {
-            inbox_pace(&update_rows(&[], drafts.iter().copied().cloned().collect()))
+            let newest = drafts.iter().copied().cloned().collect();
+            inbox_pace(&inbox(update_rows(&[], newest), vec![]))
         };
 
         assert_eq!(pace(&[&ready, &failed]), None);
@@ -158,7 +199,44 @@ mod tests {
         assert_eq!(pace(&[&blocked, &waiting]), Some(Pace::Slow));
 
         let shown = update_rows(&[], vec![processing]);
-        assert_eq!(inbox_pace(&update_rows(&shown, vec![])), None);
+        let none_left = inbox(update_rows(&shown, vec![]), vec![]);
+        assert_eq!(inbox_pace(&none_left), None);
+    }
+
+    fn inbox(rows: Vec<InboxRow>, group_photos: Vec<GroupPhotoDto>) -> InboxContents {
+        InboxContents { rows, group_photos }
+    }
+
+    #[test]
+    fn polling_goes_on_while_a_group_photo_may_still_be_split() {
+        let photo = |state| GroupPhotoDto {
+            state,
+            ..sample_group_photo(1)
+        };
+        let ready = || update_rows(&[], vec![draft(1, DraftState::Ready)]);
+        let pace = |photo| inbox_pace(&inbox(ready(), vec![photo]));
+
+        assert_eq!(pace(photo(DraftState::Waiting)), Some(Pace::Fast));
+        assert_eq!(pace(photo(DraftState::Processing)), Some(Pace::Fast));
+        assert_eq!(pace(photo(DraftState::Failed)), None);
+        let retrying = GroupPhotoDto {
+            retrying: true,
+            ..photo(DraftState::Waiting)
+        };
+        assert_eq!(pace(retrying), Some(Pace::Slow));
+        let blocked = GroupPhotoDto {
+            model_problem: Some(ModelProblem::Unreachable),
+            ..photo(DraftState::Waiting)
+        };
+        assert_eq!(pace(blocked), Some(Pace::Slow));
+    }
+
+    #[test]
+    fn group_photos_are_counted_separately_from_drafts() {
+        assert_eq!(describe_inbox(0, 0), "The inbox is clear.");
+        assert_eq!(describe_inbox(1, 0), "1 draft");
+        assert_eq!(describe_inbox(0, 2), "2 group photos");
+        assert_eq!(describe_inbox(3, 1), "3 drafts and 1 group photo");
     }
 
     #[test]

@@ -118,6 +118,29 @@ pub struct DraftDto {
     pub revision: i64,
 }
 
+/// A photo of several things, until drafts replace it. It is never [`DraftState::Ready`].
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct GroupPhotoDto {
+    pub id: i64,
+    pub tenant_id: i64,
+    pub added_by: String,
+    pub created: String,
+    pub state: DraftState,
+    /// Splitting it failed, but the server will try again by itself.
+    #[serde(default)]
+    pub retrying: bool,
+    #[serde(default)]
+    pub model_problem: Option<ModelProblem>,
+}
+
+/// What an uploaded photo became.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AddedPhotoDto {
+    GroupPhoto(GroupPhotoDto),
+    Draft(DraftDto),
+}
+
 /// Where a draft would go if approved now.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -281,6 +304,14 @@ fn tenant_drafts_url(base: &str, tenant_id: i64) -> String {
 
 fn draft_url(base: &str, tenant_id: i64, id: i64) -> String {
     format!("{}/{id}", tenant_drafts_url(base, tenant_id))
+}
+
+fn tenant_group_photos_url(base: &str, tenant_id: i64) -> String {
+    format!("{}/api/tenants/{tenant_id}/group-photos", http_base(base))
+}
+
+pub fn group_photo_url(base: &str, tenant_id: i64, id: i64) -> String {
+    format!("{}/{id}/photo", tenant_group_photos_url(base, tenant_id))
 }
 
 pub fn asset_photo_url(base: &str, tenant_id: i64, id: i64) -> String {
@@ -809,25 +840,54 @@ pub async fn locate_drafts(
     Ok(body.data)
 }
 
-/// Uploads a photo, which becomes a draft in the inbox.
-pub async fn add_draft(
+/// Uploads a photo to the inbox. One of several things becomes a group photo, or a draft if the host
+/// has no model.
+pub async fn add_photo(
     base: &str,
     tenant_id: i64,
     photo: Photo,
     location_id: Option<i64>,
+    several_things: bool,
     token: Option<&str>,
-) -> Result<DraftDto, String> {
-    let mut url = tenant_drafts_url(base, tenant_id);
-    if let Some(location) = location_id {
-        url.push_str(&format!("?location_id={location}"));
-    }
+) -> Result<AddedPhotoDto, String> {
+    let location = location_id.map(|id| ("location_id", id.to_string()));
+    let several = several_things.then(|| ("several_things", "true".to_string()));
+    let query: Vec<_> = location.into_iter().chain(several).collect();
     let req = reqwest::Client::new()
-        .post(url)
+        .post(tenant_drafts_url(base, tenant_id))
+        .query(&query)
         .header(CONTENT_TYPE, photo.media_type)
         .body(photo.bytes);
     let resp = send(req, token).await?;
+    if several_things {
+        let body: SuccessBody<AddedPhotoDto> = resp.json().await.map_err(|e| e.to_string())?;
+        return Ok(body.data);
+    }
     let body: SuccessBody<DraftDto> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(AddedPhotoDto::Draft(body.data))
+}
+
+pub async fn list_group_photos(
+    base: &str,
+    tenant_id: i64,
+    token: Option<&str>,
+) -> Result<Vec<GroupPhotoDto>, String> {
+    let req = reqwest::Client::new().get(tenant_group_photos_url(base, tenant_id));
+    let resp = send(req, token).await?;
+    let body: SuccessBody<Vec<GroupPhotoDto>> = resp.json().await.map_err(|e| e.to_string())?;
     Ok(body.data)
+}
+
+/// [`DraftError::AlreadyHandled`] means it was split or discarded meanwhile.
+pub async fn discard_group_photo(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    token: Option<&str>,
+) -> Result<(), DraftError> {
+    let url = format!("{}/{id}", tenant_group_photos_url(base, tenant_id));
+    let req = reqwest::Client::new().delete(url);
+    send_about_draft(req, token).await.map(|_| ())
 }
 
 #[derive(Debug, Deserialize)]

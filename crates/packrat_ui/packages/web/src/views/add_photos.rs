@@ -7,7 +7,8 @@ const BUTTON: &str = "items-center rounded-lg px-4 py-2.5 text-sm font-medium cu
 
 const NO_LOCATION: &str = "none";
 
-/// Turns each chosen photo into a draft. A photo chosen by itself opens its draft.
+/// Turns each chosen photo into a draft, or into a group photo if it shows several things. A photo
+/// chosen by itself opens its draft.
 #[component]
 pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
     let api_base = use_context::<Signal<String>>();
@@ -28,6 +29,14 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
             assets
         })
     });
+
+    let mut several = use_signal(|| false);
+    let can_split = use_resource(move || async move {
+        api_client::fetch_features(&api_base(), auth_token().as_deref())
+            .await
+            .is_ok_and(|features| features.suggest_details)
+    });
+    let can_split = move || can_split() == Some(true);
 
     // A draft added while nobody was looking at the inbox should not open later.
     use_hook(move || uploads.to_open.set(None));
@@ -51,12 +60,14 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
             .and_then(|loaded| loaded.as_ref().ok())
             .and_then(|list| list.iter().find(|c| c.id.to_string() == location_sel()))
             .map(|container| container.id);
+        let several_things = can_split() && several();
         let photos = files
             .into_iter()
             .map(|file| ChosenPhoto {
                 file,
                 tenant_id: tenant_id(),
                 location_id,
+                several_things,
                 alone,
             })
             .collect();
@@ -107,6 +118,29 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
                     p { class: "text-sm text-ui-error", "Could not load containers. {e}" }
                 },
                 _ => rsx! {},
+            }
+            if can_split() {
+                div {
+                    class: "space-y-1 text-sm",
+                    label {
+                        class: "flex items-center gap-3 text-ui-text",
+                        input {
+                            r#type: "checkbox",
+                            class: "accent-ui-primary",
+                            aria_describedby: "several-things-tip",
+                            checked: several(),
+                            disabled: busy,
+                            onchange: move |e| several.set(e.checked()),
+                        }
+                        "Several things in each photo"
+                    }
+                    p {
+                        id: "several-things-tip",
+                        role: "status",
+                        class: "text-ui-text-muted",
+                        if several() { "Lay things out with a gap between them" }
+                    }
+                }
             }
             div {
                 class: "flex flex-wrap gap-3",

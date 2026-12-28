@@ -2,7 +2,7 @@
 use dioxus::html::FileData;
 use dioxus::prelude::*;
 
-use crate::api_client::{self, DraftDto};
+use crate::api_client::{self, AddedPhotoDto, DraftDto};
 use crate::photo;
 
 #[derive(Clone, PartialEq)]
@@ -10,6 +10,8 @@ pub struct ChosenPhoto {
     pub file: FileData,
     pub tenant_id: i64,
     pub location_id: Option<i64>,
+    /// Shows several things, which should each become a draft.
+    pub several_things: bool,
     /// Chosen by itself, so its draft opens once it is added.
     pub alone: bool,
 }
@@ -117,10 +119,10 @@ impl Uploads {
                     break;
                 }
                 match added {
-                    Ok(draft) => {
+                    Ok(added) => {
                         self.added += 1;
                         if photo.alone && total == 1 {
-                            self.to_open.set(Some(draft));
+                            self.to_open.set(draft_to_open(added));
                         }
                     }
                     Err(message) => self.failed.write().push(FailedPhoto { photo, message }),
@@ -136,14 +138,45 @@ impl Uploads {
     }
 }
 
-async fn add(base: &str, photo: &ChosenPhoto, token: Option<&str>) -> Result<DraftDto, String> {
+/// A group photo has nothing to edit, so it leaves the person where they are.
+fn draft_to_open(added: AddedPhotoDto) -> Option<DraftDto> {
+    match added {
+        AddedPhotoDto::Draft(draft) => Some(draft),
+        AddedPhotoDto::GroupPhoto(_) => None,
+    }
+}
+
+async fn add(
+    base: &str,
+    photo: &ChosenPhoto,
+    token: Option<&str>,
+) -> Result<AddedPhotoDto, String> {
     let shrunk = photo::shrink(&photo.file).await?;
-    api_client::add_draft(base, photo.tenant_id, shrunk, photo.location_id, token).await
+    api_client::add_photo(
+        base,
+        photo.tenant_id,
+        shrunk,
+        photo.location_id,
+        photo.several_things,
+        token,
+    )
+    .await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_draft_opens_once_it_is_added() {
+        use crate::review::{sample_draft, sample_group_photo};
+
+        let draft = sample_draft(4);
+        let opened = draft_to_open(AddedPhotoDto::Draft(draft.clone()));
+        assert!(opened == Some(draft));
+        let group_photo = AddedPhotoDto::GroupPhoto(sample_group_photo(4));
+        assert!(draft_to_open(group_photo).is_none());
+    }
 
     #[test]
     fn a_new_location_only_replaces_those_in_its_own_workspace() {

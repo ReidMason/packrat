@@ -6,12 +6,14 @@ use super::recent_store::{remember_recent, RecentBrief};
 use super::tag_picker::{find, NewBadge};
 use crate::api_client::{
     self, AssetDto, DraftApproval, DraftDto, DraftError, DraftLocationDto, DraftState,
-    LocatedDraftDto, ModelProblem, SearchTagsRequest, TagDto,
+    GroupPhotoDto, LocatedDraftDto, ModelProblem, SearchTagsRequest, TagDto,
 };
 use crate::draft_edits::{DraftEdits, SaveState, SaveTo};
 use crate::permissions::CanEditAssets;
 use crate::polling::use_polled;
-use crate::review::{inbox_pace, is_ready, update_rows, InboxRow, InboxVersion};
+use crate::review::{
+    describe_inbox, inbox_pace, is_ready, update_rows, InboxContents, InboxRow, InboxVersion,
+};
 use crate::uploads::Uploads;
 use crate::Route;
 
@@ -39,10 +41,17 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
         spawn(locate());
     };
 
+    let InboxVersion(mut inbox_version) = use_context();
     let mut shown = use_signal(Vec::<InboxRow>::new);
+    let mut splitting = use_signal(|| 0);
     let load = move || async move {
         let _ = (uploads.batches_ended)();
         edits.settled().await;
+        // Before the drafts, so a photo split in between shows twice for a moment, not nowhere.
+        let group_photos =
+            api_client::list_group_photos(&api_base(), tenant_id(), auth_token().as_deref())
+                .await
+                .map_err(DraftError::Other)?;
         let newest = api_client::list_drafts(&api_base(), tenant_id(), auth_token().as_deref())
             .await
             .map_err(DraftError::Other)?;
@@ -51,12 +60,15 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
         rows.retain(|row| row.draft.tenant_id == tenant_id());
         let rows = update_rows(&rows, newest);
         shown.set(rows.clone());
-        Ok(rows)
+        // The menu counts drafts, and splitting a group photo adds some.
+        if splitting.replace(group_photos.len()) > group_photos.len() {
+            inbox_version += 1;
+        }
+        Ok(InboxContents { rows, group_photos })
     };
-    let polled = use_polled(load, |rows: &Vec<InboxRow>| inbox_pace(rows));
-    let rows = polled.loaded;
+    let polled = use_polled(load, inbox_pace);
+    let inbox = polled.loaded;
     let mut approved = use_signal(Vec::<i64>::new);
-    let InboxVersion(mut inbox_version) = use_context();
     let on_approved = move |id| {
         approved.write().push(id);
         inbox_version += 1;
@@ -92,19 +104,19 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                 AddPhotos { tenant_id }
             }
 
-            match rows() {
+            match inbox() {
                 None => rsx! {
                     p { class: "text-sm text-ui-text-muted", "Loading…" }
                 },
                 Some(Err(DraftError::AlreadyHandled(e) | DraftError::Other(e))) => rsx! {
                     p { class: "text-sm text-ui-error", "{e}" }
                 },
-                Some(Ok(rows)) if rows.is_empty() => rsx! {
+                Some(Ok(inbox)) if inbox.rows.is_empty() && inbox.group_photos.is_empty() => rsx! {
                     p { class: "text-sm text-ui-text-muted",
                         if (uploads.progress)().is_some() { "Drafts will appear here once the photos are uploaded." } else { "The inbox is clear." }
                     }
                 },
-                Some(Ok(rows)) => {
+                Some(Ok(InboxContents { rows, group_photos })) => {
                     let unhandled: Vec<_> = rows
                         .iter()
                         .filter(|row| !row.handled && !approved.read().contains(&row.draft.id))
@@ -120,11 +132,7 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                             div {
                                 class: "flex flex-wrap items-center justify-between gap-x-4",
                                 p { role: "status", class: "text-sm text-ui-text-muted",
-                                    match left {
-                                        0 => "The inbox is clear.".to_string(),
-                                        1 => "1 draft".to_string(),
-                                        left => format!("{left} drafts"),
-                                    }
+                                    {describe_inbox(left, group_photos.len())}
                                 }
                                 if any_failed {
                                     RetryFailed { tenant_id: tenant_id(), on_retried: move |_| polled.restart() }
@@ -157,7 +165,7 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                             ul {
                                 class: "space-y-3",
                                 for InboxRow { draft , handled } in rows {
-                                    li { key: "{draft.id}",
+                                    li { key: "draft-{draft.id}",
                                         DraftRow {
                                             location: location_of(draft.id),
                                             known_tags,
@@ -166,6 +174,12 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                                             on_approved,
                                             on_refused: move |_| polled.restart(),
                                         }
+                                    }
+                                }
+                                // Last, where its drafts will appear, so no draft moves when it goes.
+                                for photo in group_photos {
+                                    li { key: "group-photo-{photo.id}",
+                                        GroupPhotoRow { photo, on_gone: move |_| polled.restart() }
                                     }
                                 }
                             }
@@ -413,6 +427,97 @@ fn DraftRow(
                 p { role: "alert", class: "mt-1 text-sm text-ui-error", "Some edits are not saved. Open the draft to try again." }
             },
             _ => rsx! {},
+        }
+        if let Some(message) = error() {
+            p { role: "alert", class: "mt-1 text-sm text-ui-error", "{message}" }
+        }
+    }
+}
+
+/// A photo that is still to be split into drafts.
+#[component]
+fn GroupPhotoRow(photo: GroupPhotoDto, on_gone: EventHandler<()>) -> Element {
+    let api_base = use_context::<Signal<String>>();
+    let auth_token = use_context::<Signal<Option<String>>>();
+
+    let (tenant_id, id) = (photo.tenant_id, photo.id);
+    let mut confirming = use_signal(|| false);
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| Option::<String>::None);
+
+    let discard = move |_| async move {
+        busy.set(true);
+        error.set(None);
+        let token = auth_token();
+        let discarded =
+            api_client::discard_group_photo(&api_base(), tenant_id, id, token.as_deref()).await;
+        match discarded {
+            Ok(()) | Err(DraftError::AlreadyHandled(_)) => on_gone.call(()),
+            Err(DraftError::Other(message)) => {
+                busy.set(false);
+                error.set(Some(message));
+            }
+        }
+    };
+
+    rsx! {
+        div {
+            class: "flex flex-col sm:flex-row sm:items-center gap-3 rounded-lg border border-ui-bg-dim bg-ui-bg-accent p-3",
+            div {
+                class: "flex flex-1 min-w-0 items-center gap-4",
+                PhotoImage {
+                    url: api_client::group_photo_url(&api_base(), tenant_id, id),
+                    alt: "Group photo added by {photo.added_by}",
+                    class: "size-20 shrink-0 rounded-md object-cover",
+                }
+                div {
+                    class: "min-w-0 space-y-1",
+                    p { class: "text-sm font-medium text-ui-text truncate", "Group photo" }
+                    p { class: "text-sm text-ui-text-muted",
+                        if photo.state == DraftState::Failed {
+                            "The things in it could not be found."
+                        } else {
+                            "Each thing in it will become a draft."
+                        }
+                    }
+                    p { class: "text-xs text-ui-text-muted truncate", "Added by {photo.added_by}" }
+                    p { class: "font-mono text-xs text-ui-text-muted truncate", "{photo.created}" }
+                }
+            }
+            div {
+                class: "flex shrink-0 flex-wrap items-center gap-3 sm:justify-end",
+                if confirming() {
+                    button {
+                        r#type: "button",
+                        class: "text-sm font-medium text-ui-text-muted hover:underline disabled:opacity-50",
+                        disabled: busy(),
+                        onclick: move |_| {
+                            confirming.set(false);
+                            error.set(None);
+                        },
+                        "Cancel"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "rounded-lg bg-ui-error text-ui-bg px-4 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-50",
+                        disabled: busy(),
+                        onclick: discard,
+                        if busy() { "Discarding…" } else { "Discard permanently" }
+                    }
+                } else {
+                    StateBadge {
+                        state: if photo.model_problem.is_some() { DraftState::Waiting } else { photo.state },
+                        retrying: photo.retrying && photo.model_problem.is_none(),
+                    }
+                    button {
+                        r#type: "button",
+                        class: "text-sm font-medium text-ui-error hover:underline",
+                        aria_label: "Discard group photo",
+                        onclick: move |_| confirming.set(true),
+                        "Discard"
+                    }
+                }
+            }
         }
         if let Some(message) = error() {
             p { role: "alert", class: "mt-1 text-sm text-ui-error", "{message}" }
