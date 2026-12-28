@@ -17,7 +17,7 @@ use crate::error::{ApiError, api_error, internal_error};
 use crate::middleware::AuthSession;
 use crate::state::AppState;
 
-fn query_error(err: AssetQueryError) -> ApiError {
+pub(super) fn query_error(err: AssetQueryError) -> ApiError {
     match err {
         AssetQueryError::Infrastructure(_) => internal_error(err),
     }
@@ -38,7 +38,7 @@ fn command_error(err: AssetCommandError) -> ApiError {
     api_error(status, err.to_string())
 }
 
-fn parse_description(text: Option<String>) -> Option<AssetDescription> {
+pub(super) fn parse_description(text: Option<String>) -> Option<AssetDescription> {
     text.as_deref().and_then(AssetDescription::parse)
 }
 

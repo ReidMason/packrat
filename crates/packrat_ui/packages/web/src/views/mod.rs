@@ -8,6 +8,7 @@ mod debug;
 mod draft_detail;
 mod home;
 mod inbox;
+mod location_picker;
 mod login;
 mod new_asset;
 mod photo_image;
