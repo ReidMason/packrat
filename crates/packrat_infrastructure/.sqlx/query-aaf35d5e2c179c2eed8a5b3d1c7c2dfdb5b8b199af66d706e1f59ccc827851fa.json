@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, tenant_id, name, parent_id, created AS \"created: Timestamp\", deleted AS \"deleted: Timestamp\" FROM assets WHERE id = $1 AND tenant_id = $2",
+  "query": "SELECT d.id, d.tenant_id, d.photo_id, d.added_by,\n                      d.created AS \"created: Timestamp\", u.email AS author\n               FROM drafts d\n               INNER JOIN users u ON u.id = d.added_by\n               WHERE d.tenant_id = $1\n               ORDER BY d.id",
   "describe": {
     "columns": [
       {
@@ -15,12 +15,12 @@
       },
       {
         "ordinal": 2,
-        "name": "name",
-        "type_info": "Text"
+        "name": "photo_id",
+        "type_info": "Int8"
       },
       {
         "ordinal": 3,
-        "name": "parent_id",
+        "name": "added_by",
         "type_info": "Int8"
       },
       {
@@ -30,13 +30,12 @@
       },
       {
         "ordinal": 5,
-        "name": "deleted: Timestamp",
-        "type_info": "Timestamptz"
+        "name": "author",
+        "type_info": "Text"
       }
     ],
     "parameters": {
       "Left": [
-        "Int8",
         "Int8"
       ]
     },
@@ -44,10 +43,10 @@
       false,
       false,
       false,
-      true,
       false,
-      true
+      false,
+      false
     ]
   },
-  "hash": "f7c970313e900f38f5b8a098a1f73b0520f4685016caa823c476c4282ec54460"
+  "hash": "aaf35d5e2c179c2eed8a5b3d1c7c2dfdb5b8b199af66d706e1f59ccc827851fa"
 }

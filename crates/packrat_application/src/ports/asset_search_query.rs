@@ -5,4 +5,6 @@ pub struct AssetSearchQuery {
     pub name: Option<String>,
     /// Case-insensitive substring match on `assets.name`.
     pub fuzzyname: Option<String>,
+    /// Case-insensitive substring match on `assets.name` or `assets.description`.
+    pub text: Option<String>,
 }

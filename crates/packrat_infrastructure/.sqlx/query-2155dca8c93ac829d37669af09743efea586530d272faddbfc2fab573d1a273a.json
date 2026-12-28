@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO assets (name, parent_id, created, tenant_id) VALUES ($1, $2, $3, $4) RETURNING id",
+  "query": "SELECT p.id FROM photos p\n             INNER JOIN drafts d ON d.photo_id = p.id\n             WHERE d.tenant_id = $1 AND d.id = $2\n             FOR UPDATE OF p",
   "describe": {
     "columns": [
       {
@@ -11,9 +11,7 @@
     ],
     "parameters": {
       "Left": [
-        "Text",
         "Int8",
-        "Timestamptz",
         "Int8"
       ]
     },
@@ -21,5 +19,5 @@
       false
     ]
   },
-  "hash": "d632313f4038a672b27626adbd072d2b1681fc01311dd295d77736fd247ead14"
+  "hash": "2155dca8c93ac829d37669af09743efea586530d272faddbfc2fab573d1a273a"
 }

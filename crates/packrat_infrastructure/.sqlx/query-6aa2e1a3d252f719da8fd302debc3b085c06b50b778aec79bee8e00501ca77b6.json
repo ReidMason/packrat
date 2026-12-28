@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, tenant_id, name, parent_id, created AS \"created: Timestamp\", deleted AS \"deleted: Timestamp\" FROM assets WHERE deleted IS NULL AND tenant_id = $1 ORDER BY (parent_id IS NULL) DESC, LOWER(name) ASC",
+  "query": "SELECT id, tenant_id, name, description, parent_id, created AS \"created: Timestamp\", deleted AS \"deleted: Timestamp\" FROM assets WHERE deleted IS NULL AND tenant_id = $1 ORDER BY (parent_id IS NULL) DESC, LOWER(name) ASC",
   "describe": {
     "columns": [
       {
@@ -20,16 +20,21 @@
       },
       {
         "ordinal": 3,
+        "name": "description",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
         "name": "parent_id",
         "type_info": "Int8"
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "created: Timestamp",
         "type_info": "Timestamptz"
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "deleted: Timestamp",
         "type_info": "Timestamptz"
       }
@@ -44,9 +49,10 @@
       false,
       false,
       true,
+      true,
       false,
       true
     ]
   },
-  "hash": "92cb6e6a51cb09bc4063fda0341ed6d124c09bd35b65f42f86269e9bee1c9387"
+  "hash": "6aa2e1a3d252f719da8fd302debc3b085c06b50b778aec79bee8e00501ca77b6"
 }

@@ -22,7 +22,7 @@ pub fn AssetBrowse(tenant_id: i64) -> Element {
                 class: "space-y-1",
                 h1 { class: "text-2xl font-semibold text-ui-text tracking-tight", "Assets" }
                 p { class: "text-sm text-ui-text-muted max-w-2xl leading-relaxed",
-                    "Browse everything in this workspace. Root-level assets are listed first. Filter by name when needed."
+                    "Browse everything in this workspace. Root-level assets are listed first. Filter by name or description when needed."
                 }
             }
 
@@ -71,7 +71,7 @@ fn AssetBrowseBody(tenant_id: i64) -> Element {
                 },
                 label {
                     class: "flex-1 flex flex-col gap-1 text-sm text-ui-text-muted min-w-[200px]",
-                    span { "Filter by name" }
+                    span { "Filter by name or description" }
                     input {
                         class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2 text-ui-text focus:outline-none focus:ring-2 focus:ring-ui-secondary",
                         r#type: "search",

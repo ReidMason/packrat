@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use packrat_domain::{
     aggregates::partial_asset::PartialAsset,
-    asset::{Asset, AssetId, AssetName},
+    asset::{Asset, AssetId, NewAsset},
     tenant::TenantId,
 };
 
@@ -37,8 +37,7 @@ pub trait AssetCommandPort: Send + Sync {
     async fn create_asset(
         &self,
         tenant_id: TenantId,
-        name: AssetName,
-        parent: Option<AssetId>,
+        new_asset: NewAsset,
     ) -> Result<Asset, AssetCommandError>;
 
     async fn update_asset(

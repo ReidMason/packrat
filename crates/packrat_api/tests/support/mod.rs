@@ -14,7 +14,7 @@ use packrat_application::*;
 use packrat_domain::PermissionSlug;
 use packrat_domain::aggregates::partial_asset::PartialAsset;
 use packrat_domain::aggregates::user_session::{TokenHash, UserSession};
-use packrat_domain::asset::{Asset, AssetId, AssetName, AssetTimestamp};
+use packrat_domain::asset::{Asset, AssetId, AssetTimestamp, NewAsset};
 use packrat_domain::draft::{Draft, DraftId};
 use packrat_domain::photo::{Photo, PhotoId};
 use packrat_domain::tag::{Tag, TagId, TagName};
@@ -307,12 +307,11 @@ impl AssetCommandPort for InMemory {
     async fn create_asset(
         &self,
         tenant_id: TenantId,
-        name: AssetName,
-        parent: Option<AssetId>,
+        new_asset: NewAsset,
     ) -> Result<Asset, AssetCommandError> {
         self.check(AssetCommandError::Persist)?;
         let mut assets = self.assets.lock().unwrap();
-        if let Some(parent) = parent {
+        if let Some(parent) = new_asset.parent {
             match assets.iter().find(|a| a.asset.id == parent) {
                 None => return Err(AssetCommandError::ParentNotFound),
                 Some(a) if a.asset.tenant_id != tenant_id => {
@@ -322,7 +321,7 @@ impl AssetCommandPort for InMemory {
             }
         }
         let id = AssetId::from(assets.len() as i64 + 1);
-        let asset = Asset::new(id, tenant_id, name, parent, AssetTimestamp::now(), None);
+        let asset = new_asset.into_asset(id, tenant_id, AssetTimestamp::now());
         assets.push(AssetWithTags::new(asset.clone(), vec![]));
         Ok(asset)
     }
@@ -417,11 +416,13 @@ impl AssetQueryPort for InMemory {
         let mut assets = self.active_assets(tenant_id);
         assets.retain(|a| {
             let name = a.asset.name.as_str();
+            let description = a.asset.description.as_ref().map(|d| d.as_str());
+            let contains = |field: &str, n: &str| field.to_lowercase().contains(&n.to_lowercase());
             query.name.as_deref().is_none_or(|n| name == n)
-                && query
-                    .fuzzyname
-                    .as_deref()
-                    .is_none_or(|n| name.to_lowercase().contains(&n.to_lowercase()))
+                && query.fuzzyname.as_deref().is_none_or(|n| contains(name, n))
+                && query.text.as_deref().is_none_or(|n| {
+                    contains(name, n) || description.is_some_and(|d| contains(d, n))
+                })
         });
         Ok(assets)
     }

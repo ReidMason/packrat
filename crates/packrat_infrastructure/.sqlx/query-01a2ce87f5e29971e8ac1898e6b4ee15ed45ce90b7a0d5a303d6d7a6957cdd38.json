@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE assets\n               SET name = COALESCE($1, name),\n                   description = CASE WHEN $2 THEN $3 ELSE description END,\n                   parent_id = CASE WHEN $4 THEN $5 ELSE parent_id END\n               WHERE id = $6 AND tenant_id = $7 AND deleted IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool",
+        "Text",
+        "Bool",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "01a2ce87f5e29971e8ac1898e6b4ee15ed45ce90b7a0d5a303d6d7a6957cdd38"
+}
