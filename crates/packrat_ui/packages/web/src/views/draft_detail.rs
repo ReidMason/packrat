@@ -1,6 +1,11 @@
 use dioxus::prelude::*;
+use ui::{
+    Alert, Button, ButtonSize, ButtonVariant, Card, Field, Icon, Page, PageHeader, Shape, Skeleton,
+    Spinner, Switch, Tone, CONTROL,
+};
 
-use super::confirm_discard::ConfirmDiscard;
+use super::asset_detail::LINK;
+use super::discard_dialog::DiscardDialog;
 use super::location_picker::{LocationChoice, LocationPicker};
 use super::photo_image::PhotoImage;
 use super::recent_store::{remember_recent, RecentBrief};
@@ -8,11 +13,10 @@ use super::tag_picker::{unfinished_tag, TagPicker};
 use crate::api_client::{
     self, DraftApproval, DraftChanges, DraftDto, DraftError, DraftState, ModelProblem,
 };
+use crate::dates::local_date;
 use crate::draft_edits::{DraftEdits, SaveState, SaveTo};
 use crate::polling::{use_polled, Polled};
 use crate::{review, Route};
-
-const FIELD: &str = "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-ui-text placeholder:text-ui-text-dim focus:outline-none focus:ring-2 focus:ring-ui-secondary disabled:opacity-50";
 
 #[component]
 pub fn DraftDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
@@ -50,44 +54,50 @@ pub fn DraftDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
     });
 
     rsx! {
-        div {
-            class: "max-w-5xl mx-auto px-4 py-8 space-y-6",
-
-            Link {
-                class: "inline-block text-sm font-medium text-ui-primary hover:underline",
-                to: Route::Inbox { tenant_id: tenant_id() },
-                "← Inbox"
+        Page {
+            nav {
+                aria_label: "Back",
+                Link {
+                    class: "{LINK} inline-flex items-center gap-1 text-sm text-muted-foreground",
+                    to: Route::Inbox { tenant_id: tenant_id() },
+                    Icon { shape: Shape::ChevronRight, class: "size-3.5 rotate-180" }
+                    "Inbox"
+                }
             }
 
             match draft() {
                 Some(Err(DraftError::AlreadyHandled(e))) => rsx! {
-                    p { class: "text-sm text-ui-error", "{e}" }
-                    NextDraft { tenant_id: tenant_id(), id: id() }
+                    PageHeader { title: "Draft" }
+                    Alert { tone: Tone::Info, title: "{e}", NextDraft { tenant_id: tenant_id(), id: id() } }
                 },
                 Some(Err(DraftError::Other(e))) => rsx! {
-                    p { class: "text-sm text-ui-error", "{e}" }
+                    PageHeader { title: "Draft" }
+                    Alert { title: "Could not load this draft", "{e}" }
                 },
                 Some(Ok(draft)) if draft.id == id() => rsx! {
+                    PageHeader {
+                        title: "Draft",
+                        description: "Added by {draft.added_by} · {local_date(&draft.created)}",
+                    }
                     div {
-                        class: "grid gap-6 lg:grid-cols-2 lg:items-start",
+                        class: "grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-start",
                         DraftPhoto { key: "{draft.id}", draft: draft.clone() }
-                        section {
-                            class: "min-w-0 rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-5 space-y-5",
-                            div {
-                                class: "space-y-1",
-                                h1 { class: "text-2xl font-semibold text-ui-text tracking-tight", "Draft" }
-                                p { class: "text-sm text-ui-text-muted break-words", "Added by {draft.added_by}" }
-                                if gone().is_none() {
-                                    SuggestionStatus { draft: draft.clone(), on_retried: move |_| polled.restart() }
-                                }
+                        Card {
+                            if gone().is_none() {
+                                SuggestionStatus { draft: draft.clone(), on_retried: move |_| polled.restart() }
                             }
                             DraftEditor { draft: draft.clone(), handling, on_refused: move |_| polled.restart() }
-                            DiscardDraft { tenant_id: draft.tenant_id, id: draft.id, handling }
                         }
                     }
                 },
                 _ => rsx! {
-                    p { class: "text-sm text-ui-text-muted", "Loading…" }
+                    Skeleton { class: "h-9 w-32" }
+                    div {
+                        class: "grid grid-cols-1 gap-6 lg:grid-cols-2",
+                        Skeleton { class: "h-[45vh]" }
+                        Skeleton { class: "h-[45vh]" }
+                    }
+                    span { role: "status", class: "sr-only", "Loading the draft" }
                 },
             }
         }
@@ -133,24 +143,25 @@ fn DraftPhoto(draft: DraftDto) -> Element {
 
     rsx! {
         div {
-            class: "space-y-3 lg:sticky lg:top-8",
+            class: "grid gap-3 lg:sticky lg:top-6",
             PhotoImage {
                 url: api_client::draft_photo_url(&api_base(), tenant_id, id),
                 alt: "Photo added by {draft.added_by}",
-                class: "w-full h-[45vh] lg:h-[70vh] rounded-xl object-contain bg-ui-bg-dim",
+                class: "h-[45vh] w-full rounded-card bg-card object-contain shadow-lift lg:h-[70vh]",
                 version,
             }
             if !handled {
-                button {
-                    r#type: "button",
-                    class: "rounded-lg border border-ui-bg-dim px-4 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-dim disabled:opacity-50",
-                    disabled: busy(),
-                    onclick: rotate,
-                    if busy() { "Rotating…" } else { "Rotate" }
+                div {
+                    Button {
+                        variant: ButtonVariant::Outline,
+                        loading: busy(),
+                        onclick: rotate,
+                        "Rotate"
+                    }
                 }
             }
             if let Some(message) = error() {
-                p { role: "alert", class: "text-sm text-ui-error", "{message}" }
+                Alert { title: "Could not rotate the photo", "{message}" }
             }
         }
     }
@@ -186,10 +197,26 @@ fn SuggestionStatus(draft: DraftDto, on_retried: EventHandler<()>) -> Element {
         DraftState::Failed => "Details could not be suggested. Fill them in yourself, or try again.",
         DraftState::Ready => "",
     };
+    let working = draft.model_problem.is_none() && !draft.retrying && draft.state.is_unfinished();
     rsx! {
-        p { role: "status", class: "text-sm text-ui-text-muted", "{message}" }
-        if draft.state == DraftState::Failed && !handled {
-            RetryDraft { tenant_id: draft.tenant_id, id: draft.id, on_retried }
+        div {
+            role: "status",
+            class: "empty:hidden",
+            if draft.state != DraftState::Ready {
+                div {
+                    class: "flex items-start gap-3 rounded-well bg-well p-4",
+                    if working {
+                        Spinner { class: "mt-0.5 text-primary" }
+                    }
+                    div {
+                        class: "grid min-w-0 gap-2",
+                        p { "{message}" }
+                        if draft.state == DraftState::Failed && !handled {
+                            RetryDraft { tenant_id: draft.tenant_id, id: draft.id, on_retried }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -223,15 +250,17 @@ fn RetryDraft(tenant_id: i64, id: i64, on_retried: EventHandler<()>) -> Element 
     };
 
     rsx! {
-        button {
-            r#type: "button",
-            class: "text-sm font-medium text-ui-primary hover:underline disabled:opacity-50",
-            disabled: busy(),
-            onclick: retry,
-            if busy() { "Retrying…" } else { "Retry" }
+        div {
+            Button {
+                variant: ButtonVariant::Outline,
+                size: ButtonSize::Small,
+                loading: busy(),
+                onclick: retry,
+                "Retry"
+            }
         }
         if let Some(message) = error() {
-            p { role: "alert", class: "text-sm text-ui-error", "{message}" }
+            p { role: "alert", class: "font-medium text-destructive", "{message}" }
         }
     }
 }
@@ -253,6 +282,7 @@ fn DraftEditor(
     let (tenant_id, id) = (draft.peek().tenant_id, draft.peek().id);
     let tag_text = use_signal(String::new);
     let mut approving = use_signal(|| false);
+    let mut name_error = use_signal(|| Option::<String>::None);
     let mut error = use_signal(|| Option::<String>::None);
 
     // Following a suggestion is not a choice, so it is never saved with the draft.
@@ -290,7 +320,7 @@ fn DraftEditor(
 
     let approve = move |_| {
         if name().trim().is_empty() {
-            error.set(Some("Name is required.".into()));
+            name_error.set(Some("Give it a name.".into()));
             return;
         }
         if let Some(message) = unfinished_tag(&tag_text()) {
@@ -339,140 +369,130 @@ fn DraftEditor(
     };
 
     rsx! {
-        div {
-            class: "space-y-5",
-
-            label {
-                class: "flex flex-col gap-2 text-sm text-ui-text-muted",
-                span { "Name" }
-                input {
-                    class: FIELD,
-                    placeholder: "e.g. Canon R5",
-                    disabled,
-                    value: "{name}",
-                    oninput: move |e| {
-                        change
-                            .call(DraftChanges {
-                                name: Some(e.value()),
-                                ..Default::default()
-                            })
-                    },
-                }
-            }
-
-            label {
-                class: "flex flex-col gap-2 text-sm text-ui-text-muted",
-                span { "Description (optional)" }
-                textarea {
-                    class: FIELD,
-                    rows: 3,
-                    disabled,
-                    value: "{description}",
-                    oninput: move |e| {
-                        change
-                            .call(DraftChanges {
-                                description: Some(e.value()),
-                                ..Default::default()
-                            })
-                    },
-                }
-            }
-
-            div {
-                class: "flex flex-col gap-2 text-sm text-ui-text-muted",
-                span { "Tags (optional)" }
-                TagPicker {
-                    tenant_id,
-                    tags: tags(),
-                    text: tag_text,
-                    on_change: move |tags| {
-                        change
-                            .call(DraftChanges {
-                                tags: Some(tags),
-                                ..Default::default()
-                            })
-                    },
-                    disabled,
-                }
-            }
-
-            LocationPicker {
-                tenant_id,
-                name,
-                description,
-                tags,
-                choice: location,
-                on_change: move |choice| match choice {
-                    LocationChoice::Suggested(best) => suggested.set(best),
-                    LocationChoice::Picked(picked) => {
-                        change
-                            .call(DraftChanges {
-                                location_id: Some(picked),
-                                ..Default::default()
-                            })
-                    }
+        Field {
+            label: "Name",
+            error: name_error(),
+            input {
+                class: CONTROL,
+                placeholder: "e.g. Canon R5",
+                aria_invalid: name_error.read().is_some(),
+                disabled,
+                value: "{name}",
+                oninput: move |e| {
+                    name_error.set(None);
+                    change
+                        .call(DraftChanges {
+                            name: Some(e.value()),
+                            ..Default::default()
+                        })
                 },
-                on_waiting: move |waiting| ranking.set(waiting),
-                refresh: picker_version,
+            }
+        }
+        Field {
+            label: "Description (optional)",
+            error: None,
+            textarea {
+                class: CONTROL,
+                rows: 3,
+                disabled,
+                value: "{description}",
+                oninput: move |e| {
+                    change
+                        .call(DraftChanges {
+                            description: Some(e.value()),
+                            ..Default::default()
+                        })
+                },
+            }
+        }
+        div {
+            class: "grid gap-1.5",
+            span { class: "font-medium", "Tags (optional)" }
+            TagPicker {
+                tenant_id,
+                tags: tags(),
+                text: tag_text,
+                on_change: move |tags| {
+                    change
+                        .call(DraftChanges {
+                            tags: Some(tags),
+                            ..Default::default()
+                        })
+                },
                 disabled,
             }
-
-            label {
-                class: "flex items-start gap-3 text-sm text-ui-text",
-                input {
-                    r#type: "checkbox",
-                    class: "mt-1 accent-ui-primary",
-                    disabled,
-                    checked: shown().is_container,
-                    onchange: move |e| {
-                        change
-                            .call(DraftChanges {
-                                is_container: Some(e.checked()),
-                                ..Default::default()
-                            })
-                    },
+        }
+        LocationPicker {
+            tenant_id,
+            name,
+            description,
+            tags,
+            choice: location,
+            on_change: move |choice| match choice {
+                LocationChoice::Suggested(best) => suggested.set(best),
+                LocationChoice::Picked(picked) => {
+                    change
+                        .call(DraftChanges {
+                            location_id: Some(picked),
+                            ..Default::default()
+                        })
                 }
-                span {
-                    class: "flex flex-col",
-                    "This is a container"
-                    span { class: "text-xs text-ui-text-muted", "Other assets can be stored in it." }
-                }
-            }
-
-            div {
-                class: "flex flex-wrap items-center gap-x-4 gap-y-2",
-                button {
-                    r#type: "button",
-                    class: "rounded-lg bg-ui-primary text-ui-bg px-4 py-2.5 text-sm font-medium hover:opacity-90 disabled:opacity-50",
-                    disabled: disabled || finding_location,
-                    onclick: approve,
-                    if approving() { "Approving…" } else { "Approve" }
-                }
-                div {
-                    role: "status",
-                    class: "min-w-0 text-sm text-ui-text-muted",
-                    match state {
-                        SaveState::Saved => rsx! { "Edits are saved as you make them." },
-                        SaveState::Saving => rsx! { "Saving…" },
-                        SaveState::Failed(DraftError::AlreadyHandled(e)) => rsx! {
-                            p { class: "text-ui-error", "{e}" }
-                            NextDraft { tenant_id, id }
-                        },
-                        SaveState::Failed(DraftError::Other(e)) => rsx! {
-                            p { class: "text-ui-error", "Not saved. {e}" }
-                            button {
-                                r#type: "button",
-                                class: "font-medium text-ui-primary hover:underline",
+            },
+            on_waiting: move |waiting| ranking.set(waiting),
+            refresh: picker_version,
+            disabled,
+        }
+        Switch {
+            label: "Can hold other assets",
+            checked: shown().is_container,
+            disabled,
+            onchange: move |on| {
+                change
+                    .call(DraftChanges {
+                        is_container: Some(on),
+                        ..Default::default()
+                    })
+            },
+        }
+        if let Some(message) = error() {
+            Alert { title: "Not approved yet", "{message}" }
+        }
+        div {
+            role: "status",
+            class: "text-muted-foreground",
+            match state {
+                SaveState::Saved => rsx! { "Edits are saved as you make them" },
+                SaveState::Saving => rsx! { "Saving…" },
+                SaveState::Failed(DraftError::AlreadyHandled(e)) => rsx! {
+                    Alert { tone: Tone::Info, title: "{e}", NextDraft { tenant_id, id } }
+                },
+                SaveState::Failed(DraftError::Other(e)) => rsx! {
+                    Alert {
+                        title: "Edits not saved",
+                        "{e}"
+                        div {
+                            class: "pt-2",
+                            Button {
+                                variant: ButtonVariant::Outline,
+                                size: ButtonSize::Small,
                                 onclick: move |_| edits.retry(id),
                                 "Try again"
                             }
-                        },
+                        }
                     }
-                }
+                },
             }
-
-            if let Some(message) = error() {
-                p { role: "alert", class: "text-sm text-ui-error", "{message}" }
+        }
+        if !handled {
+            div {
+                class: "flex flex-wrap items-center gap-2",
+                Button {
+                    loading: approving(),
+                    disabled: finding_location,
+                    onclick: approve,
+                    "Approve"
+                }
+                DiscardDraft { tenant_id, id, handling, disabled: approving() }
             }
         }
     }
@@ -486,20 +506,23 @@ fn NextDraft(tenant_id: i64, id: i64) -> Element {
     let navigator = use_navigator();
 
     rsx! {
-        button {
-            r#type: "button",
-            class: "text-sm font-medium text-ui-primary hover:underline",
-            onclick: move |_| async move {
-                let next = review::after(&api_base(), tenant_id, id, auth_token().as_deref()).await;
-                navigator.replace(next);
-            },
-            "Next draft"
+        div {
+            class: "pt-2",
+            Button {
+                variant: ButtonVariant::Outline,
+                size: ButtonSize::Small,
+                onclick: move |_| async move {
+                    let next = review::after(&api_base(), tenant_id, id, auth_token().as_deref()).await;
+                    navigator.replace(next);
+                },
+                "Next draft"
+            }
         }
     }
 }
 
 #[component]
-fn DiscardDraft(tenant_id: i64, id: i64, handling: Signal<Option<i64>>) -> Element {
+fn DiscardDraft(tenant_id: i64, id: i64, handling: Signal<Option<i64>>, disabled: bool) -> Element {
     let api_base = use_context::<Signal<String>>();
     let auth_token = use_context::<Signal<Option<String>>>();
     let edits = use_context::<DraftEdits>();
@@ -539,39 +562,23 @@ fn DiscardDraft(tenant_id: i64, id: i64, handling: Signal<Option<i64>>) -> Eleme
         });
     };
 
-    if matches!(
-        edits.state(id),
-        SaveState::Failed(DraftError::AlreadyHandled(_))
-    ) {
-        return rsx! {};
-    }
-
     rsx! {
-        div {
-            class: "pt-4 border-t border-ui-bg-dim space-y-4",
-            if confirming() {
-                p { class: "text-sm text-ui-text",
-                    "Discard this draft? Its photo will be permanently deleted."
-                }
-                ConfirmDiscard {
-                    busy: busy(),
-                    on_cancel: move |_| {
-                        confirming.set(false);
-                        error.set(None);
-                    },
-                    on_discard: discard,
-                }
-            } else {
-                button {
-                    r#type: "button",
-                    class: "rounded-lg border border-ui-error/60 bg-ui-bg-dim/40 px-4 py-2.5 text-sm font-medium text-ui-error hover:bg-ui-error/10",
-                    onclick: move |_| confirming.set(true),
-                    "Discard draft"
-                }
-            }
-            if let Some(message) = error() {
-                p { role: "alert", class: "text-sm text-ui-error", "{message}" }
-            }
+        Button {
+            variant: ButtonVariant::Ghost,
+            disabled,
+            onclick: move |_| {
+                error.set(None);
+                confirming.set(true);
+            },
+            "Discard"
+        }
+        DiscardDialog {
+            open: confirming,
+            title: "Discard this draft?",
+            description: "Its photo is deleted too. This can't be undone.",
+            busy: busy(),
+            error: error(),
+            on_discard: discard,
         }
     }
 }

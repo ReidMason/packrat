@@ -1,645 +1,338 @@
 use dioxus::prelude::*;
-use dioxus::router::Navigator;
+use ui::{Alert, Button, ButtonVariant, Field, Icon, List, ListItem, Shape, CONTROL, ROW_LINK};
 
-use crate::api_client::{self, TenantDto, UserDto};
+use crate::api_client::{self, TenantDto};
 use crate::Route;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SetupPhase {
-    Choose,
-    SignIn,
-    RegisterEmail,
-    RegisterWorkspace,
-    PickWorkspace,
-}
+const MIN_PASSWORD: usize = 8;
 
-#[derive(Clone, Copy)]
-enum PostAuthFlow {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
     SignIn,
     Register,
+    PickWorkspace,
+    CreateWorkspace,
 }
 
-async fn resolve_workspaces_after_auth(
-    base: String,
-    token: String,
-    mut phase: Signal<SetupPhase>,
-    mut active_tenant: Signal<Option<i64>>,
-    mut workspace_options: Signal<Vec<TenantDto>>,
-    mut signin_result: Signal<Option<Result<(), String>>>,
-    mut workspace_list_error: Signal<Option<String>>,
-    navigator: Navigator,
-    flow: PostAuthFlow,
-) {
-    workspace_list_error.set(None);
-    match api_client::list_my_tenants(&base, Some(token.as_str())).await {
-        Ok(list) if list.is_empty() => {
-            crate::api_base::clear_tenant_id();
-            *active_tenant.write() = None;
-            workspace_options.set(Vec::new());
-            phase.set(SetupPhase::RegisterWorkspace);
-            if matches!(flow, PostAuthFlow::SignIn) {
-                signin_result.set(Some(Ok(())));
+/// What the steps share, so going between them keeps the email.
+#[derive(Clone, Copy, PartialEq)]
+struct Session {
+    api_base: Signal<String>,
+    auth_token: Signal<Option<String>>,
+    active_tenant: Signal<Option<i64>>,
+    phase: Signal<Phase>,
+    email: Signal<String>,
+    workspaces: Signal<Vec<TenantDto>>,
+    error: Signal<Option<String>>,
+}
+
+impl Session {
+    fn go_to(mut self, phase: Phase) {
+        self.error.set(None);
+        self.phase.set(phase);
+    }
+
+    fn start_over(mut self) {
+        self.auth_token.set(None);
+        crate::api_base::clear_auth_token();
+        self.leave_workspace();
+        self.workspaces.set(Vec::new());
+        self.go_to(Phase::SignIn);
+    }
+
+    fn leave_workspace(mut self) {
+        crate::api_base::clear_tenant_id();
+        self.active_tenant.set(None);
+    }
+
+    fn open_workspace(mut self, id: i64) {
+        crate::api_base::persist_tenant_id(id);
+        self.active_tenant.set(Some(id));
+        navigator().push(Route::Home {});
+    }
+
+    async fn sign_in(mut self, email: String, password: String) -> Result<(), String> {
+        let base = (self.api_base)();
+        let token = api_client::login(&base, email, password).await?.token;
+        crate::api_base::persist_auth_token(&token);
+        self.auth_token.set(Some(token.clone()));
+
+        match api_client::list_my_tenants(&base, Some(&token)).await {
+            Ok(list) if list.len() == 1 => self.open_workspace(list[0].id),
+            Ok(list) => {
+                self.leave_workspace();
+                self.go_to(if list.is_empty() {
+                    Phase::CreateWorkspace
+                } else {
+                    Phase::PickWorkspace
+                });
+                self.workspaces.set(list);
+            }
+            Err(e) => {
+                self.leave_workspace();
+                self.go_to(Phase::CreateWorkspace);
+                self.error
+                    .set(Some(format!("Could not load your workspaces. {e}")));
             }
         }
-        Ok(list) if list.len() == 1 => {
-            let t = &list[0];
-            crate::api_base::persist_tenant_id(t.id);
-            *active_tenant.write() = Some(t.id);
-            workspace_options.set(Vec::new());
-            navigator.push(Route::Home {});
-        }
-        Ok(list) => {
-            crate::api_base::clear_tenant_id();
-            *active_tenant.write() = None;
-            workspace_options.set(list);
-            phase.set(SetupPhase::PickWorkspace);
-            if matches!(flow, PostAuthFlow::SignIn) {
-                signin_result.set(None);
-            }
-        }
-        Err(e) => {
-            crate::api_base::clear_tenant_id();
-            *active_tenant.write() = None;
-            workspace_options.set(Vec::new());
-            phase.set(SetupPhase::RegisterWorkspace);
-            match flow {
-                PostAuthFlow::SignIn => {
-                    signin_result.set(Some(Err(format!(
-                        "Could not load workspaces: {e}. Create one below."
-                    ))));
+        Ok(())
+    }
+
+    async fn register(self, email: String, password: String) -> Result<(), String> {
+        let base = (self.api_base)();
+        api_client::create_user(&base, email.clone(), password.clone()).await?;
+        self.sign_in(email, password)
+            .await
+            .map_err(|e| format!("Your account was created, but signing in failed. {e}"))
+    }
+}
+
+/// Signs in or registers, then opens a workspace.
+#[component]
+pub fn Setup() -> Element {
+    let session = Session {
+        api_base: use_context(),
+        auth_token: use_context(),
+        active_tenant: use_context(),
+        phase: use_signal(|| Phase::SignIn),
+        email: use_signal(String::new),
+        workspaces: use_signal(Vec::new),
+        error: use_signal(|| None),
+    };
+
+    match (session.phase)() {
+        Phase::SignIn => rsx! {
+            Credentials { session, registering: false }
+        },
+        Phase::Register => rsx! {
+            Credentials { session, registering: true }
+        },
+        Phase::PickWorkspace => rsx! { PickWorkspace { session } },
+        Phase::CreateWorkspace => rsx! { CreateWorkspace { session } },
+    }
+}
+
+#[component]
+fn Step(title: String, description: Option<String>, children: Element) -> Element {
+    rsx! {
+        div {
+            class: "grid gap-5 rounded-panel bg-card p-6 text-sm shadow-lift sm:p-8 motion-safe:animate-[arrive_var(--transition-duration-reveal)_var(--ease-flow)_both]",
+            div {
+                class: "grid gap-1",
+                h1 { class: "text-2xl font-semibold tracking-[-0.03em]", "{title}" }
+                if let Some(description) = description {
+                    p { class: "text-muted-foreground", "{description}" }
                 }
-                PostAuthFlow::Register => {
-                    workspace_list_error.set(Some(format!(
-                        "Could not load workspaces: {e}. Create a workspace below."
-                    )));
+            }
+            {children}
+        }
+    }
+}
+
+fn email_problem(email: &str) -> Option<String> {
+    (!email.contains('@')).then(|| "Enter a valid email.".into())
+}
+
+fn password_problem(password: &str) -> Option<String> {
+    (password.len() < MIN_PASSWORD)
+        .then(|| format!("Passwords have at least {MIN_PASSWORD} characters."))
+}
+
+#[component]
+fn Credentials(session: Session, registering: bool) -> Element {
+    let mut email = session.email;
+    let mut error = session.error;
+    let mut password = use_signal(String::new);
+    let mut email_error = use_signal(|| Option::<String>::None);
+    let mut password_error = use_signal(|| Option::<String>::None);
+    let mut busy = use_signal(|| false);
+
+    let submit = move |e: FormEvent| {
+        e.prevent_default();
+        if busy() {
+            return;
+        }
+        let (address, secret) = (email().trim().to_string(), password());
+        email_error.set(email_problem(&address));
+        password_error.set(password_problem(&secret));
+        if email_error.peek().is_some() || password_error.peek().is_some() {
+            return;
+        }
+        busy.set(true);
+        error.set(None);
+        spawn(async move {
+            let done = if registering {
+                session.register(address, secret).await
+            } else {
+                session.sign_in(address, secret).await
+            };
+            if let Err(e) = done {
+                error.set(Some(e));
+            }
+            busy.set(false);
+        });
+    };
+
+    rsx! {
+        Step {
+            title: if registering { "Create an account" } else { "Sign in" },
+            form {
+                class: "grid gap-4",
+                novalidate: true,
+                onsubmit: submit,
+                Field {
+                    label: "Email",
+                    error: email_error(),
+                    input {
+                        class: CONTROL,
+                        r#type: "email",
+                        autocomplete: "username",
+                        aria_invalid: email_error.read().is_some(),
+                        value: "{email}",
+                        oninput: move |e| {
+                            email.set(e.value());
+                            email_error.set(None);
+                        },
+                    }
+                }
+                Field {
+                    label: "Password",
+                    error: password_error(),
+                    input {
+                        class: CONTROL,
+                        r#type: "password",
+                        autocomplete: if registering { "new-password" } else { "current-password" },
+                        placeholder: if registering { "At least {MIN_PASSWORD} characters" },
+                        aria_invalid: password_error.read().is_some(),
+                        value: "{password}",
+                        oninput: move |e| {
+                            password.set(e.value());
+                            password_error.set(None);
+                        },
+                    }
+                }
+                if let Some(e) = error() {
+                    Alert { "{e}" }
+                }
+                Button {
+                    submit: true,
+                    loading: busy(),
+                    if registering { "Create account" } else { "Sign in" }
+                }
+            }
+            div {
+                class: "flex flex-wrap items-center justify-center gap-x-1 text-muted-foreground",
+                if registering { "Already have an account?" } else { "New to Packrat?" }
+                Button {
+                    variant: ButtonVariant::Ghost,
+                    disabled: busy(),
+                    onclick: move |_| {
+                        password.set(String::new());
+                        email_error.set(None);
+                        password_error.set(None);
+                        session.go_to(if registering { Phase::SignIn } else { Phase::Register });
+                    },
+                    span { class: "text-foreground", if registering { "Sign in" } else { "Create an account" } }
                 }
             }
         }
     }
 }
 
-fn spawn_create_user(
-    base: String,
-    email: String,
-    password: String,
-    mut busy: Signal<bool>,
-    mut result: Signal<Option<Result<UserDto, String>>>,
-    phase: Signal<SetupPhase>,
-    mut registered_user: Signal<Option<UserDto>>,
-    mut auth_token: Signal<Option<String>>,
-    active_tenant: Signal<Option<i64>>,
-    workspace_options: Signal<Vec<TenantDto>>,
-    signin_result: Signal<Option<Result<(), String>>>,
-    workspace_list_error: Signal<Option<String>>,
-    navigator: Navigator,
-) {
-    busy.set(true);
-    spawn(async move {
-        let res = api_client::create_user(&base, email.clone(), password.clone()).await;
-        match res {
-            Ok(user) => match api_client::login(&base, email, password).await {
-                Ok(login) => {
-                    *auth_token.write() = Some(login.token.clone());
-                    crate::api_base::persist_auth_token(&login.token);
-                    registered_user.set(Some(user.clone()));
-                    result.set(None);
-                    let token = login.token;
-                    resolve_workspaces_after_auth(
-                        base,
-                        token,
-                        phase,
-                        active_tenant,
-                        workspace_options,
-                        signin_result,
-                        workspace_list_error,
-                        navigator,
-                        PostAuthFlow::Register,
-                    )
-                    .await;
-                }
-                Err(e) => {
-                    result.set(Some(Err(format!(
-                        "Account created but sign-in failed: {e}"
-                    ))));
-                }
-            },
-            Err(e) => result.set(Some(Err(e))),
+#[component]
+fn OtherAccount(session: Session, #[props(default)] disabled: bool) -> Element {
+    rsx! {
+        Button {
+            variant: ButtonVariant::Ghost,
+            disabled,
+            onclick: move |_| session.start_over(),
+            "Use another account"
         }
-        busy.set(false);
-    });
-}
-
-fn spawn_login(
-    base: String,
-    email: String,
-    password: String,
-    mut busy: Signal<bool>,
-    mut result: Signal<Option<Result<(), String>>>,
-    mut auth_token: Signal<Option<String>>,
-    phase: Signal<SetupPhase>,
-    mut registered_user: Signal<Option<UserDto>>,
-    mut tenant_name: Signal<String>,
-    mut tenant_result: Signal<Option<Result<TenantDto, String>>>,
-    active_tenant: Signal<Option<i64>>,
-    workspace_options: Signal<Vec<TenantDto>>,
-    workspace_list_error: Signal<Option<String>>,
-    navigator: Navigator,
-) {
-    busy.set(true);
-    result.set(None);
-    spawn(async move {
-        match api_client::login(&base, email, password).await {
-            Ok(d) => {
-                *auth_token.write() = Some(d.token.clone());
-                crate::api_base::persist_auth_token(&d.token);
-                registered_user.set(None);
-                tenant_name.set(String::new());
-                tenant_result.set(None);
-                let token = d.token;
-                resolve_workspaces_after_auth(
-                    base,
-                    token,
-                    phase,
-                    active_tenant,
-                    workspace_options,
-                    result,
-                    workspace_list_error,
-                    navigator,
-                    PostAuthFlow::SignIn,
-                )
-                .await;
-            }
-            Err(e) => result.set(Some(Err(e))),
-        }
-        busy.set(false);
-    });
-}
-
-fn spawn_create_tenant(
-    base: String,
-    name: String,
-    token: Option<String>,
-    mut busy: Signal<bool>,
-    mut result: Signal<Option<Result<TenantDto, String>>>,
-    mut active_tenant: Signal<Option<i64>>,
-    navigator: Navigator,
-) {
-    busy.set(true);
-    spawn(async move {
-        let res = api_client::create_tenant(&base, name, token.as_deref()).await;
-        if let Ok(ref t) = res {
-            crate::api_base::persist_tenant_id(t.id);
-            *active_tenant.write() = Some(t.id);
-            navigator.push(Route::Home {});
-        }
-        result.set(Some(res));
-        busy.set(false);
-    });
-}
-
-fn reset_registration(
-    mut phase: Signal<SetupPhase>,
-    mut user_email: Signal<String>,
-    mut user_password: Signal<String>,
-    mut user_result: Signal<Option<Result<UserDto, String>>>,
-    mut tenant_name: Signal<String>,
-    mut tenant_result: Signal<Option<Result<TenantDto, String>>>,
-    mut registered_user: Signal<Option<UserDto>>,
-    mut auth_token: Signal<Option<String>>,
-    mut active_tenant: Signal<Option<i64>>,
-    mut workspace_options: Signal<Vec<TenantDto>>,
-    mut workspace_list_error: Signal<Option<String>>,
-) {
-    phase.set(SetupPhase::Choose);
-    user_email.set(String::new());
-    user_password.set(String::new());
-    user_result.set(None);
-    tenant_name.set(String::new());
-    tenant_result.set(None);
-    registered_user.set(None);
-    auth_token.set(None);
-    crate::api_base::clear_auth_token();
-    crate::api_base::clear_tenant_id();
-    *active_tenant.write() = None;
-    workspace_options.set(Vec::new());
-    workspace_list_error.set(None);
+    }
 }
 
 #[component]
-pub fn Setup() -> Element {
-    let api_base = use_context::<Signal<String>>();
-    let mut auth_token = use_context::<Signal<Option<String>>>();
-    let mut active_tenant = use_context::<Signal<Option<i64>>>();
-    let navigator = use_navigator();
-
-    let mut phase = use_signal(|| SetupPhase::Choose);
-
-    let mut signin_email = use_signal(String::new);
-    let mut signin_password = use_signal(String::new);
-    let signin_busy = use_signal(|| false);
-    let mut signin_result = use_signal(|| Option::<Result<(), String>>::None);
-
-    let mut user_email = use_signal(String::new);
-    let mut user_password = use_signal(String::new);
-    let user_busy = use_signal(|| false);
-    let mut user_result = use_signal(|| Option::<Result<UserDto, String>>::None);
-    let mut registered_user = use_signal(|| Option::<UserDto>::None);
-
-    let mut tenant_name = use_signal(String::new);
-    let tenant_busy = use_signal(|| false);
-    let mut tenant_result = use_signal(|| Option::<Result<TenantDto, String>>::None);
-
-    let mut workspace_options = use_signal(Vec::<TenantDto>::new);
-    let mut workspace_list_error = use_signal(|| Option::<String>::None);
-
+fn PickWorkspace(session: Session) -> Element {
     rsx! {
-        div {
-            class: "max-w-lg mx-auto px-4 py-10 space-y-8",
-
-            div {
-                class: "space-y-2 text-center",
-                h1 { class: "text-2xl font-semibold text-ui-text tracking-tight", "Set up Packrat" }
-                p { class: "text-sm text-ui-text-muted leading-relaxed",
-                    "Sign in if you already have an account, or create one and a workspace to get started."
+        Step {
+            title: "Choose a workspace",
+            List {
+                for workspace in (session.workspaces)() {
+                    ListItem {
+                        key: "{workspace.id}",
+                        button {
+                            r#type: "button",
+                            class: "{ROW_LINK} w-full bg-well text-left",
+                            onclick: move |_| session.open_workspace(workspace.id),
+                            span { class: "min-w-0 flex-1 truncate font-medium", "{workspace.name}" }
+                            Icon { shape: Shape::ChevronRight, class: "size-4 text-muted-foreground" }
+                        }
+                    }
                 }
             }
+            OtherAccount { session }
+        }
+    }
+}
 
-            {match phase() {
-                SetupPhase::Choose => rsx! {
-                    div { class: "grid gap-4 sm:grid-cols-2",
-                        button {
-                            class: "rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-6 text-left shadow-sm hover:border-ui-secondary/40 transition-colors",
-                            onclick: move |_| {
-                                signin_email.set(String::new());
-                                signin_password.set(String::new());
-                                signin_result.set(None);
-                                workspace_options.set(Vec::new());
-                                workspace_list_error.set(None);
-                                phase.set(SetupPhase::SignIn);
-                            },
-                            p { class: "text-xs font-medium uppercase tracking-wide text-ui-text-muted", "Returning" }
-                            p { class: "mt-2 text-lg font-semibold text-ui-text", "Sign in" }
-                            p { class: "mt-2 text-sm text-ui-text-muted leading-snug",
-                                "Use your email and password. If you already have workspaces, we open or list them automatically."
-                            }
-                        }
-                        button {
-                            class: "rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-6 text-left shadow-sm hover:border-ui-primary/50 transition-colors ring-1 ring-ui-primary/20",
-                            onclick: move |_| {
-                                user_email.set(String::new());
-                                user_password.set(String::new());
-                                user_result.set(None);
-                                tenant_name.set(String::new());
-                                tenant_result.set(None);
-                                registered_user.set(None);
-                                workspace_options.set(Vec::new());
-                                workspace_list_error.set(None);
-                                phase.set(SetupPhase::RegisterEmail);
-                            },
-                            p { class: "text-xs font-medium uppercase tracking-wide text-ui-text-muted", "New here" }
-                            p { class: "mt-2 text-lg font-semibold text-ui-text", "Create account" }
-                            p { class: "mt-2 text-sm text-ui-text-muted leading-snug",
-                                "Register with your email, then name your first workspace (or pick one if you were invited)."
-                            }
-                        }
+#[component]
+fn CreateWorkspace(session: Session) -> Element {
+    let mut error = session.error;
+    let mut name = use_signal(String::new);
+    let mut name_error = use_signal(|| Option::<String>::None);
+    let mut busy = use_signal(|| false);
+
+    let submit = move |e: FormEvent| {
+        e.prevent_default();
+        if busy() {
+            return;
+        }
+        let wanted = name().trim().to_string();
+        if wanted.is_empty() {
+            name_error.set(Some("Give it a name.".into()));
+            return;
+        }
+        busy.set(true);
+        error.set(None);
+        spawn(async move {
+            let token = (session.auth_token)();
+            let created =
+                api_client::create_tenant(&(session.api_base)(), wanted, token.as_deref()).await;
+            busy.set(false);
+            match created {
+                Ok(workspace) => session.open_workspace(workspace.id),
+                Err(e) => error.set(Some(e)),
+            }
+        });
+    };
+
+    rsx! {
+        Step {
+            title: "Create a workspace",
+            description: "It holds your assets and the people who share them.",
+            form {
+                class: "grid gap-4",
+                onsubmit: submit,
+                Field {
+                    label: "Name",
+                    error: name_error(),
+                    input {
+                        class: CONTROL,
+                        placeholder: "e.g. Home",
+                        aria_invalid: name_error.read().is_some(),
+                        value: "{name}",
+                        oninput: move |e| {
+                            name.set(e.value());
+                            name_error.set(None);
+                        },
                     }
-                },
-                SetupPhase::SignIn => rsx! {
-                    div { class: "space-y-6",
-                        button {
-                            class: "text-sm text-ui-text-muted hover:text-ui-text",
-                            onclick: move |_| {
-                                signin_result.set(None);
-                                workspace_options.set(Vec::new());
-                                workspace_list_error.set(None);
-                                phase.set(SetupPhase::Choose);
-                            },
-                            "← Back"
-                        }
-                        div {
-                            class: "rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-6 space-y-4",
-                            h2 { class: "text-lg font-medium text-ui-text", "Sign in" }
-                            p { class: "text-sm text-ui-text-muted",
-                                "Use the same credentials as the Packrat API. If you have no workspace yet, you can create one after sign-in."
-                            }
-                            form {
-                                class: "space-y-3",
-                                onsubmit: move |ev| {
-                                    ev.prevent_default();
-                                    if signin_busy() {
-                                        return;
-                                    }
-                                    let email = signin_email().trim().to_string();
-                                    let password = signin_password();
-                                    if email.is_empty() || !email.contains('@') {
-                                        signin_result.set(Some(Err("Enter a valid email.".into())));
-                                        return;
-                                    }
-                                    if password.len() < 8 {
-                                        signin_result.set(Some(Err("Password must be at least 8 characters.".into())));
-                                        return;
-                                    }
-                                    spawn_login(
-                                        api_base(),
-                                        email,
-                                        password,
-                                        signin_busy,
-                                        signin_result,
-                                        auth_token,
-                                        phase,
-                                        registered_user,
-                                        tenant_name,
-                                        tenant_result,
-                                        active_tenant,
-                                        workspace_options,
-                                        workspace_list_error,
-                                        navigator,
-                                    );
-                                },
-                                label {
-                                    class: "flex flex-col gap-1 text-sm text-ui-text-muted",
-                                    span { "Email" }
-                                    input {
-                                        class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2 text-ui-text focus:outline-none focus:ring-2 focus:ring-ui-secondary",
-                                        r#type: "email",
-                                        placeholder: "you@example.com",
-                                        value: "{signin_email}",
-                                        oninput: move |e| *signin_email.write() = e.value(),
-                                    }
-                                }
-                                label {
-                                    class: "flex flex-col gap-1 text-sm text-ui-text-muted",
-                                    span { "Password" }
-                                    input {
-                                        class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2 text-ui-text focus:outline-none focus:ring-2 focus:ring-ui-secondary",
-                                        r#type: "password",
-                                        placeholder: "Your password",
-                                        value: "{signin_password}",
-                                        oninput: move |e| *signin_password.write() = e.value(),
-                                    }
-                                }
-                                if let Some(Err(ref e)) = signin_result() {
-                                    p { class: "text-sm text-ui-error", "{e}" }
-                                }
-                                button {
-                                    r#type: "submit",
-                                    class: "w-full rounded-lg bg-ui-secondary text-ui-bg px-4 py-2.5 text-sm font-medium hover:opacity-90 disabled:opacity-50",
-                                    disabled: signin_busy(),
-                                    if signin_busy() { "Signing in…" } else { "Sign in" }
-                                }
-                            }
-                        }
-                    }
-                },
-                SetupPhase::RegisterEmail => rsx! {
-                    div { class: "space-y-6",
-                        button {
-                            class: "text-sm text-ui-text-muted hover:text-ui-text",
-                            onclick: move |_| {
-                                reset_registration(
-                                    phase,
-                                    user_email,
-                                    user_password,
-                                    user_result,
-                                    tenant_name,
-                                    tenant_result,
-                                    registered_user,
-                                    auth_token,
-                                    active_tenant,
-                                    workspace_options,
-                                    workspace_list_error,
-                                );
-                            },
-                            "← Back"
-                        }
-                        div {
-                            class: "rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-6 space-y-4",
-                            h2 { class: "text-lg font-medium text-ui-text", "Create your account" }
-                            p { class: "text-sm text-ui-text-muted",
-                                "Email and password are sent to the API (TLS in production). Next you will pick or create a workspace."
-                            }
-                            form {
-                                class: "space-y-4",
-                                onsubmit: move |ev| {
-                                    ev.prevent_default();
-                                    if user_busy() {
-                                        return;
-                                    }
-                                    let email = user_email().trim().to_string();
-                                    let password = user_password();
-                                    if email.is_empty() || !email.contains('@') {
-                                        user_result.set(Some(Err("Enter a valid email.".into())));
-                                        return;
-                                    }
-                                    if password.len() < 8 {
-                                        user_result.set(Some(Err("Password must be at least 8 characters.".into())));
-                                        return;
-                                    }
-                                    user_result.set(None);
-                                    spawn_create_user(
-                                        api_base(),
-                                        email,
-                                        password,
-                                        user_busy,
-                                        user_result,
-                                        phase,
-                                        registered_user,
-                                        auth_token,
-                                        active_tenant,
-                                        workspace_options,
-                                        signin_result,
-                                        workspace_list_error,
-                                        navigator,
-                                    );
-                                },
-                                label {
-                                    class: "flex flex-col gap-1 text-sm text-ui-text-muted",
-                                    span { "Email" }
-                                    input {
-                                        class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2 text-ui-text focus:outline-none focus:ring-2 focus:ring-ui-secondary",
-                                        r#type: "email",
-                                        placeholder: "you@example.com",
-                                        value: "{user_email}",
-                                        oninput: move |e| *user_email.write() = e.value(),
-                                    }
-                                }
-                                label {
-                                    class: "flex flex-col gap-1 text-sm text-ui-text-muted",
-                                    span { "Password" }
-                                    input {
-                                        class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2 text-ui-text focus:outline-none focus:ring-2 focus:ring-ui-secondary",
-                                        r#type: "password",
-                                        placeholder: "At least 8 characters",
-                                        value: "{user_password}",
-                                        oninput: move |e| *user_password.write() = e.value(),
-                                    }
-                                }
-                                if let Some(Err(ref e)) = user_result() {
-                                    p { class: "text-sm text-ui-error", "{e}" }
-                                }
-                                button {
-                                    r#type: "submit",
-                                    class: "w-full rounded-lg bg-ui-primary text-ui-bg px-4 py-2.5 text-sm font-medium hover:opacity-90 disabled:opacity-50",
-                                    disabled: user_busy(),
-                                    if user_busy() { "Creating account…" } else { "Continue" }
-                                }
-                            }
-                        }
-                    }
-                },
-                SetupPhase::PickWorkspace => rsx! {
-                    div { class: "space-y-6",
-                        button {
-                            class: "text-sm text-ui-text-muted hover:text-ui-text",
-                            onclick: move |_| {
-                                auth_token.set(None);
-                                crate::api_base::clear_auth_token();
-                                crate::api_base::clear_tenant_id();
-                                *active_tenant.write() = None;
-                                workspace_options.set(Vec::new());
-                                workspace_list_error.set(None);
-                                signin_result.set(None);
-                                phase.set(SetupPhase::Choose);
-                            },
-                            "← Back"
-                        }
-                        div {
-                            class: "rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-6 space-y-4",
-                            h2 { class: "text-lg font-medium text-ui-text", "Choose a workspace" }
-                            p { class: "text-sm text-ui-text-muted",
-                                "You have access to more than one. Pick one to open the dashboard."
-                            }
-                            div { class: "space-y-2",
-                                for t in workspace_options() {
-                                    button {
-                                        r#type: "button",
-                                        class: "w-full text-left rounded-lg border border-ui-bg-dim bg-ui-bg-dim/50 px-4 py-3 text-sm font-medium text-ui-text hover:border-ui-secondary/40 transition-colors",
-                                        onclick: move |_| {
-                                            crate::api_base::persist_tenant_id(t.id);
-                                            *active_tenant.write() = Some(t.id);
-                                            workspace_options.set(Vec::new());
-                                            navigator.push(Route::Home {});
-                                        },
-                                        "{t.name}"
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                SetupPhase::RegisterWorkspace => rsx! {
-                    div { class: "space-y-6",
-                        button {
-                            class: "text-sm text-ui-text-muted hover:text-ui-text",
-                            onclick: move |_| {
-                                if let Some(u) = registered_user() {
-                                    user_email.set(u.email.clone());
-                                }
-                                registered_user.set(None);
-                                user_password.set(String::new());
-                                phase.set(SetupPhase::RegisterEmail);
-                                tenant_name.set(String::new());
-                                tenant_result.set(None);
-                                user_result.set(None);
-                                workspace_options.set(Vec::new());
-                                workspace_list_error.set(None);
-                            },
-                            "← Change account"
-                        }
-                        div {
-                            class: "rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-6 space-y-4",
-                            h2 { class: "text-lg font-medium text-ui-text", "Name your workspace" }
-                            if matches!(signin_result(), Some(Ok(()))) && registered_user().is_none() {
-                                p { class: "text-sm text-ui-success",
-                                    "Signed in. Name your workspace below."
-                                }
-                            }
-                            if let Some(ref msg) = workspace_list_error() {
-                                p { class: "text-sm text-ui-error", "{msg}" }
-                            }
-                            p { class: "text-sm text-ui-text-muted",
-                                if let Some(ref u) = registered_user() {
-                                    "Account ready for {u.email}. Create a tenant for your inventory — you can invite others later."
-                                } else {
-                                    "Create a workspace for your inventory."
-                                }
-                            }
-                            if tenant_result().as_ref().and_then(|r| r.as_ref().ok()).is_some() {
-                                div { class: "rounded-lg border border-ui-success/40 bg-ui-success/10 p-4 space-y-3",
-                                    p { class: "text-sm font-medium text-ui-success", "You are set up." }
-                                    if let Some(Ok(ref t)) = tenant_result() {
-                                        if let Some(ref u) = registered_user() {
-                                            p { class: "text-sm text-ui-text-muted",
-                                                "Workspace “{t.name}” is ready. Signed in as {u.email}. Your session is stored in this browser for API calls."
-                                            }
-                                        } else {
-                                            p { class: "text-sm text-ui-text-muted",
-                                                "Workspace “{t.name}” is ready."
-                                            }
-                                        }
-                                    }
-                                    Link {
-                                        class: "inline-flex rounded-lg bg-ui-primary text-ui-bg px-4 py-2 text-sm font-medium hover:opacity-90",
-                                        to: Route::Home {},
-                                        "Go to dashboard"
-                                    }
-                                }
-                            } else {
-                                form {
-                                    class: "space-y-4",
-                                    onsubmit: move |ev| {
-                                        ev.prevent_default();
-                                        if tenant_busy() {
-                                            return;
-                                        }
-                                        let name = tenant_name().trim().to_string();
-                                        if name.is_empty() {
-                                            tenant_result.set(Some(Err("Name must not be empty.".into())));
-                                            return;
-                                        }
-                                        if auth_token().is_none() {
-                                            tenant_result.set(Some(Err(
-                                                "Not signed in. Go back and sign in again.".into(),
-                                            )));
-                                            return;
-                                        }
-                                        tenant_result.set(None);
-                                        spawn_create_tenant(
-                                            api_base(),
-                                            name,
-                                            auth_token(),
-                                            tenant_busy,
-                                            tenant_result,
-                                            active_tenant,
-                                            navigator,
-                                        );
-                                    },
-                                    label {
-                                        class: "flex flex-col gap-1 text-sm text-ui-text-muted",
-                                        span { "Workspace name" }
-                                        input {
-                                            class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2 text-ui-text focus:outline-none focus:ring-2 focus:ring-ui-secondary",
-                                            r#type: "text",
-                                            placeholder: "e.g. Home inventory",
-                                            value: "{tenant_name}",
-                                            oninput: move |e| *tenant_name.write() = e.value(),
-                                        }
-                                    }
-                                    if let Some(Err(ref e)) = tenant_result() {
-                                        p { class: "text-sm text-ui-error", "{e}" }
-                                    }
-                                    button {
-                                        r#type: "submit",
-                                        class: "w-full rounded-lg bg-ui-secondary text-ui-bg px-4 py-2.5 text-sm font-medium hover:opacity-90 disabled:opacity-50",
-                                        disabled: tenant_busy(),
-                                        if tenant_busy() { "Creating workspace…" } else { "Create workspace" }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-            }}
+                }
+                if let Some(e) = error() {
+                    Alert { "{e}" }
+                }
+                Button { submit: true, loading: busy(), "Create workspace" }
+            }
+            OtherAccount { session, disabled: busy() }
         }
     }
 }

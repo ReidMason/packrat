@@ -10,11 +10,12 @@ use super::improve_asset::ImproveAsset;
 use super::recent_store::{self, RecentBrief};
 use super::tag_picker::{find, TagPicker};
 use crate::api_client::{self, AssetDto, TagDto, UpdateAssetRequest};
+use crate::dates::local_date;
 use crate::inventory::Inventory;
 use crate::permissions::{CanDeleteAssets, CanEditAssets};
 use crate::Route;
 
-const LINK: &str = "rounded-sm font-medium underline-offset-4 hover:underline focus-ring";
+pub const LINK: &str = "rounded-sm font-medium underline-offset-4 hover:underline focus-ring";
 
 #[component]
 pub fn AssetDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
@@ -398,20 +399,6 @@ fn Facts(asset: AssetDto, location: Option<AssetDto>) -> Element {
             }
         }
     }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn local_date(timestamp: &str) -> String {
-    let options = js_sys::Object::new();
-    let _ = js_sys::Reflect::set(&options, &"dateStyle".into(), &"medium".into());
-    js_sys::Date::new(&timestamp.into())
-        .to_locale_date_string("default", &options)
-        .into()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn local_date(timestamp: &str) -> String {
-    timestamp.to_string()
 }
 
 #[component]

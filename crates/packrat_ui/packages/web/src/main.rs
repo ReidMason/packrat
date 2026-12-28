@@ -7,6 +7,7 @@ use views::{
 
 mod api_base;
 mod api_client;
+mod dates;
 mod draft_edits;
 mod features;
 mod inventory;

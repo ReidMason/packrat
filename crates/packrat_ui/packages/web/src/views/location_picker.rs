@@ -151,7 +151,7 @@ pub fn LocationPicker(
     rsx! {
         div {
             class: "flex flex-col gap-2 text-sm text-muted-foreground",
-            span { "Location" }
+            span { class: "font-medium text-foreground", "Location" }
 
             if has_containers() {
                 div {

@@ -1,9 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dioxus::prelude::*;
+use ui::{
+    button_class, Alert, Badge, Button, ButtonSize, ButtonVariant, EmptyState, Icon, List,
+    ListItem, Page, PageHeader, Shape, Skeleton, Tone,
+};
 
 use super::add_photos::UploadStatus;
-use super::confirm_discard::ConfirmDiscard;
+use super::discard_dialog::DiscardDialog;
 use super::photo_image::PhotoImage;
 use super::recent_store::{remember_recent, RecentBrief};
 use super::tag_picker::{find, NewBadge};
@@ -11,6 +15,7 @@ use crate::api_client::{
     self, DraftApproval, DraftDto, DraftError, DraftLocationDto, DraftState, GroupPhotoDto,
     LocatedDraftDto, ModelProblem, SearchTagsRequest, TagDto,
 };
+use crate::dates::local_date;
 use crate::draft_edits::{DraftEdits, SaveState, SaveTo};
 use crate::permissions::CanEditAssets;
 use crate::polling::use_polled;
@@ -100,36 +105,38 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
     });
 
     rsx! {
-        div {
-            class: "max-w-2xl mx-auto px-4 py-8 space-y-6",
-
-            div {
-                class: "space-y-1",
-                h1 { class: "text-2xl font-semibold text-ui-text tracking-tight", "Inbox" }
-                p { class: "text-sm text-ui-text-muted leading-relaxed",
-                    "Photos become drafts here, shared with everyone who can edit assets in this workspace."
-                }
+        Page {
+            PageHeader {
+                title: "Inbox",
+                actions: rsx! {
+                    if can_edit() {
+                        AddPhotosLink { tenant_id: tenant_id(), variant: ButtonVariant::Outline }
+                    }
+                },
             }
-
             if can_edit() {
-                Link {
-                    class: "inline-flex rounded-lg border border-ui-primary px-4 py-2.5 text-sm font-medium text-ui-primary hover:bg-ui-primary/10",
-                    to: Route::NewAsset { tenant_id: tenant_id() },
-                    "Add photos"
-                }
                 UploadStatus { tenant_id }
             }
 
             match inbox() {
-                None => rsx! {
-                    p { class: "text-sm text-ui-text-muted", "Loading…" }
-                },
+                None => rsx! { InboxSkeleton {} },
                 Some(Err(DraftError::AlreadyHandled(e) | DraftError::Other(e))) => rsx! {
-                    p { class: "text-sm text-ui-error", "{e}" }
+                    Alert { title: "Could not load the inbox", "{e}" }
                 },
                 Some(Ok(inbox)) if inbox.rows.is_empty() && inbox.group_photos.is_empty() => rsx! {
-                    p { class: "text-sm text-ui-text-muted",
-                        if (uploads.progress)().is_some() { "Drafts will appear here once the photos are uploaded." } else { "The inbox is clear." }
+                    if (uploads.progress)().is_some() {
+                        InboxSkeleton {}
+                    } else {
+                        EmptyState {
+                            shape: Shape::Inbox,
+                            title: "The inbox is clear",
+                            description: "Photos become drafts here, for anyone who can edit assets to review.",
+                            action: rsx! {
+                                if can_edit() {
+                                    AddPhotosLink { tenant_id: tenant_id(), variant: ButtonVariant::Primary }
+                                }
+                            },
+                        }
                     }
                 },
                 Some(Ok(inbox)) => {
@@ -146,11 +153,12 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                         .collect();
                     let InboxContents { rows, group_photos } = inbox;
                     rsx! {
+                        // Not a grid, where the bulk actions could not stay in view.
                         section {
                             class: "space-y-3",
                             div {
-                                class: "flex flex-wrap items-center justify-between gap-x-4",
-                                p { role: "status", class: "text-sm text-ui-text-muted",
+                                class: "flex min-h-8 flex-wrap items-center justify-between gap-x-4",
+                                h2 { role: "status", class: "text-base font-semibold tracking-[-0.015em]",
                                     {describe_inbox(left, group_photos.len())}
                                 }
                                 if any_failed {
@@ -159,25 +167,32 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                             }
                             match model_problem {
                                 Some(ModelProblem::Unreachable) => rsx! {
-                                    p { role: "status", class: "text-sm text-ui-text-muted",
-                                        "The model is offline. Everything waiting will be processed once it's back. You can fill in drafts yourself in the meantime."
+                                    Alert {
+                                        tone: Tone::Warning,
+                                        title: "The model is offline",
+                                        "Everything waiting will be processed once it's back. You can fill in drafts yourself in the meantime."
                                     }
                                 },
                                 Some(ModelProblem::Refused) => rsx! {
-                                    p { role: "status", class: "text-sm text-ui-error",
-                                        "The model isn't working. Ask whoever hosts Packrat to check its model settings. Everything waiting will be processed once it works. You can fill in drafts yourself in the meantime."
+                                    Alert {
+                                        title: "The model isn't working",
+                                        "Ask whoever hosts Packrat to check its model settings. You can fill in drafts yourself in the meantime."
                                     }
                                 },
                                 None => rsx! {},
                             }
                             if let Some(Err(e)) = &*context.read() {
-                                p { role: "alert", class: "text-sm text-ui-error",
-                                    "Could not load the locations and tags of the drafts. {e} "
-                                    button {
-                                        r#type: "button",
-                                        class: "font-medium text-ui-primary hover:underline",
-                                        onclick: move |_| relocate(),
-                                        "Try again"
+                                Alert {
+                                    title: "Could not load the drafts' locations and tags",
+                                    "{e}"
+                                    div {
+                                        class: "pt-2",
+                                        Button {
+                                            variant: ButtonVariant::Outline,
+                                            size: ButtonSize::Small,
+                                            onclick: move |_| relocate(),
+                                            "Try again"
+                                        }
                                     }
                                 }
                             }
@@ -192,10 +207,9 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                                     on_refused: move |_| polled.restart(),
                                 }
                             }
-                            ul {
-                                class: "space-y-3",
+                            List {
                                 for InboxRow { draft , handled } in rows {
-                                    li { key: "draft-{draft.id}",
+                                    ListItem { key: "draft-{draft.id}",
                                         DraftRow {
                                             location: location_of(draft.id),
                                             known_tags,
@@ -220,7 +234,7 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                                 }
                                 // Last, where its drafts will appear, so no draft moves when it goes.
                                 for photo in group_photos {
-                                    li { key: "group-photo-{photo.id}",
+                                    ListItem { key: "group-photo-{photo.id}",
                                         GroupPhotoRow {
                                             on_discarded: move |_| {
                                                 discarded_group_photos.write().insert(photo.id);
@@ -237,6 +251,41 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                 }
             }
         }
+    }
+}
+
+#[component]
+fn AddPhotosLink(tenant_id: i64, variant: ButtonVariant) -> Element {
+    rsx! {
+        Link {
+            class: button_class(variant, ButtonSize::Medium),
+            to: Route::NewAsset { tenant_id },
+            Icon { shape: Shape::Plus, class: "size-4" }
+            "Add photos"
+        }
+    }
+}
+
+#[component]
+fn InboxSkeleton() -> Element {
+    rsx! {
+        List {
+            for width in ["w-2/5", "w-3/5", "w-1/3"] {
+                ListItem {
+                    key: "{width}",
+                    div {
+                        class: "flex items-center gap-4 p-4",
+                        Skeleton { class: "size-20 shrink-0" }
+                        div {
+                            class: "grid flex-1 gap-2",
+                            Skeleton { class: "h-4 {width}" }
+                            Skeleton { class: "h-3 w-1/4" }
+                        }
+                    }
+                }
+            }
+        }
+        span { role: "status", class: "sr-only", "Loading the inbox" }
     }
 }
 
@@ -280,15 +329,15 @@ fn RetryFailed(tenant_id: i64, on_retried: EventHandler<()>) -> Element {
     };
 
     rsx! {
-        button {
-            r#type: "button",
-            class: "text-sm font-medium text-ui-primary hover:underline disabled:opacity-50",
-            disabled: busy(),
+        Button {
+            variant: ButtonVariant::Ghost,
+            size: ButtonSize::Small,
+            loading: busy(),
             onclick: retry,
-            if busy() { "Retrying…" } else { "Retry all failed" }
+            "Retry all failed"
         }
         if let Some(message) = error() {
-            p { role: "alert", class: "basis-full text-sm text-ui-error", "{message}" }
+            p { role: "alert", class: "basis-full text-sm font-medium text-destructive", "{message}" }
         }
     }
 }
@@ -325,6 +374,8 @@ struct BulkDraft {
     approval: Option<DraftApproval>,
 }
 
+const CHECKBOX: &str = "size-5 rounded-sm accent-primary focus-ring";
+
 fn count_drafts(count: usize) -> String {
     match count {
         1 => "1 draft".into(),
@@ -348,6 +399,7 @@ fn BulkActions(
     let recent = use_context::<Signal<Vec<RecentBrief>>>();
     let edits = use_context::<DraftEdits>();
     let mut confirming = use_signal(|| false);
+    let mut approving = use_signal(|| false);
 
     let chosen: Vec<BulkDraft> = choices
         .iter()
@@ -372,6 +424,7 @@ fn BulkActions(
     let approve = move |_| {
         let drafts = to_approve.clone();
         busy.set(true);
+        approving.set(true);
         errors.write().clear();
         spawn(async move {
             let (base, token) = (api_base(), auth_token());
@@ -387,6 +440,7 @@ fn BulkActions(
                     Err(error) => refuse(id, error),
                 }
             }
+            approving.set(false);
             busy.set(false);
         });
     };
@@ -413,16 +467,16 @@ fn BulkActions(
 
     rsx! {
         div {
-            class: "sticky top-0 z-10 space-y-2 bg-ui-bg py-2",
+            class: "sticky top-3 z-10 grid gap-2 rounded-card bg-popover p-3 text-sm shadow-overlay",
             div {
-                class: "flex min-h-10 flex-wrap items-center gap-x-4 gap-y-2 text-sm",
+                class: "flex min-h-10 flex-wrap items-center gap-2",
                 label {
-                    class: "flex items-center gap-3 pl-3 text-ui-text",
+                    class: "mr-auto flex min-h-10 cursor-pointer items-center gap-3 pr-2 pl-1 font-medium",
                     input {
                         r#type: "checkbox",
-                        class: "size-5 accent-ui-primary",
+                        class: CHECKBOX,
                         checked: all_ticked,
-                        disabled: busy() || confirming(),
+                        disabled: busy(),
                         onchange: move |e| {
                             errors.write().clear();
                             ticked.set(if e.checked() { every_id.clone() } else { BTreeSet::new() });
@@ -430,37 +484,34 @@ fn BulkActions(
                     }
                     if chosen.is_empty() { "Select all" } else { "{chosen.len()} selected" }
                 }
-                if !chosen.is_empty() && !confirming() {
-                    button {
-                        r#type: "button",
-                        class: "rounded-lg bg-ui-primary text-ui-bg px-4 py-2 font-medium hover:opacity-90 disabled:opacity-50",
-                        disabled: busy() || approvable.is_empty(),
-                        onclick: approve,
-                        if busy() { "Approving…" } else { "Approve {approvable.len()}" }
-                    }
-                    button {
-                        r#type: "button",
-                        class: "rounded-lg border border-ui-error/60 px-4 py-2 font-medium text-ui-error hover:bg-ui-error/10 disabled:opacity-50",
+                if !chosen.is_empty() {
+                    Button {
+                        variant: ButtonVariant::Outline,
                         disabled: busy(),
                         onclick: move |_| confirming.set(true),
                         "Discard {chosen.len()}"
                     }
+                    Button {
+                        loading: approving(),
+                        disabled: busy() || approvable.is_empty(),
+                        onclick: approve,
+                        "Approve {approvable.len()}"
+                    }
                 }
             }
-            if confirming() && !chosen.is_empty() {
-                p { class: "text-sm text-ui-text",
-                    "Discard {count_drafts(chosen.len())}? Their photos will be permanently deleted."
-                }
-                ConfirmDiscard {
-                    busy: busy(),
-                    on_cancel: move |_| confirming.set(false),
-                    on_discard: discard,
-                }
-            } else if not_ready > 0 && !busy() {
-                p { class: "text-sm text-ui-text-muted",
+            if not_ready > 0 && !busy() {
+                p { class: "px-1 pb-1 text-muted-foreground",
                     "{count_drafts(not_ready)} can't be approved yet. Approving needs suggested details, a name and a usable location."
                 }
             }
+        }
+        DiscardDialog {
+            open: confirming,
+            title: "Discard {count_drafts(chosen.len())}?",
+            description: if chosen.len() == 1 { "Its photo is deleted too. This can't be undone." } else { "Their photos are deleted too. This can't be undone." },
+            busy: busy(),
+            error: None,
+            on_discard: discard,
         }
     }
 }
@@ -545,13 +596,13 @@ fn DraftRow(
 
     rsx! {
         div {
-            class: "relative flex flex-col sm:flex-row sm:items-center gap-3 rounded-lg border border-ui-bg-dim bg-ui-bg-accent p-3 pl-14 has-checked:border-ui-primary",
+            class: "relative flex flex-col gap-3 p-4 pl-14 has-[input:checked]:bg-accent/60 sm:flex-row sm:items-center motion-safe:transition-colors motion-safe:duration-press motion-safe:ease-flow",
             if done.is_none() && !handled {
                 label {
                     class: "absolute inset-y-0 left-0 flex w-14 cursor-pointer items-center justify-center",
                     input {
                         r#type: "checkbox",
-                        class: "size-5 accent-ui-primary",
+                        class: CHECKBOX,
                         aria_label: format!("Select {}", draft.name.as_deref().unwrap_or("draft without a name")),
                         checked: ticked,
                         disabled: bulk_busy || approving,
@@ -560,68 +611,64 @@ fn DraftRow(
                 }
             }
             Link {
-                class: "flex flex-1 min-w-0 items-center gap-4 rounded-md hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-secondary",
+                class: "group flex min-w-0 flex-1 items-center gap-4 rounded-control focus-ring",
                 to,
                 PhotoImage {
                     url: api_client::draft_photo_url(&api_base(), tenant_id, id),
                     alt: "Photo added by {draft.added_by}",
-                    class: "size-20 shrink-0 rounded-md object-cover",
+                    class: PHOTO,
                 }
                 div {
-                    class: "min-w-0 space-y-1",
+                    class: "grid min-w-0 flex-1 grid-cols-1 gap-1",
                     div {
-                        class: "flex items-center gap-2",
-                        p { class: "text-sm font-medium text-ui-text truncate",
+                        class: "flex min-h-6 items-center gap-2",
+                        p { class: "truncate font-medium underline-offset-4 group-hover:underline",
                             if let Some(name) = &draft.name { "{name}" } else { "No name yet" }
                         }
                         if draft.is_container {
-                            span {
-                                class: "shrink-0 rounded-full border border-ui-text-dim px-2 text-xs text-ui-text-muted",
-                                "Container"
-                            }
+                            Badge { "Container" }
                         }
                     }
                     div {
-                        class: "min-h-10 space-y-1",
+                        class: "min-h-10",
                         match &location {
                             Some(DraftLocationDto::Chosen { name, .. }) => rsx! {
-                                p { class: "text-sm text-ui-text truncate", title: "{name}", "Location: {name}" }
+                                p { class: "truncate", title: "{name}", "In {name}" }
                             },
                             Some(DraftLocationDto::Suggested(best)) => rsx! {
-                                p { class: "text-sm text-ui-text truncate", title: "{best.name}", "Location: {best.name}" }
-                                p { class: "text-xs text-ui-text-muted truncate",
+                                p { class: "truncate", title: "{best.name}", "In {best.name}" }
+                                p { class: "truncate text-muted-foreground",
                                     {format!("Suggested · {}", best.reasons.join(" · "))}
                                 }
                             },
                             Some(DraftLocationDto::Unavailable) => rsx! {
-                                p { class: "text-sm text-ui-error", "Its location is no longer available. Open it to choose another." }
+                                p { class: "font-medium text-destructive", "Its location is gone. Open it to choose another." }
                             },
                             Some(DraftLocationDto::None) if !draft.state.is_unfinished() => rsx! {
-                                p { class: "text-sm text-ui-text-muted", "No location" }
+                                p { class: "text-muted-foreground", "No location" }
                             },
                             Some(DraftLocationDto::None) | None => rsx! {},
                         }
                     }
                     DraftTags { tags: draft.tags.clone(), known: known_tags, room_for_tags }
-                    p { class: "text-xs text-ui-text-muted truncate", "Added by {draft.added_by}" }
-                    p { class: "font-mono text-xs text-ui-text-muted truncate", "{draft.created}" }
+                    AddedBy { who: draft.added_by.clone(), created: draft.created.clone() }
                 }
             }
             div {
                 class: "flex h-10 shrink-0 items-center sm:w-32 sm:justify-end",
                 if let Some(approval) = one_tap {
-                    button {
-                        r#type: "button",
-                        class: "rounded-lg bg-ui-primary text-ui-bg px-4 py-2.5 text-sm font-medium hover:opacity-90 disabled:opacity-50",
-                        aria_label: format!("Approve {}", draft.name.as_deref().unwrap_or_default()),
-                        disabled: approving || bulk_busy,
+                    Button {
+                        variant: ButtonVariant::Outline,
+                        loading: approving,
+                        disabled: bulk_busy,
                         onclick: move |_| approve(approval),
-                        if approving { "Approving…" } else { "Approve" }
+                        "Approve"
+                        span { class: "sr-only", {draft.name.clone().unwrap_or_default()} }
                     }
                 } else if done.is_some() {
-                    p { role: "status", class: "text-sm text-ui-text-muted", "Approved" }
+                    span { role: "status", Badge { tone: Tone::Success, "Approved" } }
                 } else if handled {
-                    p { class: "text-sm text-ui-text-muted", "Already handled" }
+                    p { class: "text-muted-foreground", "Already handled" }
                 } else {
                     StateBadge {
                         state: draft.state,
@@ -632,16 +679,33 @@ fn DraftRow(
             }
         }
         match state {
-            SaveState::Failed(DraftError::AlreadyHandled(e)) => rsx! {
-                p { role: "alert", class: "mt-1 text-sm text-ui-error", "{e}" }
-            },
+            SaveState::Failed(DraftError::AlreadyHandled(e)) => rsx! { RowError { "{e}" } },
             SaveState::Failed(DraftError::Other(_)) => rsx! {
-                p { role: "alert", class: "mt-1 text-sm text-ui-error", "Some edits are not saved. Open the draft to try again." }
+                RowError { "Some edits are not saved. Open the draft to try again." }
             },
             _ => rsx! {},
         }
         if let Some(message) = error().or(bulk_error) {
-            p { role: "alert", class: "mt-1 text-sm text-ui-error", "{message}" }
+            RowError { "{message}" }
+        }
+    }
+}
+
+const PHOTO: &str = "size-20 shrink-0 rounded-control object-cover";
+
+#[component]
+fn RowError(children: Element) -> Element {
+    rsx! {
+        p { role: "alert", class: "px-4 pb-4 font-medium text-destructive", {children} }
+    }
+}
+
+#[component]
+fn AddedBy(who: String, created: String) -> Element {
+    rsx! {
+        p { class: "truncate text-xs text-muted-foreground",
+            "{who} · "
+            time { datetime: "{created}", {local_date(&created)} }
         }
     }
 }
@@ -690,67 +754,67 @@ fn GroupPhotoRow(
 
     rsx! {
         div {
-            class: "flex flex-col sm:flex-row sm:items-center gap-3 rounded-lg border border-ui-bg-dim bg-ui-bg-accent p-3",
+            class: "flex flex-col gap-3 p-4 sm:flex-row sm:items-center",
             div {
-                class: "flex flex-1 min-w-0 items-center gap-4",
+                class: "flex min-w-0 flex-1 items-center gap-4",
                 PhotoImage {
                     url: api_client::group_photo_url(&api_base(), tenant_id, id),
                     alt: "Group photo added by {photo.added_by}",
-                    class: "size-20 shrink-0 rounded-md object-cover",
+                    class: PHOTO,
                 }
                 div {
-                    class: "min-w-0 space-y-1",
-                    p { class: "text-sm font-medium text-ui-text truncate", "Group photo" }
-                    p { class: "text-sm text-ui-text-muted",
+                    class: "grid min-w-0 flex-1 grid-cols-1 gap-1",
+                    p { class: "truncate font-medium", "Group photo" }
+                    p { class: "text-muted-foreground",
                         if photo.state == DraftState::Failed {
-                            "The things in it could not be found."
+                            "The things in it could not be found"
                         } else {
-                            "Each thing in it will become a draft."
+                            "Each thing in it will become a draft"
                         }
                     }
-                    p { class: "text-xs text-ui-text-muted truncate", "Added by {photo.added_by}" }
-                    p { class: "font-mono text-xs text-ui-text-muted truncate", "{photo.created}" }
+                    AddedBy { who: photo.added_by.clone(), created: photo.created.clone() }
                 }
             }
             div {
-                class: "flex shrink-0 flex-wrap items-center gap-3 sm:justify-end",
-                if confirming() {
-                    ConfirmDiscard {
-                        busy: busy(),
-                        on_cancel: move |_| {
-                            confirming.set(false);
-                            error.set(None);
-                        },
-                        on_discard: discard,
+                class: "flex shrink-0 flex-wrap items-center gap-2 sm:justify-end",
+                StateBadge {
+                    state: photo.state,
+                    retrying: photo.retrying,
+                    model_problem: photo.model_problem,
+                }
+                if photo.state == DraftState::Failed {
+                    Button {
+                        variant: ButtonVariant::Outline,
+                        size: ButtonSize::Small,
+                        loading: busy() && !confirming(),
+                        onclick: retry,
+                        "Retry"
+                        span { class: "sr-only", "group photo" }
                     }
-                } else {
-                    StateBadge {
-                        state: photo.state,
-                        retrying: photo.retrying,
-                        model_problem: photo.model_problem,
-                    }
-                    if photo.state == DraftState::Failed {
-                        button {
-                            r#type: "button",
-                            class: "text-sm font-medium text-ui-primary hover:underline disabled:opacity-50",
-                            aria_label: "Retry group photo",
-                            disabled: busy(),
-                            onclick: retry,
-                            if busy() { "Retrying…" } else { "Retry" }
-                        }
-                    }
-                    button {
-                        r#type: "button",
-                        class: "text-sm font-medium text-ui-error hover:underline",
-                        aria_label: "Discard group photo",
-                        onclick: move |_| confirming.set(true),
-                        "Discard"
-                    }
+                }
+                Button {
+                    variant: ButtonVariant::Ghost,
+                    size: ButtonSize::Small,
+                    disabled: busy(),
+                    onclick: move |_| {
+                        error.set(None);
+                        confirming.set(true);
+                    },
+                    "Discard"
+                    span { class: "sr-only", "group photo" }
                 }
             }
         }
-        if let Some(message) = error() {
-            p { role: "alert", class: "mt-1 text-sm text-ui-error", "{message}" }
+        if let Some(message) = error().filter(|_| !confirming()) {
+            RowError { "{message}" }
+        }
+        DiscardDialog {
+            open: confirming,
+            title: "Discard this group photo?",
+            description: "This can't be undone.",
+            busy: busy(),
+            error: error(),
+            on_discard: discard,
         }
     }
 }
@@ -776,7 +840,7 @@ fn DraftTags(
             for name in tags {
                 li {
                     key: "{name}",
-                    class: "inline-flex max-w-full items-center gap-1 rounded-full border border-ui-bg-dim bg-ui-bg-dim/50 px-2 py-0.5 text-xs text-ui-text",
+                    class: "inline-flex h-6 max-w-full items-center gap-1 rounded-full border border-border bg-well px-2.5 text-xs font-medium",
                     span { class: "truncate", "{name}" }
                     if is_new(&name) {
                         NewBadge {}
@@ -789,20 +853,16 @@ fn DraftTags(
 
 #[component]
 fn StateBadge(state: DraftState, retrying: bool, model_problem: Option<ModelProblem>) -> Element {
-    const MUTED: &str = "border-ui-text-dim text-ui-text-muted";
     let (label, tone) = match state {
-        _ if model_problem.is_some() => ("Waiting", MUTED),
-        DraftState::Waiting if retrying => ("Will retry", MUTED),
-        DraftState::Waiting => ("Waiting", MUTED),
-        DraftState::Processing => ("Processing", "border-ui-secondary text-ui-secondary"),
-        DraftState::Ready => ("Ready", "border-ui-success text-ui-success"),
-        DraftState::Failed => ("Failed", "border-ui-error text-ui-error"),
+        _ if model_problem.is_some() => ("Waiting", Tone::Neutral),
+        DraftState::Waiting if retrying => ("Will retry", Tone::Neutral),
+        DraftState::Waiting => ("Waiting", Tone::Neutral),
+        DraftState::Processing => ("Processing", Tone::Info),
+        DraftState::Ready => ("Ready", Tone::Success),
+        DraftState::Failed => ("Failed", Tone::Destructive),
     };
     rsx! {
-        span {
-            class: "shrink-0 rounded-full border px-2 py-0.5 text-xs font-medium {tone}",
-            "{label}"
-        }
+        Badge { tone, "{label}" }
     }
 }
 

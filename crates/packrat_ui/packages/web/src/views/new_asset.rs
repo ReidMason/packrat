@@ -1,16 +1,23 @@
 use dioxus::prelude::*;
+use ui::{
+    button_class, Alert, Button, ButtonSize, ButtonVariant, Card, EmptyState, Field, Page,
+    PageHeader, PageWidth, SegmentedControl, Shape, Tone, CONTROL,
+};
 
 use super::add_photos::AddPhotos;
-use super::choice::Choice;
+use super::asset_detail::LINK;
 use super::location_picker::{LocationChoice, LocationPicker};
 use super::photo_picker::{PhotoPicker, PickedPhoto};
 use super::recent_store::{remember_recent, RecentBrief};
 use super::suggest_details::{stop_suggesting, Edited, SuggestDetails};
 use super::tag_picker::{unfinished_tag, TagPicker};
-use crate::api_client::{self, CreateAssetRequest};
+use crate::api_client::{self, AssetDto, CreateAssetRequest};
 use crate::permissions::AssetEditingRefused;
 use crate::photo::{shrink, Photo};
 use crate::Route;
+
+const PHOTOS: &str = "photos";
+const BY_HAND: &str = "hand";
 
 /// A photo that did not upload, though its asset was created.
 #[derive(Clone)]
@@ -39,8 +46,9 @@ pub fn NewAsset(tenant_id: i64) -> Element {
     let mut missed = use_signal(|| Option::<MissedPhoto>::None);
     let mut edited = use_signal(Edited::default);
     let suggesting = use_signal(|| None);
-    let mut flash = use_signal(|| Option::<String>::None);
-    let mut last_created = use_signal(|| Option::<(i64, i64)>::None);
+    let mut name_error = use_signal(|| Option::<String>::None);
+    let mut error = use_signal(|| Option::<String>::None);
+    let mut created = use_signal(|| Option::<AssetDto>::None);
     let mut busy = use_signal(|| false);
     let mut list_gen = use_signal(|| 0u32);
 
@@ -64,281 +72,231 @@ pub fn NewAsset(tenant_id: i64) -> Element {
         let Some(photo) = missed() else { return };
         busy.set(true);
         attach(photo.tenant_id, photo.asset_id, photo.photo).await;
-        if missed.peek().is_none() {
-            flash.set(Some("Photo added.".into()));
-        }
         busy.set(false);
+    };
+
+    let create = move |_| {
+        let wanted = name().trim().to_string();
+        if wanted.is_empty() {
+            name_error.set(Some("Give it a name.".into()));
+            return;
+        }
+        if let Some(message) = unfinished_tag(&tag_text()) {
+            error.set(Some(message));
+            return;
+        }
+        let body = CreateAssetRequest {
+            name: wanted,
+            description: description(),
+            parent_id: location().id(),
+            is_container: is_container(),
+            tags: tags(),
+        };
+        stop_suggesting(suggesting);
+        busy.set(true);
+        error.set(None);
+        created.set(None);
+        missed.set(None);
+        spawn(async move {
+            // Read first, so an unreadable file can be swapped before saving.
+            let photo = match picked() {
+                Some(picked) => match shrink(&picked.file).await {
+                    Ok(photo) => Some(photo),
+                    Err(e) => {
+                        error.set(Some(e));
+                        busy.set(false);
+                        return;
+                    }
+                },
+                None => None,
+            };
+            let token = auth_token();
+            match api_client::create_asset(&api_base(), tenant_id, &body, token.as_deref()).await {
+                Ok(asset) => {
+                    remember_recent(recent, asset.tenant_id, asset.id, asset.name.clone());
+                    if let Some(photo) = photo {
+                        attach(asset.tenant_id, asset.id, photo).await;
+                    }
+                    picked.set(None);
+                    created.set(Some(asset));
+                    name.write().clear();
+                    description.write().clear();
+                    location.set(LocationChoice::default());
+                    is_container.set(false);
+                    tags.write().clear();
+                    edited.set(Edited::default());
+                    *list_gen.write() += 1;
+                }
+                Err(e) => error.set(Some(e)),
+            }
+            busy.set(false);
+        });
     };
 
     if refused() {
         return rsx! {
-            div {
-                class: "max-w-lg mx-auto px-4 py-8 space-y-4",
-                h1 { class: "text-2xl font-semibold text-ui-text tracking-tight", "New asset" }
-                p { class: "text-sm text-ui-text-muted",
-                    "You can view this workspace, but you don't have permission to add assets to it."
-                }
-                Link {
-                    class: "inline-block text-sm font-medium text-ui-primary hover:underline",
-                    to: Route::Home {},
-                    "Back to dashboard"
+            Page {
+                width: PageWidth::Narrow,
+                PageHeader { title: "New asset" }
+                EmptyState {
+                    shape: Shape::Box,
+                    title: "You can only view this workspace",
+                    description: "Ask its owner if you need to add assets.",
+                    action: rsx! {
+                        Link {
+                            class: button_class(ButtonVariant::Primary, ButtonSize::Medium),
+                            to: Route::Home {},
+                            "Go to dashboard"
+                        }
+                    },
                 }
             }
         };
     }
 
     rsx! {
-        div {
-            class: "max-w-lg mx-auto px-4 py-8 space-y-8",
-
-            div {
-                class: "space-y-1",
-                h1 { class: "text-2xl font-semibold text-ui-text tracking-tight", "New asset" }
+        Page {
+            width: PageWidth::Narrow,
+            PageHeader { title: "New asset" }
+            SegmentedControl {
+                name: "how",
+                label: "How to add it",
+                options: vec![(PHOTOS.into(), "From photos".into()), (BY_HAND.into(), "By hand".into())],
+                value: if by_hand() { BY_HAND } else { PHOTOS },
+                onchange: move |how| by_hand.set(how == BY_HAND),
             }
-
-            fieldset {
-                legend { class: "mb-2 text-sm text-ui-text-muted", "How do you want to add it?" }
-                div {
-                    class: "grid gap-3 sm:grid-cols-2",
-                    Choice {
-                        group: "how",
-                        label: "From photos",
-                        hint: "Review them in the inbox before they become assets.",
-                        checked: !by_hand(),
-                        on_pick: move |_| by_hand.set(false),
-                    }
-                    Choice {
-                        group: "how",
-                        label: "Enter by hand",
-                        hint: "Type the details of one asset yourself.",
-                        checked: by_hand(),
-                        on_pick: move |_| by_hand.set(true),
-                    }
-                }
-            }
-
             // Hidden rather than removed, so switching keeps the selected photos and typed details.
             div {
-                class: if by_hand() { "hidden" } else { "rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-6" },
-                AddPhotos { tenant_id }
+                class: if by_hand() { "hidden" },
+                Card { AddPhotos { tenant_id } }
             }
             div {
-                class: if by_hand() { "rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-6 space-y-5" } else { "hidden" },
-
-                p { class: "text-sm text-ui-text-muted",
-                    "Only the name is required. Pick the container it is stored in, or leave it at the top level."
-                }
-
-                div {
-                    class: "flex flex-col gap-2 text-sm text-ui-text-muted",
-                    span { "Photo (optional)" }
-                    PhotoPicker { label: "Choose photo", picked, disabled: busy() }
-                    if picked.read().is_some() {
-                        button {
-                            r#type: "button",
-                            class: "self-start text-sm font-medium text-ui-text-muted hover:text-ui-error disabled:opacity-50",
-                            disabled: busy(),
-                            onclick: move |_| picked.set(None),
-                            "Remove photo"
+                class: if !by_hand() { "hidden" },
+                Card {
+                    Field {
+                        label: "Name",
+                        error: name_error(),
+                        input {
+                            class: CONTROL,
+                            placeholder: "e.g. Canon R5",
+                            aria_invalid: name_error.read().is_some(),
+                            value: "{name}",
+                            oninput: move |e| {
+                                name.set(e.value());
+                                name_error.set(None);
+                                edited.write().name = true;
+                            },
                         }
                     }
-                }
-
-                label {
-                    class: "flex flex-col gap-2 text-sm text-ui-text-muted",
-                    span { "Name" }
-                    input {
-                        class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-ui-text placeholder:text-ui-text-dim focus:outline-none focus:ring-2 focus:ring-ui-secondary",
-                        placeholder: "e.g. Canon R5",
-                        value: "{name}",
-                        oninput: move |e| {
-                            name.set(e.value());
-                            edited.write().name = true;
-                        },
+                    Field {
+                        label: "Description (optional)",
+                        error: None,
+                        textarea {
+                            class: CONTROL,
+                            rows: 3,
+                            placeholder: "e.g. Bought second-hand, spare battery in the case",
+                            value: "{description}",
+                            oninput: move |e| {
+                                description.set(e.value());
+                                edited.write().description = true;
+                            },
+                        }
                     }
-                }
-
-                label {
-                    class: "flex flex-col gap-2 text-sm text-ui-text-muted",
-                    span { "Description (optional)" }
-                    textarea {
-                        class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-ui-text placeholder:text-ui-text-dim focus:outline-none focus:ring-2 focus:ring-ui-secondary",
-                        rows: 3,
-                        placeholder: "e.g. Bought second-hand, spare battery in the case",
-                        value: "{description}",
-                        oninput: move |e| {
-                            description.set(e.value());
-                            edited.write().description = true;
-                        },
-                    }
-                }
-
-                SuggestDetails {
-                    tenant_id,
-                    edited,
-                    name,
-                    description,
-                    tags,
-                    tag_text,
-                    is_container,
-                    task: suggesting,
-                    disabled: busy(),
-                }
-
-                div {
-                    class: "flex flex-col gap-2 text-sm text-ui-text-muted",
-                    span { "Tags (optional)" }
-                    TagPicker {
+                    SuggestDetails {
                         tenant_id,
-                        tags: tags(),
-                        text: tag_text,
-                        on_change: move |changed| {
-                            tags.set(changed);
-                            edited.write().tags = true;
-                        },
+                        edited,
+                        name,
+                        description,
+                        tags,
+                        tag_text,
+                        is_container,
+                        task: suggesting,
                         disabled: busy(),
                     }
-                }
-
-                LocationPicker {
-                    tenant_id,
-                    name,
-                    description,
-                    tags,
-                    choice: location,
-                    on_change: move |choice| location.set(choice),
-                    refresh: list_gen,
-                    disabled: busy,
-                }
-
-                label {
-                    class: "flex items-start gap-3 text-sm text-ui-text",
-                    input {
-                        r#type: "checkbox",
-                        class: "mt-1 accent-ui-primary",
-                        checked: is_container(),
-                        onchange: move |e| {
-                            is_container.set(e.checked());
-                            edited.write().is_container = true;
-                        },
-                    }
-                    span {
-                        class: "flex flex-col",
-                        "This is a container"
-                        span { class: "text-xs text-ui-text-muted", "Other assets can be stored in it." }
-                    }
-                }
-
-                div {
-                    class: "flex flex-wrap gap-3",
-                    button {
-                        class: "rounded-lg bg-ui-primary text-ui-bg px-4 py-2.5 text-sm font-medium hover:opacity-90 disabled:opacity-50",
-                        disabled: busy(),
-                        onclick: move |_| {
-                            let base = api_base();
-                            let n = name().trim().to_string();
-                            if n.is_empty() {
-                                flash.set(Some("Name is required.".into()));
-                                return;
-                            }
-                            if let Some(message) = unfinished_tag(&tag_text()) {
-                                flash.set(Some(message));
-                                return;
-                            }
-                            let body = CreateAssetRequest {
-                                name: n,
-                                description: description(),
-                                parent_id: location().id(),
-                                is_container: is_container(),
-                                tags: tags(),
-                            };
-                            let recent_sig = recent;
-                            let token = auth_token();
-                            let tid = tenant_id;
-                            stop_suggesting(suggesting);
-                            busy.set(true);
-                            flash.set(None);
-                            last_created.set(None);
-                            missed.set(None);
-                            spawn(async move {
-                                // Read first, so an unreadable file can be swapped before saving.
-                                let photo = match picked() {
-                                    Some(picked) => match shrink(&picked.file).await {
-                                        Ok(photo) => Some(photo),
-                                        Err(err) => {
-                                            flash.set(Some(format!("Error: {err}")));
-                                            busy.set(false);
-                                            return;
-                                        }
-                                    },
-                                    None => None,
-                                };
-                                match api_client::create_asset(
-                                        &base,
-                                        tid,
-                                        &body,
-                                        token.as_deref(),
-                                    )
-                                    .await
-                                {
-                                    Ok(asset) => {
-                                        remember_recent(
-                                            recent_sig,
-                                            asset.tenant_id,
-                                            asset.id,
-                                            asset.name.clone(),
-                                        );
-                                        if let Some(photo) = photo {
-                                            attach(asset.tenant_id, asset.id, photo).await;
-                                        }
-                                        picked.set(None);
-                                        last_created.set(Some((asset.tenant_id, asset.id)));
-                                        flash.set(Some(format!("Created “{}”.", asset.name)));
-                                        name.write().clear();
-                                        description.write().clear();
-                                        location.set(LocationChoice::default());
-                                        is_container.set(false);
-                                        tags.write().clear();
-                                        edited.set(Edited::default());
-                                        *list_gen.write() += 1;
-                                    }
-                                    Err(err) => flash.set(Some(format!("Error: {err}"))),
-                                }
-                                busy.set(false);
-                            });
-                        },
-                        if busy() { "Saving…" } else { "Create asset" }
-                    }
-                    Link {
-                        class: "rounded-lg border border-ui-bg-dim px-4 py-2.5 text-sm font-medium text-ui-text hover:bg-ui-bg-dim",
-                        to: Route::Home {},
-                        "Back to dashboard"
-                    }
-                }
-
-                if let Some(msg) = flash() {
-                    p { class: "text-sm text-ui-info", "{msg}" }
-                }
-                if let Some(missed) = missed() {
                     div {
-                        role: "alert",
-                        class: "space-y-2 text-sm",
-                        p { class: "text-ui-error", "Its photo was not added. {missed.message}" }
-                        button {
-                            r#type: "button",
-                            class: "font-medium text-ui-primary hover:underline disabled:opacity-50",
-                            disabled: busy(),
-                            onclick: try_again,
-                            "Try the photo again"
+                        class: "grid gap-1.5",
+                        span { class: "font-medium", "Photo (optional)" }
+                        PhotoPicker { label: "Choose photo", picked, disabled: busy() }
+                        if picked.read().is_some() {
+                            div {
+                                Button {
+                                    variant: ButtonVariant::Ghost,
+                                    size: ButtonSize::Small,
+                                    disabled: busy(),
+                                    onclick: move |_| picked.set(None),
+                                    "Remove photo"
+                                }
+                            }
                         }
                     }
-                }
-                if let Some((ltid, lid)) = last_created() {
-                    p { class: "pt-2",
-                        Link {
-                            class: "text-sm font-medium text-ui-primary hover:underline",
-                            to: Route::AssetDetail { tenant_id: ltid, id: lid },
-                            "Open asset →"
+                    div {
+                        class: "grid gap-1.5",
+                        span { class: "font-medium", "Tags (optional)" }
+                        TagPicker {
+                            tenant_id,
+                            tags: tags(),
+                            text: tag_text,
+                            on_change: move |changed| {
+                                tags.set(changed);
+                                edited.write().tags = true;
+                            },
+                            disabled: busy(),
+                        }
+                    }
+                    LocationPicker {
+                        tenant_id,
+                        name,
+                        description,
+                        tags,
+                        choice: location,
+                        on_change: move |choice| location.set(choice),
+                        refresh: list_gen,
+                        disabled: busy,
+                    }
+                    label {
+                        class: "flex min-h-10 items-center gap-3 font-medium",
+                        input {
+                            r#type: "checkbox",
+                            class: "size-5 rounded-sm accent-primary focus-ring",
+                            checked: is_container(),
+                            onchange: move |e| {
+                                is_container.set(e.checked());
+                                edited.write().is_container = true;
+                            },
+                        }
+                        "Can hold other assets"
+                    }
+                    if let Some(e) = error() {
+                        Alert { title: "Not saved yet", "{e}" }
+                    }
+                    div {
+                        Button { loading: busy(), onclick: create, "Create asset" }
+                    }
+                    if let Some(asset) = created() {
+                        Alert {
+                            tone: Tone::Success,
+                            title: "Created “{asset.name}”",
+                            Link {
+                                class: "{LINK} justify-self-start",
+                                to: Route::AssetDetail { tenant_id: asset.tenant_id, id: asset.id },
+                                "Open asset"
+                            }
+                        }
+                    }
+                    if let Some(missed) = missed() {
+                        Alert {
+                            title: "Its photo was not added",
+                            "{missed.message}"
+                            div {
+                                class: "pt-2",
+                                Button {
+                                    variant: ButtonVariant::Outline,
+                                    size: ButtonSize::Small,
+                                    loading: busy(),
+                                    onclick: try_again,
+                                    "Try the photo again"
+                                }
+                            }
                         }
                     }
                 }

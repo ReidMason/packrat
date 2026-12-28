@@ -198,20 +198,6 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-info: var(--info);
-
-  /* Old names, mapped to the new theme until every page is moved over. */
-  --color-ui-bg: var(--background);
-  --color-ui-bg-dim: var(--well);
-  --color-ui-bg-accent: var(--card);
-  --color-ui-text: var(--foreground);
-  --color-ui-text-muted: var(--muted-foreground);
-  --color-ui-text-dim: var(--muted-foreground);
-  --color-ui-primary: var(--primary);
-  --color-ui-secondary: var(--primary);
-  --color-ui-error: var(--destructive);
-  --color-ui-success: color-mix(in oklab, var(--success) 60%, var(--foreground));
-  --color-ui-warning: color-mix(in oklab, var(--warning) 35%, var(--foreground));
-  --color-ui-info: color-mix(in oklab, var(--info) 60%, var(--foreground));
 }
 
 @layer base {
