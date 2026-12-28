@@ -6,6 +6,19 @@ db_url := "postgres://packrat:packrat@localhost:5432/packrat?sslmode=disable"
 default:
     @just --list
 
+# Formatting, lints and the web app build. CI runs this same command.
+[group('tests')]
+check: _check-core _check-ui
+
+_check-core:
+    cargo fmt --all --check
+    SQLX_OFFLINE=true cargo clippy --workspace --all-targets --locked -- -D warnings
+
+_check-ui: ui::tailwind-build
+    cargo fmt --manifest-path crates/packrat_ui/Cargo.toml --all --check
+    cargo clippy --manifest-path crates/packrat_ui/Cargo.toml -p web -p ui -p api --target wasm32-unknown-unknown --locked -- -D warnings
+    cargo build --manifest-path crates/packrat_ui/Cargo.toml -p web --target wasm32-unknown-unknown --locked
+
 # Run tests from the packrat CORE workspace
 [group('tests')]
 test-core *args:

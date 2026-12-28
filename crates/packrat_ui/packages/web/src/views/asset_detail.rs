@@ -211,8 +211,7 @@ fn AssetTagsSection(
                                 let filtered: Vec<TagDto> = list
                                     .iter()
                                     .filter(|s| !applied_ids.contains(&s.id))
-                                    .cloned()
-                                    .take(TAG_SUGGESTION_ROWS)
+                                    .take(TAG_SUGGESTION_ROWS).cloned()
                                     .collect();
                                 let all_matched_applied =
                                     !list.is_empty() && filtered.is_empty();
