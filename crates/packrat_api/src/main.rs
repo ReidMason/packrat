@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use packrat_api::{AppState, build_app};
 use packrat_infrastructure::{
@@ -8,6 +9,9 @@ use packrat_infrastructure::{
     PostgresUserQuery, PostgresUserSessionCommand, PostgresUserSessionQuery, connect_pool,
     run_migrations,
 };
+
+/// Must stay below Docker's default 10-second stop timeout.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(8);
 
 fn static_ui_dir() -> Option<PathBuf> {
     std::env::var("PACKRAT_STATIC_UI").ok().and_then(|s| {
@@ -22,6 +26,29 @@ fn static_ui_dir() -> Option<PathBuf> {
             None
         }
     })
+}
+
+async fn shutdown_signal() {
+    let interrupt = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("failed to listen for SIGINT");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("failed to listen for SIGTERM")
+            .recv()
+            .await;
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = interrupt => {}
+        () = terminate => {}
+    }
 }
 
 #[tokio::main]
@@ -62,14 +89,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let listener = tokio::net::TcpListener::bind(&listen).await?;
     tracing::info!("listening on http://{}", listen);
 
-    let shutdown = async {
-        let _ = tokio::signal::ctrl_c().await;
+    let (draining_tx, draining_rx) = tokio::sync::oneshot::channel();
+    let shutdown = async move {
+        shutdown_signal().await;
         tracing::info!("shutdown signal received, finishing in-flight requests");
+        let _ = draining_tx.send(());
+    };
+    let drain_deadline = async move {
+        if draining_rx.await.is_err() {
+            std::future::pending::<()>().await;
+        }
+        tokio::time::sleep(DRAIN_TIMEOUT).await;
     };
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown)
-        .await?;
+    tokio::select! {
+        result = axum::serve(listener, app).with_graceful_shutdown(shutdown) => result?,
+        () = drain_deadline => {
+            tracing::warn!("drain timeout reached, dropping remaining requests");
+        }
+    }
 
     Ok(())
 }
