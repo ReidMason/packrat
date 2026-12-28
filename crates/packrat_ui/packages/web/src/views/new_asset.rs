@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use super::location_picker::LocationPicker;
+use super::location_picker::{LocationChoice, LocationPicker};
 use super::recent_store::{remember_recent, RecentBrief};
 use super::tag_picker::{unfinished_tag, TagPicker};
 use crate::api_client::{self, CreateAssetRequest};
@@ -14,7 +14,7 @@ pub fn NewAsset(tenant_id: i64) -> Element {
 
     let mut name = use_signal(String::new);
     let mut description = use_signal(String::new);
-    let mut location = use_signal(|| Option::<i64>::None);
+    let mut location = use_signal(LocationChoice::default);
     let mut is_container = use_signal(|| false);
     let mut tags = use_signal(Vec::<String>::new);
     let tag_text = use_signal(String::new);
@@ -78,10 +78,10 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                     name,
                     description,
                     tags,
-                    selected: location(),
-                    on_change: move |picked| location.set(picked),
+                    choice: location,
+                    on_change: move |choice| location.set(choice),
                     refresh: list_gen,
-                    disabled: busy(),
+                    disabled: busy,
                 }
 
                 label {
@@ -118,7 +118,7 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                             let body = CreateAssetRequest {
                                 name: n,
                                 description: description(),
-                                parent_id: location(),
+                                parent_id: location().id(),
                                 is_container: is_container(),
                                 tags: tags(),
                             };
@@ -148,7 +148,7 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                                         flash.set(Some(format!("Created “{}”.", asset.name)));
                                         name.write().clear();
                                         description.write().clear();
-                                        location.set(None);
+                                        location.set(LocationChoice::default());
                                         is_container.set(false);
                                         tags.write().clear();
                                         *list_gen.write() += 1;

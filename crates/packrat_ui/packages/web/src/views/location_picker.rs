@@ -5,9 +5,41 @@ use crate::api_client::{self, SuggestLocationsRequest};
 #[cfg(target_arch = "wasm32")]
 const TYPING_PAUSE_MS: u32 = 250;
 
+/// The location to save with, and whether a person chose it. `None` inside is no location.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LocationChoice {
+    /// Follows the best suggestion.
+    Suggested(Option<i64>),
+    /// Chosen by a person, so suggestions never replace it.
+    Picked(Option<i64>),
+}
+
+impl Default for LocationChoice {
+    fn default() -> Self {
+        Self::Suggested(None)
+    }
+}
+
+impl LocationChoice {
+    pub fn id(self) -> Option<i64> {
+        match self {
+            Self::Suggested(id) | Self::Picked(id) => id,
+        }
+    }
+
+    fn follow(self, best: Option<i64>) -> Self {
+        match self {
+            Self::Suggested(_) => Self::Suggested(best),
+            Self::Picked(_) => self,
+        }
+    }
+}
+
 /// Picks a location, offering the best matches for the details so far above the full list of
-/// containers. Saves nothing and never picks by itself: `on_change` gets what the person chose.
-/// Give `asset_id` for an existing asset, and change `refresh` when the workspace's assets change.
+/// containers. Saves nothing: `on_change` gets each new choice, including the best suggestion
+/// while nobody has picked. Turn `preselect` off to only change when a person picks. Nothing is
+/// preselected while `disabled`. Give `asset_id` for an existing asset, and change `refresh` when
+/// the workspace's assets change.
 #[component]
 pub fn LocationPicker(
     tenant_id: ReadSignal<i64>,
@@ -15,10 +47,11 @@ pub fn LocationPicker(
     name: ReadSignal<String>,
     description: ReadSignal<String>,
     tags: ReadSignal<Vec<String>>,
-    selected: Option<i64>,
-    on_change: EventHandler<Option<i64>>,
+    choice: ReadSignal<LocationChoice>,
+    on_change: EventHandler<LocationChoice>,
+    #[props(default = true)] preselect: bool,
     #[props(default)] refresh: ReadSignal<u32>,
-    #[props(default)] disabled: bool,
+    #[props(default)] disabled: ReadSignal<bool>,
 ) -> Element {
     let api_base = use_context::<Signal<String>>();
     let auth_token = use_context::<Signal<Option<String>>>();
@@ -45,31 +78,62 @@ pub fn LocationPicker(
         let token = auth_token();
         let tenant_id = tenant_id();
         if details.is_blank() {
-            return Ok(None);
+            return None;
         }
         pause().await;
-        api_client::suggest_locations(&base, tenant_id, &details, token.as_deref())
-            .await
-            .map(Some)
+        let ranked =
+            api_client::suggest_locations(&base, tenant_id, &details, token.as_deref()).await;
+        Some((details, ranked))
     });
 
-    let has_containers = matches!(containers(), Some(Ok(list)) if !list.is_empty());
+    let has_containers =
+        use_memo(move || matches!(&*containers.read(), Some(Ok(list)) if !list.is_empty()));
+
+    use_effect(use_reactive!(|preselect| {
+        if !preselect || disabled() {
+            return;
+        }
+        let details = details();
+        let best = match suggestions() {
+            _ if details.is_blank() || !has_containers() => None,
+            Some(Some((ranked_for, ranked))) if ranked_for == details => {
+                ranked.ok().and_then(|list| list.first().map(|s| s.id))
+            }
+            _ => return,
+        };
+        let followed = choice().follow(best);
+        if followed != choice() {
+            on_change.call(followed);
+        }
+    }));
+
+    let selected = choice().id();
+    let is_suggested = |id| choice() == LocationChoice::Suggested(Some(id));
+    let ranked = suggestions().flatten().map(|(_, ranked)| ranked);
+    let unlisted: Vec<_> = match (&ranked, containers()) {
+        (Some(Ok(ranked)), Some(Ok(list))) => ranked
+            .iter()
+            .filter(|s| !list.iter().any(|row| row.id == s.id))
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    };
 
     rsx! {
         div {
             class: "flex flex-col gap-2 text-sm text-ui-text-muted",
             span { "Location" }
 
-            if has_containers {
+            if has_containers() {
                 div {
                     class: "flex flex-col gap-2",
                     aria_live: "polite",
-                    match suggestions() {
-                        Some(Ok(Some(list))) if list.is_empty() => rsx! {
+                    match ranked {
+                        Some(Ok(list)) if list.is_empty() => rsx! {
                             p { class: "text-xs", "No good match. Choose a container, or leave it blank." }
                         },
-                        Some(Ok(Some(list))) => rsx! {
-                            p { class: "text-xs", "Suggested" }
+                        Some(Ok(list)) => rsx! {
+                            p { class: "text-xs", "Best matches" }
                             ul {
                                 class: "flex flex-col gap-2",
                                 for suggestion in list {
@@ -79,9 +143,18 @@ pub fn LocationPicker(
                                             r#type: "button",
                                             class: "w-full rounded-lg border border-ui-bg-dim bg-ui-bg-dim/50 px-3 py-2 text-left hover:border-ui-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-ui-secondary aria-pressed:border-ui-primary disabled:opacity-50",
                                             aria_pressed: selected == Some(suggestion.id),
-                                            disabled,
-                                            onclick: move |_| on_change.call(Some(suggestion.id)),
-                                            span { class: "block break-words font-medium text-ui-text", "{suggestion.name}" }
+                                            disabled: disabled(),
+                                            onclick: move |_| on_change.call(LocationChoice::Picked(Some(suggestion.id))),
+                                            span {
+                                                class: "flex items-center gap-2 font-medium text-ui-text",
+                                                span { class: "min-w-0 break-words", "{suggestion.name}" }
+                                                if is_suggested(suggestion.id) {
+                                                    span {
+                                                        class: "shrink-0 rounded-full bg-ui-primary px-2 py-0.5 text-xs font-medium text-ui-bg",
+                                                        "Suggested"
+                                                    }
+                                                }
+                                            }
                                             span { class: "block break-words text-xs", {suggestion.reasons.join(" · ")} }
                                         }
                                     }
@@ -107,10 +180,18 @@ pub fn LocationPicker(
                     select {
                         aria_label: "Location",
                         class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-ui-text focus:outline-none focus:ring-2 focus:ring-ui-secondary",
-                        disabled,
-                        onchange: move |e| on_change.call(e.value().parse().ok()),
+                        disabled: disabled(),
+                        onchange: move |e| on_change.call(LocationChoice::Picked(e.value().parse().ok())),
                         option { value: "", selected: selected.is_none(), "— None (top level) —" }
                         for row in list.iter() {
+                            option {
+                                key: "{row.id}",
+                                value: "{row.id}",
+                                selected: selected == Some(row.id),
+                                "{row.name}"
+                            }
+                        }
+                        for row in unlisted {
                             option {
                                 key: "{row.id}",
                                 value: "{row.id}",
@@ -133,4 +214,25 @@ pub fn LocationPicker(
 async fn pause() {
     #[cfg(target_arch = "wasm32")]
     gloo_timers::future::TimeoutFuture::new(TYPING_PAUSE_MS).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LocationChoice::{self, Picked, Suggested};
+
+    #[test]
+    fn a_suggested_location_follows_the_best_match() {
+        assert_eq!(
+            LocationChoice::default().follow(Some(1)),
+            Suggested(Some(1))
+        );
+        assert_eq!(Suggested(Some(1)).follow(Some(2)), Suggested(Some(2)));
+        assert_eq!(Suggested(Some(1)).follow(None), Suggested(None));
+    }
+
+    #[test]
+    fn a_picked_location_stays_picked() {
+        assert_eq!(Picked(Some(1)).follow(Some(2)), Picked(Some(1)));
+        assert_eq!(Picked(None).follow(Some(2)), Picked(None));
+    }
 }
