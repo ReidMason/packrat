@@ -1,19 +1,20 @@
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
-use axum::extract::{Extension, Path, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use packrat_application::{
     DraftCommandError, add_draft, discard_draft, get_draft, get_draft_photo, list_drafts,
 };
 use packrat_domain::PermissionSlug;
+use packrat_domain::asset::AssetId;
 use packrat_domain::draft::DraftId;
 use packrat_domain::photo::{Photo, PhotoError};
 use packrat_domain::tenant::TenantId;
 
 use crate::authorization::ensure_tenant_permission;
-use crate::dto::{DraftDto, SuccessBody};
+use crate::dto::{AddDraftQuery, DraftDto, SuccessBody};
 use crate::error::{ApiError, api_error, internal_error};
 use crate::middleware::AuthSession;
 use crate::state::AppState;
@@ -34,10 +35,13 @@ fn body_error(err: BytesRejection) -> ApiError {
 }
 
 fn command_error(err: DraftCommandError) -> ApiError {
-    match err {
-        DraftCommandError::NotFound => api_error(StatusCode::NOT_FOUND, err.to_string()),
-        DraftCommandError::Persist(_) => internal_error(err),
-    }
+    let status = match err {
+        DraftCommandError::NotFound => StatusCode::NOT_FOUND,
+        DraftCommandError::LocationNotFound => StatusCode::BAD_REQUEST,
+        DraftCommandError::LocationNotAContainer => StatusCode::CONFLICT,
+        DraftCommandError::Persist(_) => return internal_error(err),
+    };
+    api_error(status, err.to_string())
 }
 
 fn draft_not_found() -> ApiError {
@@ -70,6 +74,7 @@ pub async fn add_draft_handler(
     State(state): State<AppState>,
     Extension(session): Extension<AuthSession>,
     Path(tenant_id): Path<i64>,
+    Query(query): Query<AddDraftQuery>,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<(StatusCode, Json<SuccessBody<DraftDto>>), ApiError> {
     ensure_can_edit(&state, &session, tenant_id).await?;
@@ -79,6 +84,7 @@ pub async fn add_draft_handler(
         TenantId::from(tenant_id),
         session.user_id,
         photo,
+        query.location_id.map(AssetId::from),
     )
     .await
     .map_err(command_error)?;

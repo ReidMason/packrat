@@ -1,6 +1,6 @@
 pub mod models;
 
-pub use models::DraftId;
+pub use models::{DraftDetails, DraftField, DraftId};
 
 use crate::aggregates::asset::AssetTimestamp;
 use crate::aggregates::photo::PhotoId;
@@ -14,4 +14,5 @@ pub struct Draft {
     pub photo_id: PhotoId,
     pub added_by: UserId,
     pub created: AssetTimestamp,
+    pub details: DraftDetails,
 }

@@ -1,0 +1,68 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH added AS (\n                   INSERT INTO drafts (tenant_id, photo_id, added_by, location_id, edited_fields)\n                   VALUES ($1, $2, $3, $4, $5)\n                   RETURNING id, tenant_id, photo_id, added_by, created, location_id, edited_fields\n               )\n               SELECT a.id, a.tenant_id, a.photo_id, a.added_by,\n                      a.created AS \"created: Timestamp\", a.location_id, a.edited_fields,\n                      u.email AS author\n               FROM added a\n               INNER JOIN users u ON u.id = a.added_by",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "tenant_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "photo_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "added_by",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "created: Timestamp",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 5,
+        "name": "location_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 6,
+        "name": "edited_fields",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 7,
+        "name": "author",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "e009c2b1177ef9d331ead7011303a9c8f5277db1e38639665cdedc112df43e02"
+}

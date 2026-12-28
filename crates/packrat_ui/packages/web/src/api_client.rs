@@ -1,6 +1,6 @@
 //! HTTP client for the Packrat Axum API (`/api/*`).
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
-use reqwest::RequestBuilder;
+use reqwest::{RequestBuilder, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use crate::photo::Photo;
@@ -68,6 +68,8 @@ pub struct DraftDto {
     pub tenant_id: i64,
     pub added_by: String,
     pub created: String,
+    #[serde(default)]
+    pub location_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -572,6 +574,27 @@ pub async fn list_drafts(
     Ok(body.data)
 }
 
+/// How many drafts are in the inbox, or `None` for someone who can't edit assets.
+pub async fn inbox_size(
+    base: &str,
+    tenant_id: i64,
+    token: Option<&str>,
+) -> Result<Option<usize>, String> {
+    let req = reqwest::Client::new().get(tenant_drafts_url(base, tenant_id));
+    let resp = with_bearer(req, token)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if resp.status() == StatusCode::FORBIDDEN {
+        return Ok(None);
+    }
+    if !resp.status().is_success() {
+        return Err(map_api_error(resp).await);
+    }
+    let body: SuccessBody<Vec<DraftDto>> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(Some(body.data.len()))
+}
+
 pub async fn get_draft(
     base: &str,
     tenant_id: i64,
@@ -589,10 +612,15 @@ pub async fn add_draft(
     base: &str,
     tenant_id: i64,
     photo: Photo,
+    location_id: Option<i64>,
     token: Option<&str>,
 ) -> Result<DraftDto, String> {
+    let mut url = tenant_drafts_url(base, tenant_id);
+    if let Some(location) = location_id {
+        url.push_str(&format!("?location_id={location}"));
+    }
     let req = reqwest::Client::new()
-        .post(tenant_drafts_url(base, tenant_id))
+        .post(url)
         .header(CONTENT_TYPE, photo.media_type)
         .body(photo.bytes);
     let resp = send(req, token).await?;

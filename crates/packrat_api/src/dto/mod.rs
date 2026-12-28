@@ -8,7 +8,7 @@ mod tenants;
 mod users;
 
 pub use assets::{AssetDto, CreateAssetDto, SearchAssetsDto, UpdateAssetDto};
-pub use drafts::DraftDto;
+pub use drafts::{AddDraftQuery, DraftDto};
 pub use envelope::{ErrorBody, SuccessBody};
 pub use health::HealthDto;
 pub use readiness::ReadyDto;

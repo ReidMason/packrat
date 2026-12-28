@@ -8,6 +8,7 @@ use views::{
 mod api_base;
 mod api_client;
 mod photo;
+mod uploads;
 mod views;
 
 #[derive(Debug, Clone, Routable, PartialEq)]
@@ -50,6 +51,7 @@ fn App() -> Element {
     use_context_provider(|| recent);
     use_context_provider(|| auth_token);
     use_context_provider(|| active_tenant);
+    use_context_provider(uploads::Uploads::new);
 
     rsx! {
         document::Title { "Packrat" }
@@ -67,17 +69,18 @@ fn AppShell() -> Element {
     let mut active_tenant = use_context::<Signal<Option<i64>>>();
     let nav = use_navigator();
 
-    // Following the route refreshes the count after every upload and discard.
+    let uploads = use_context::<uploads::Uploads>();
+    // Following the route refreshes the count after every discard.
     let route = use_route::<Route>();
     let inbox_size = use_resource(use_reactive!(|route| async move {
-        let _ = route;
+        let _ = (route, (uploads.batches_ended)());
         let token = auth_token()?;
-        let drafts = api_client::list_drafts(&api_base(), active_tenant()?, Some(&token)).await;
-        drafts.ok().map(|drafts| drafts.len())
+        Some(api_client::inbox_size(&api_base(), active_tenant()?, Some(&token)).await)
     }));
     let inbox_label = match inbox_size().flatten() {
-        Some(size) if size > 0 => format!("Inbox ({size})"),
-        _ => "Inbox".to_string(),
+        None | Some(Ok(None)) => None,
+        Some(Ok(Some(size))) if size > 0 => Some(format!("Inbox ({size})")),
+        Some(_) => Some("Inbox".to_string()),
     };
 
     let mut sign_out = move || {
@@ -142,10 +145,12 @@ fn AppShell() -> Element {
                                     to: Route::AssetBrowse { tenant_id: tid },
                                     "Browse"
                                 }
-                                Link {
-                                    class: "rounded-lg px-3 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-accent/60",
-                                    to: Route::Inbox { tenant_id: tid },
-                                    "{inbox_label}"
+                                if let Some(label) = inbox_label.as_ref() {
+                                    Link {
+                                        class: "rounded-lg px-3 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-accent/60",
+                                        to: Route::Inbox { tenant_id: tid },
+                                        "{label}"
+                                    }
                                 }
                                 Link {
                                     class: "rounded-lg px-3 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-accent/60",
@@ -196,10 +201,12 @@ fn AppShell() -> Element {
                                     to: Route::AssetBrowse { tenant_id: tid },
                                     "Browse"
                                 }
-                                Link {
-                                    class: "text-sm font-medium text-ui-text-muted",
-                                    to: Route::Inbox { tenant_id: tid },
-                                    "{inbox_label}"
+                                if let Some(label) = inbox_label.as_ref() {
+                                    Link {
+                                        class: "text-sm font-medium text-ui-text-muted",
+                                        to: Route::Inbox { tenant_id: tid },
+                                        "{label}"
+                                    }
                                 }
                                 Link {
                                     class: "text-sm font-medium text-ui-text-muted",
