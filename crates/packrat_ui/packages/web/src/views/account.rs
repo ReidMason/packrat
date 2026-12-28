@@ -4,10 +4,11 @@ use ui::{
     SegmentedControl, Skeleton,
 };
 
-use crate::theme::{self, Theme};
+use crate::theme::{self, Palette, Theme};
 use crate::{api_client, Route, SignOut};
 
 const THEME_CONTROL: &str = "theme";
+const PALETTE_CONTROL: &str = "palette";
 
 #[component]
 pub fn Account() -> Element {
@@ -34,6 +35,7 @@ pub fn Account() -> Element {
                         theme::change(chosen, THEME_CONTROL);
                     },
                 }
+                PalettePicker {}
             }
             div {
                 class: "flex flex-wrap items-center justify-between gap-2",
@@ -47,6 +49,56 @@ pub fn Account() -> Element {
                     to: Route::DebugPage {},
                     "Debug"
                 }
+            }
+        }
+    }
+}
+
+#[component]
+fn PalettePicker() -> Element {
+    let mut current = use_context::<Signal<Palette>>();
+
+    rsx! {
+        div {
+            role: "radiogroup",
+            aria_label: "Palette",
+            class: "grid grid-cols-2 gap-3 sm:grid-cols-3",
+            for palette in Palette::ALL {
+                label {
+                    key: "{palette.slug()}",
+                    class: "group grid cursor-pointer gap-2 text-center text-sm font-medium text-muted-foreground hover:text-foreground has-checked:text-foreground",
+                    input {
+                        r#type: "radio",
+                        class: "sr-only",
+                        name: PALETTE_CONTROL,
+                        value: palette.slug(),
+                        checked: palette == current(),
+                        onchange: move |_| {
+                            current.set(palette);
+                            theme::change_palette(palette, PALETTE_CONTROL);
+                        },
+                    }
+                    PalettePreview { palette }
+                    "{palette.label()}"
+                }
+            }
+        }
+    }
+}
+
+/// A tiny page in the palette's own colours.
+#[component]
+fn PalettePreview(palette: Palette) -> Element {
+    rsx! {
+        span {
+            aria_hidden: true,
+            "data-palette": palette.slug(),
+            class: "flex h-20 items-center rounded-well border border-input bg-background p-3 outline-offset-2 outline-primary group-has-checked:outline-2 group-has-focus-visible:outline-4 motion-safe:transition-transform motion-safe:duration-press motion-safe:group-active:scale-[0.97]",
+            span {
+                class: "flex h-full w-full items-center gap-2 rounded-control bg-card px-2.5",
+                span { class: "size-6 shrink-0 rounded-lg bg-tint" }
+                span { class: "h-1.5 min-w-0 flex-1 rounded-full bg-muted-foreground/40" }
+                span { class: "h-5 w-8 shrink-0 rounded-full bg-primary" }
             }
         }
     }

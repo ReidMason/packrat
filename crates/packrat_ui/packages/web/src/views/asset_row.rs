@@ -101,7 +101,7 @@ fn Thumbnail(asset: AssetDto) -> Element {
     };
     rsx! {
         span {
-            class: "relative flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-control bg-tint",
+            class: "relative flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-control bg-tint text-tint-foreground",
             onvisible: move |e| {
                 if !seen() && e.data().is_intersecting().unwrap_or(false) {
                     seen.set(true);

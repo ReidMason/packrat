@@ -97,7 +97,7 @@ pub fn Gallery() -> Element {
                             r#type: "button",
                             class: "{ROW_LINK} w-full text-left",
                             span {
-                                class: "flex size-11 shrink-0 items-center justify-center rounded-control bg-tint",
+                                class: "flex size-11 shrink-0 items-center justify-center rounded-control bg-tint text-tint-foreground",
                                 Icon { shape: Shape::Box }
                             }
                             span {

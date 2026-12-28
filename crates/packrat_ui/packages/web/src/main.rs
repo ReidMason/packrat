@@ -78,8 +78,10 @@ fn App() -> Element {
     let auth_token = use_signal(crate::api_base::initial_auth_token);
     let active_tenant = use_signal(crate::api_base::initial_tenant_id);
     let theme = use_signal(theme::stored);
-    use_hook(move || theme::apply(*theme.peek()));
+    let palette = use_signal(theme::stored_palette);
+    use_hook(move || theme::apply(*theme.peek(), *palette.peek()));
     use_context_provider(|| theme);
+    use_context_provider(|| palette);
     use_context_provider(|| api_base);
     use_context_provider(|| recent);
     use_context_provider(|| auth_token);

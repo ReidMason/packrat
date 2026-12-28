@@ -7,21 +7,15 @@
 
 :root {
   color-scheme: light dark;
+}
 
-  --theme-hue: 65;
-  --theme-chroma: 0.08;
-
-  --background: light-dark(oklch(0.955 calc(var(--theme-chroma) * 0.12) var(--theme-hue)), oklch(0.155 calc(var(--theme-chroma) * 0.1) var(--theme-hue)));
+/* Shared by every palette. Set on each [data-palette] too, so a preview can wear a palette the page doesn't. */
+:root,
+[data-palette] {
   --foreground: light-dark(oklch(0.2 calc(var(--theme-chroma) * 0.24) var(--theme-hue)), oklch(0.95 calc(var(--theme-chroma) * 0.08) var(--theme-hue)));
-  --card: light-dark(oklch(1 0 0), oklch(0.205 calc(var(--theme-chroma) * 0.14) var(--theme-hue)));
-  --popover: light-dark(oklch(1 0 0), oklch(0.28 calc(var(--theme-chroma) * 0.18) var(--theme-hue)));
-  --well: light-dark(oklch(0.93 calc(var(--theme-chroma) * 0.16) var(--theme-hue)), oklch(0.255 calc(var(--theme-chroma) * 0.18) var(--theme-hue)));
-  --field: light-dark(oklch(1 0 0), oklch(0.155 calc(var(--theme-chroma) * 0.1) var(--theme-hue)));
   --muted-foreground: light-dark(oklch(0.47 calc(var(--theme-chroma) * 0.28) var(--theme-hue)), oklch(0.73 calc(var(--theme-chroma) * 0.24) var(--theme-hue)));
-  --primary: light-dark(oklch(0.38 var(--theme-chroma) var(--theme-hue)), oklch(0.82 calc(var(--theme-chroma) * 0.95) var(--theme-hue)));
   --primary-foreground: light-dark(oklch(0.985 0 0), oklch(0.16 calc(var(--theme-chroma) * 0.3) var(--theme-hue)));
-  --accent: light-dark(oklch(0.92 calc(var(--theme-chroma) * 0.24) var(--theme-hue)), oklch(0.325 calc(var(--theme-chroma) * 0.28) var(--theme-hue)));
-  --tint: light-dark(oklch(0.86 calc(var(--theme-chroma) * 0.7) var(--theme-hue)), oklch(0.36 calc(var(--theme-chroma) * 0.6) var(--theme-hue)));
+  --tint-foreground: oklch(0.2 0.02 var(--theme-hue));
   --border: light-dark(oklch(0.9 calc(var(--theme-chroma) * 0.14) var(--theme-hue)), oklch(1 0 0 / 9%));
   --input: light-dark(oklch(0.6 calc(var(--theme-chroma) * 0.24) var(--theme-hue)), oklch(1 0 0 / 35%));
 
@@ -32,6 +26,75 @@
   --info: light-dark(oklch(0.5 0.111 230), oklch(0.72 0.102 230));
 
   --lift: 0 1px 1px light-dark(oklch(0.2 0.02 var(--theme-hue) / 5%), transparent), 0 10px 24px -18px light-dark(oklch(0.2 0.02 var(--theme-hue) / 22%), transparent);
+}
+
+:root,
+[data-palette="crate"] {
+  --theme-hue: 262;
+  --theme-chroma: 0.19;
+  --background: light-dark(oklch(0.955 0.008 262), oklch(0.16 0.014 262));
+  --card: light-dark(oklch(1 0 0), oklch(0.212 0.018 262));
+  --popover: light-dark(oklch(1 0 0), oklch(0.285 0.022 262));
+  --well: light-dark(oklch(0.93 0.012 262), oklch(0.262 0.022 262));
+  --field: light-dark(oklch(1 0 0), oklch(0.16 0.014 262));
+  --primary: light-dark(oklch(0.46 0.19 262), oklch(0.78 0.11 262));
+  --accent: light-dark(oklch(0.925 0.02 262), oklch(0.33 0.035 262));
+  --tint: light-dark(oklch(0.89 0.13 95), oklch(0.85 0.13 95));
+}
+
+[data-palette="pine"] {
+  --theme-hue: 160;
+  --theme-chroma: 0.08;
+  --background: light-dark(oklch(0.96 0.01 150), oklch(0.165 0.012 165));
+  --card: light-dark(oklch(1 0 0), oklch(0.215 0.016 165));
+  --popover: light-dark(oklch(1 0 0), oklch(0.285 0.02 165));
+  --well: light-dark(oklch(0.935 0.014 150), oklch(0.262 0.02 165));
+  --field: light-dark(oklch(1 0 0), oklch(0.165 0.012 165));
+  --primary: light-dark(oklch(0.4 0.085 160), oklch(0.82 0.11 158));
+  --accent: light-dark(oklch(0.925 0.022 155), oklch(0.33 0.03 165));
+  --tint: light-dark(oklch(0.87 0.085 65), oklch(0.82 0.085 65));
+}
+
+[data-palette="label"] {
+  --theme-hue: 285;
+  --theme-chroma: 0.02;
+  --background: light-dark(oklch(0.955 0.002 285), oklch(0.155 0.003 285));
+  --card: light-dark(oklch(1 0 0), oklch(0.208 0.004 285));
+  --popover: light-dark(oklch(1 0 0), oklch(0.285 0.005 285));
+  --well: light-dark(oklch(0.928 0.003 285), oklch(0.258 0.005 285));
+  --field: light-dark(oklch(1 0 0), oklch(0.155 0.003 285));
+  --primary: light-dark(oklch(0.24 0.012 285), oklch(0.83 0.15 78));
+  --accent: light-dark(oklch(0.918 0.004 285), oklch(0.325 0.006 285));
+  --tint: light-dark(oklch(0.83 0.15 78), oklch(0.83 0.15 78));
+}
+
+[data-palette="blanket"] {
+  --theme-hue: 215;
+  --theme-chroma: 0.08;
+  --background: light-dark(oklch(0.905 0.035 215), oklch(0.215 0.035 225));
+  --card: light-dark(oklch(0.995 0.003 215), oklch(0.275 0.04 225));
+  --popover: light-dark(oklch(0.995 0.003 215), oklch(0.34 0.045 225));
+  --well: light-dark(oklch(0.94 0.02 215), oklch(0.325 0.043 225));
+  --field: light-dark(oklch(1 0 0), oklch(0.215 0.035 225));
+  --primary: light-dark(oklch(0.37 0.075 225), oklch(0.85 0.085 25));
+  --accent: light-dark(oklch(0.925 0.03 215), oklch(0.38 0.047 225));
+  --tint: light-dark(oklch(0.85 0.085 25), oklch(0.85 0.085 25));
+  --primary-foreground: light-dark(oklch(0.985 0 0), oklch(0.22 0.04 25));
+  --muted-foreground: light-dark(oklch(0.44 0.035 220), oklch(0.78 0.03 215));
+  --input: light-dark(oklch(0.56 0.035 220), oklch(1 0 0 / 38%));
+}
+
+[data-palette="cardboard"] {
+  --theme-hue: 65;
+  --theme-chroma: 0.08;
+  --background: light-dark(oklch(0.955 0.01 65), oklch(0.155 0.008 65));
+  --card: light-dark(oklch(1 0 0), oklch(0.205 0.011 65));
+  --popover: light-dark(oklch(1 0 0), oklch(0.28 0.014 65));
+  --well: light-dark(oklch(0.93 0.013 65), oklch(0.255 0.014 65));
+  --field: light-dark(oklch(1 0 0), oklch(0.155 0.008 65));
+  --primary: light-dark(oklch(0.38 0.08 65), oklch(0.82 0.076 65));
+  --accent: light-dark(oklch(0.92 0.019 65), oklch(0.325 0.022 65));
+  --tint: light-dark(oklch(0.86 0.056 65), oklch(0.82 0.06 65));
 }
 
 :root[data-theme="light"] {
@@ -78,6 +141,7 @@
   --color-primary-foreground: var(--primary-foreground);
   --color-accent: var(--accent);
   --color-tint: var(--tint);
+  --color-tint-foreground: var(--tint-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-destructive: var(--destructive);

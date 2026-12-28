@@ -130,7 +130,7 @@ fn InboxNote(tenant_id: i64) -> Element {
             class: "{ROW_LINK} rounded-card bg-card text-sm shadow-lift",
             to: Route::Inbox { tenant_id },
             span {
-                class: "flex size-12 shrink-0 items-center justify-center rounded-control bg-tint",
+                class: "flex size-12 shrink-0 items-center justify-center rounded-control bg-tint text-tint-foreground",
                 Icon { shape: Shape::Inbox }
             }
             span {

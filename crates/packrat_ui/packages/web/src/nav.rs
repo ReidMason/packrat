@@ -73,7 +73,7 @@ pub fn Nav(tenant_id: Option<i64>, can_edit: bool, inbox_size: usize) -> Element
             div {
                 class: "hidden items-center gap-3 px-2 py-2 text-lg font-semibold tracking-tight md:flex",
                 span {
-                    class: "flex size-9 items-center justify-center rounded-control bg-tint",
+                    class: "flex size-9 items-center justify-center rounded-control bg-tint text-tint-foreground",
                     Icon { shape: Shape::Box }
                 }
                 "Packrat"
@@ -91,7 +91,7 @@ pub fn Nav(tenant_id: Option<i64>, can_edit: bool, inbox_size: usize) -> Element
                         span { class: "max-w-full truncate", "{section.label()}" }
                         if section == Section::Inbox && inbox_size > 0 {
                             span {
-                                class: if Some(section) == current { "{COUNT} bg-primary-foreground text-primary" } else { "{COUNT} bg-primary text-primary-foreground md:bg-tint md:text-foreground" },
+                                class: if Some(section) == current { "{COUNT} bg-primary-foreground text-primary" } else { "{COUNT} bg-primary text-primary-foreground md:bg-tint md:text-tint-foreground" },
                                 "{inbox_size}"
                             }
                         }

@@ -8,11 +8,12 @@ How Packrat looks and moves. Tokens live in `input.css` and components in `src/`
 
 ## Colour
 
-- **One hue.** `--theme-hue` (amber-brown, 65) and `--theme-chroma` colour the primary and every neutral. Only status colours are fixed.
+- **Palettes.** People choose one in Account. Each `data-palette` block in `input.css` gives the page and neutrals, the primary, and the tint their own colours. Text and borders follow its `--theme-hue`, and status colours are the same in all of them.
+- Crate (blue and label yellow) is the default. The others are Pine, Label, Blanket and Cardboard. Check a new one for contrast in light and dark, and add it to `Palette` in `theme.rs`.
 - **Solid primary means "current" or "the main action".** Never use it as decoration, and use one main action per view.
 - **Tone separates surfaces.** `background` is the page, `card` sits on it, `well` is set into either, and `popover` floats above. Cards and lists have no outline.
 - **Edges are for controls.** Inputs and outline buttons use `input`. `border` only divides rows inside a surface.
-- `tint` is for artwork and icon tiles, not for showing what is selected.
+- `tint` is for artwork and icon tiles, not for showing what is selected. It stays bright in dark mode, so what sits on it uses `tint-foreground`.
 - Text on a status fill mixes the status colour into `foreground`, as `Tone` does.
 - Each token is a `light-dark()` pair, so components never need a `dark:` class. The system decides unless `data-theme` is set.
 - No gradients, glows or glass. The skeleton shimmer is the one exception.
@@ -45,7 +46,7 @@ Motion shows where something went or came from. Everything settles on `ease-flow
 | Stretch | 200ms leading edge, 380ms trailing | The current choice in navigation and segmented controls, switches |
 | Overlay | 240ms in, 150ms out | Dialogs |
 | Reveal | 300ms | Pages arriving, and errors opening and closing |
-| Theme change | 620ms | A circle opening from the chosen option |
+| Theme or palette change | 620ms | A circle opening from the chosen option |
 
 - Animate both ways: whatever arrives with motion leaves with motion.
 - Put motion behind `motion-safe:`. With reduced motion, changes are immediate and loading only fades.

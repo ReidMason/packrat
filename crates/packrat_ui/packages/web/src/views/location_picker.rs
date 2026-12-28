@@ -191,7 +191,7 @@ pub fn LocationPicker(
                                                 span { class: "min-w-0 break-words", "{suggestion.name}" }
                                                 if is_suggested(suggestion.id) {
                                                     span {
-                                                        class: "shrink-0 rounded-full bg-tint px-2 py-0.5 text-xs font-medium text-foreground",
+                                                        class: "shrink-0 rounded-full bg-tint px-2 py-0.5 text-xs font-medium text-tint-foreground",
                                                         "Suggested"
                                                     }
                                                 }
