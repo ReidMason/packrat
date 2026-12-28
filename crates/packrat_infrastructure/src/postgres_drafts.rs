@@ -1115,4 +1115,41 @@ mod tests {
         assert_eq!(listed[0].draft.details, DraftDetails::default());
         assert_eq!(drafts.claim_next().await, Ok(None));
     }
+
+    #[sqlx::test]
+    async fn a_replaced_asset_photo_is_deleted_unless_it_is_still_used(pool: PgPool) {
+        let home = Home::new(pool.clone()).await;
+        let asset = insert_asset(&pool, home.id, false).await;
+        let elsewhere = insert_tenant(&pool).await;
+        let assets = PostgresAssetQuery::new(pool.clone());
+        let set = |tenant_id, photo| home.assets.set_asset_photo(tenant_id, asset, photo);
+        let stored = async || {
+            let found = assets.get_asset_by_id(home.id, asset).await.unwrap();
+            found.unwrap().asset.photo
+        };
+
+        let refused = set(elsewhere, Some(photo("front"))).await;
+        assert_eq!(refused, Err(AssetCommandError::NotFound));
+        assert_eq!(stored().await, None);
+
+        set(home.id, Some(photo("front"))).await.unwrap();
+        let front = stored().await.unwrap();
+        let found = home.drafts.get_photo(home.id, front).await;
+        assert_eq!(found, Ok(Some(photo("front"))));
+
+        set(home.id, Some(photo("back"))).await.unwrap();
+        let back = stored().await.unwrap();
+        assert!(!home.photo_exists(front).await);
+
+        sqlx::query("INSERT INTO drafts (tenant_id, photo_id, added_by) VALUES ($1, $2, $3)")
+            .bind(i64::from(home.id))
+            .bind(i64::from(back))
+            .bind(i64::from(home.ada))
+            .execute(&pool)
+            .await
+            .unwrap();
+        set(home.id, None).await.unwrap();
+        assert_eq!(stored().await, None);
+        assert!(home.photo_exists(back).await);
+    }
 }

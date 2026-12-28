@@ -147,6 +147,37 @@
           "response": []
         },
         {
+          "name": "Set asset photo",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "image/jpeg"
+              }
+            ],
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": ""
+              }
+            },
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/assets/1/photo",
+            "description": "Requires `assets.write` for this tenant (**403** otherwise). Send a JPEG, PNG or WebP as the body. Adds the photo or replaces the current one. **204** on success, **404** for an unknown asset, **413** if the photo is too large, **415** if it is not a photo."
+          },
+          "response": []
+        },
+        {
+          "name": "Remove asset photo",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/assets/1/photo",
+            "description": "Requires `assets.write` for this tenant (**403** otherwise). **204** on success, even if the asset has no photo. **404** for an unknown asset."
+          },
+          "response": []
+        },
+        {
           "name": "List assets",
           "request": {
             "method": "GET",

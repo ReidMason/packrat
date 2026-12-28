@@ -4,18 +4,19 @@ use async_trait::async_trait;
 use jiff_sqlx::Timestamp;
 use packrat_application::{
     AssetCommandError, AssetCommandPort, AssetQueryError, AssetQueryPort, AssetSearchQuery,
-    AssetWithTags,
+    AssetWithTags, InboxCommandError,
 };
 use packrat_domain::aggregates::partial_asset::{ExpectedAsset, PartialAsset};
 use packrat_domain::asset::{
     Asset, AssetDescription, AssetId, AssetName, AssetTimestamp, NewAsset,
 };
-use packrat_domain::photo::PhotoId;
+use packrat_domain::photo::{Photo, PhotoId};
 use packrat_domain::tag::{Tag, TagId, TagName};
 use packrat_domain::tenant::TenantId;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgConnection, PgPool};
 
+use crate::postgres_inbox::{delete_unused_photo, insert_photo};
 use crate::postgres_tags::add_asset_tags;
 use crate::timestamp::{from_db, to_db};
 
@@ -56,6 +57,10 @@ fn tag_from_db(id: i64, tenant_id: i64, name: String) -> Tag {
 }
 
 fn persist_error(err: sqlx::Error) -> AssetCommandError {
+    AssetCommandError::Persist(err.to_string())
+}
+
+fn photo_error(err: InboxCommandError) -> AssetCommandError {
     AssetCommandError::Persist(err.to_string())
 }
 
@@ -270,6 +275,55 @@ impl AssetCommandPort for PostgresAssetCommand {
             .await
             .map_err(persist_error)?;
 
+        tx.commit().await.map_err(persist_error)
+    }
+
+    async fn set_asset_photo(
+        &self,
+        tenant_id: TenantId,
+        id: AssetId,
+        photo: Option<Photo>,
+    ) -> Result<(), AssetCommandError> {
+        let id = i64::from(id);
+        let mut tx = self.pool.begin().await.map_err(persist_error)?;
+        let old = sqlx::query_scalar!(
+            "SELECT photo_id FROM assets
+             WHERE id = $1 AND tenant_id = $2 AND deleted IS NULL
+             FOR NO KEY UPDATE",
+            id,
+            i64::from(tenant_id),
+        )
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(persist_error)?
+        .ok_or(AssetCommandError::NotFound)?;
+
+        let new = match &photo {
+            Some(photo) => Some(
+                insert_photo(&mut tx, tenant_id, photo)
+                    .await
+                    .map_err(photo_error)?,
+            ),
+            None => None,
+        };
+        sqlx::query!(
+            "UPDATE assets SET photo_id = $1 WHERE id = $2",
+            new.map(i64::from),
+            id,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(persist_error)?;
+
+        if let Some(old) = old {
+            sqlx::query!("SELECT id FROM photos WHERE id = $1 FOR UPDATE", old)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(persist_error)?;
+            delete_unused_photo(&mut tx, PhotoId::from(old))
+                .await
+                .map_err(photo_error)?;
+        }
         tx.commit().await.map_err(persist_error)
     }
 

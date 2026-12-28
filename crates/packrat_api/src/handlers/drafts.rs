@@ -40,6 +40,10 @@ fn body_error(err: BytesRejection) -> ApiError {
     }
 }
 
+pub(super) fn parse_photo(body: Result<Bytes, BytesRejection>) -> Result<Photo, ApiError> {
+    Photo::parse(body.map_err(body_error)?.into()).map_err(photo_error)
+}
+
 pub(super) fn command_error(err: InboxCommandError) -> ApiError {
     let status = match err {
         InboxCommandError::NotFound => StatusCode::NOT_FOUND,
@@ -104,7 +108,7 @@ pub async fn add_draft_handler(
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Response, ApiError> {
     ensure_can_edit(&state, &session, tenant_id).await?;
-    let photo = Photo::parse(body.map_err(body_error)?.into()).map_err(photo_error)?;
+    let photo = parse_photo(body)?;
     let tenant_id = TenantId::from(tenant_id);
     let location = query.location_id.map(AssetId::from);
     let has_model = state.model.is_some();

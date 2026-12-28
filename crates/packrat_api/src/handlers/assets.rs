@@ -1,18 +1,21 @@
 use axum::Json;
+use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
 use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use packrat_application::{
     AssetCommandError, AssetQueryError, AssetSearchQuery, create_asset, delete_asset, get_asset,
-    get_asset_photo, list_assets, list_child_assets, search_assets, update_asset,
+    get_asset_photo, list_assets, list_child_assets, search_assets, set_asset_photo, update_asset,
 };
 use packrat_domain::PermissionSlug;
 use packrat_domain::aggregates::partial_asset::{ExpectedAsset, PartialAsset};
 use packrat_domain::asset::{AssetDescription, AssetId, AssetName, NewAsset};
+use packrat_domain::photo::Photo;
 use packrat_domain::tag::TagName;
 use packrat_domain::tenant::TenantId;
 
-use super::drafts::photo_response;
+use super::drafts::{parse_photo, photo_response};
 use crate::authorization::ensure_tenant_permission;
 use crate::dto::{AssetDto, CreateAssetDto, SearchAssetsDto, SuccessBody, UpdateAssetDto};
 use crate::error::{ApiError, api_error, internal_error};
@@ -188,6 +191,42 @@ pub async fn get_asset_photo_handler(
     .map_err(internal_error)?
     .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "photo not found"))?;
     Ok(photo_response(photo))
+}
+
+async fn change_photo(
+    state: &AppState,
+    tenant_id: i64,
+    id: i64,
+    photo: Option<Photo>,
+) -> Result<StatusCode, ApiError> {
+    set_asset_photo(
+        state.command.as_ref(),
+        TenantId::from(tenant_id),
+        AssetId::from(id),
+        photo,
+    )
+    .await
+    .map(|_| StatusCode::NO_CONTENT)
+    .map_err(command_error)
+}
+
+pub async fn set_asset_photo_handler(
+    State(state): State<AppState>,
+    Extension(session): Extension<AuthSession>,
+    Path((tenant_id, id)): Path<(i64, i64)>,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<StatusCode, ApiError> {
+    ensure_tenant_permission(&state, &session, tenant_id, PermissionSlug::AssetsWrite).await?;
+    change_photo(&state, tenant_id, id, Some(parse_photo(body)?)).await
+}
+
+pub async fn remove_asset_photo_handler(
+    State(state): State<AppState>,
+    Extension(session): Extension<AuthSession>,
+    Path((tenant_id, id)): Path<(i64, i64)>,
+) -> Result<StatusCode, ApiError> {
+    ensure_tenant_permission(&state, &session, tenant_id, PermissionSlug::AssetsWrite).await?;
+    change_photo(&state, tenant_id, id, None).await
 }
 
 pub async fn update_asset_handler(

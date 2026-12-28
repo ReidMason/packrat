@@ -3,12 +3,23 @@ use dioxus::prelude::*;
 use super::add_photos::AddPhotos;
 use super::choice::Choice;
 use super::location_picker::{LocationChoice, LocationPicker};
+use super::photo_picker::{PhotoPicker, PickedPhoto};
 use super::recent_store::{remember_recent, RecentBrief};
 use super::suggest_details::{stop_suggesting, Edited, SuggestDetails};
 use super::tag_picker::{unfinished_tag, TagPicker};
 use crate::api_client::{self, CreateAssetRequest};
 use crate::permissions::AssetEditingRefused;
+use crate::photo::{shrink, Photo};
 use crate::Route;
+
+/// A photo that did not upload, though its asset was created.
+#[derive(Clone)]
+struct MissedPhoto {
+    tenant_id: i64,
+    asset_id: i64,
+    photo: Photo,
+    message: String,
+}
 
 #[component]
 pub fn NewAsset(tenant_id: i64) -> Element {
@@ -24,12 +35,40 @@ pub fn NewAsset(tenant_id: i64) -> Element {
     let mut is_container = use_signal(|| false);
     let mut tags = use_signal(Vec::<String>::new);
     let tag_text = use_signal(String::new);
+    let mut picked = use_signal(|| Option::<PickedPhoto>::None);
+    let mut missed = use_signal(|| Option::<MissedPhoto>::None);
     let mut edited = use_signal(Edited::default);
     let suggesting = use_signal(|| None);
     let mut flash = use_signal(|| Option::<String>::None);
     let mut last_created = use_signal(|| Option::<(i64, i64)>::None);
     let mut busy = use_signal(|| false);
     let mut list_gen = use_signal(|| 0u32);
+
+    let attach = move |tenant_id: i64, asset_id: i64, photo: Photo| async move {
+        let result = api_client::set_asset_photo(
+            &api_base(),
+            tenant_id,
+            asset_id,
+            photo.clone(),
+            auth_token().as_deref(),
+        )
+        .await;
+        missed.set(result.err().map(|message| MissedPhoto {
+            tenant_id,
+            asset_id,
+            photo,
+            message,
+        }));
+    };
+    let try_again = move |_| async move {
+        let Some(photo) = missed() else { return };
+        busy.set(true);
+        attach(photo.tenant_id, photo.asset_id, photo.photo).await;
+        if missed.peek().is_none() {
+            flash.set(Some("Photo added.".into()));
+        }
+        busy.set(false);
+    };
 
     if refused() {
         return rsx! {
@@ -88,6 +127,21 @@ pub fn NewAsset(tenant_id: i64) -> Element {
 
                 p { class: "text-sm text-ui-text-muted",
                     "Only the name is required. Pick the container it is stored in, or leave it at the top level."
+                }
+
+                div {
+                    class: "flex flex-col gap-2 text-sm text-ui-text-muted",
+                    span { "Photo (optional)" }
+                    PhotoPicker { label: "Choose photo", picked, disabled: busy() }
+                    if picked.read().is_some() {
+                        button {
+                            r#type: "button",
+                            class: "self-start text-sm font-medium text-ui-text-muted hover:text-ui-error disabled:opacity-50",
+                            disabled: busy(),
+                            onclick: move |_| picked.set(None),
+                            "Remove photo"
+                        }
+                    }
                 }
 
                 label {
@@ -205,7 +259,20 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                             busy.set(true);
                             flash.set(None);
                             last_created.set(None);
+                            missed.set(None);
                             spawn(async move {
+                                // Read first, so an unreadable file can be swapped before saving.
+                                let photo = match picked() {
+                                    Some(picked) => match shrink(&picked.file).await {
+                                        Ok(photo) => Some(photo),
+                                        Err(err) => {
+                                            flash.set(Some(format!("Error: {err}")));
+                                            busy.set(false);
+                                            return;
+                                        }
+                                    },
+                                    None => None,
+                                };
                                 match api_client::create_asset(
                                         &base,
                                         tid,
@@ -221,6 +288,10 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                                             asset.id,
                                             asset.name.clone(),
                                         );
+                                        if let Some(photo) = photo {
+                                            attach(asset.tenant_id, asset.id, photo).await;
+                                        }
+                                        picked.set(None);
                                         last_created.set(Some((asset.tenant_id, asset.id)));
                                         flash.set(Some(format!("Created “{}”.", asset.name)));
                                         name.write().clear();
@@ -247,6 +318,20 @@ pub fn NewAsset(tenant_id: i64) -> Element {
 
                 if let Some(msg) = flash() {
                     p { class: "text-sm text-ui-info", "{msg}" }
+                }
+                if let Some(missed) = missed() {
+                    div {
+                        role: "alert",
+                        class: "space-y-2 text-sm",
+                        p { class: "text-ui-error", "Its photo was not added. {missed.message}" }
+                        button {
+                            r#type: "button",
+                            class: "font-medium text-ui-primary hover:underline disabled:opacity-50",
+                            disabled: busy(),
+                            onclick: try_again,
+                            "Try the photo again"
+                        }
+                    }
                 }
                 if let Some((ltid, lid)) = last_created() {
                     p { class: "pt-2",

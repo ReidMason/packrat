@@ -697,6 +697,30 @@ impl AssetCommandPort for InMemory {
         Ok(())
     }
 
+    async fn set_asset_photo(
+        &self,
+        tenant_id: TenantId,
+        id: AssetId,
+        photo: Option<Photo>,
+    ) -> Result<(), AssetCommandError> {
+        self.check(AssetCommandError::Persist)?;
+        let drafts = self.drafts.lock().unwrap();
+        let mut assets = self.assets.lock().unwrap();
+        let asset = assets
+            .iter_mut()
+            .map(|a| &mut a.asset)
+            .find(|a| a.id == id && a.tenant_id == tenant_id && !a.is_deleted())
+            .ok_or(AssetCommandError::NotFound)?;
+        let new = photo.map(|photo| self.insert_photo(tenant_id, photo));
+        let old = std::mem::replace(&mut asset.photo, new);
+        let in_use = drafts.iter().any(|d| Some(d.photo_id) == old)
+            || assets.iter().any(|a| a.asset.photo == old);
+        if !in_use {
+            self.photos.lock().unwrap().retain(|p| Some(p.0) != old);
+        }
+        Ok(())
+    }
+
     async fn delete_asset(
         &self,
         tenant_id: TenantId,

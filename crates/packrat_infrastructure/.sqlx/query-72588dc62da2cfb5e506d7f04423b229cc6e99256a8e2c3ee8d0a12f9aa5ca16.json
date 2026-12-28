@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT photo_id FROM assets\n             WHERE id = $1 AND tenant_id = $2 AND deleted IS NULL\n             FOR NO KEY UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "photo_id",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "72588dc62da2cfb5e506d7f04423b229cc6e99256a8e2c3ee8d0a12f9aa5ca16"
+}

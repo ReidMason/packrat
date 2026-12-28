@@ -9,6 +9,7 @@ const MAX_EDGE: u32 = 1600;
 const JPEG_QUALITY: f64 = 0.85;
 
 /// A photo ready to upload or display.
+#[derive(Clone)]
 pub struct Photo {
     pub media_type: String,
     pub bytes: Vec<u8>,
