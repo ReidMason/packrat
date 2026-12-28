@@ -15,6 +15,7 @@ use packrat_domain::tenant::TenantId;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgConnection, PgPool};
 
+use crate::postgres_tags::tag_new_asset;
 use crate::timestamp::{from_db, to_db};
 
 struct AssetRow {
@@ -132,7 +133,7 @@ impl AssetCommandPort for PostgresAssetCommand {
         &self,
         tenant_id: TenantId,
         new_asset: NewAsset,
-    ) -> Result<Asset, AssetCommandError> {
+    ) -> Result<AssetWithTags, AssetCommandError> {
         let tid = i64::from(tenant_id);
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         if let Some(parent) = new_asset.parent {
@@ -154,9 +155,13 @@ impl AssetCommandPort for PostgresAssetCommand {
         .fetch_one(&mut *tx)
         .await
         .map_err(persist_error)?;
+        let tags = tag_new_asset(&mut tx, tenant_id, id, &new_asset.tags)
+            .await
+            .map_err(persist_error)?;
         tx.commit().await.map_err(persist_error)?;
 
-        Ok(new_asset.into_asset(AssetId::from(id), tenant_id, created))
+        let asset = new_asset.into_asset(AssetId::from(id), tenant_id, created);
+        Ok(AssetWithTags::new(asset, tags))
     }
 
     async fn update_asset(
@@ -531,7 +536,8 @@ mod postgres_tests {
         let created = command
             .create_asset(tenant_id, new_asset("Camera", None))
             .await
-            .unwrap();
+            .unwrap()
+            .asset;
         command.delete_asset(tenant_id, created.id).await.unwrap();
 
         let stored = query
@@ -574,6 +580,7 @@ mod postgres_tests {
             description: None,
             parent,
             is_container: false,
+            tags: vec![],
         }
     }
 
@@ -587,6 +594,7 @@ mod postgres_tests {
             .create_asset(tenant_id, new_asset(name, parent))
             .await
             .unwrap()
+            .asset
             .id
     }
 
@@ -600,7 +608,12 @@ mod postgres_tests {
             is_container: true,
             ..new_asset(name, parent)
         };
-        command.create_asset(tenant_id, container).await.unwrap().id
+        command
+            .create_asset(tenant_id, container)
+            .await
+            .unwrap()
+            .asset
+            .id
     }
 
     fn mark_container(is_container: bool) -> PartialAsset {
@@ -657,6 +670,7 @@ mod postgres_tests {
             )
             .await
             .unwrap()
+            .asset
             .id;
         let rename = PartialAsset {
             name: Some(AssetName::from("Hammer drill")),
@@ -888,6 +902,92 @@ mod postgres_tests {
         containers.sort_unstable();
         assert_eq!(assets.len(), 4);
         assert_eq!(containers, ["Garage", "Toolbox"]);
+    }
+
+    fn tagged(name: &str, tags: &[&str]) -> NewAsset {
+        NewAsset {
+            tags: tags.iter().copied().map(TagName::from).collect(),
+            ..new_asset(name, None)
+        }
+    }
+
+    fn tag_names(tags: &[Tag]) -> Vec<&str> {
+        tags.iter().map(|tag| tag.name.as_str()).collect()
+    }
+
+    #[sqlx::test]
+    async fn an_asset_is_created_with_existing_and_new_tags(pool: PgPool) {
+        let tenant_id = insert_test_tenant(&pool).await;
+        let other_tenant = insert_test_tenant(&pool).await;
+        let command = PostgresAssetCommand::new(pool.clone());
+        let query = PostgresAssetQuery::new(pool.clone());
+        let tags = PostgresTags::new(pool);
+        let tool = tags
+            .ensure_tag(tenant_id, TagName::from("Tool"))
+            .await
+            .unwrap();
+        tags.ensure_tag(other_tenant, TagName::from("Metal"))
+            .await
+            .unwrap();
+
+        let spanner = command
+            .create_asset(tenant_id, tagged("Spanner", &["TOOL", "metal", "tool"]))
+            .await
+            .unwrap();
+
+        assert_eq!(tag_names(&spanner.tags), ["metal", "Tool"]);
+        assert_eq!(spanner.tags[1], tool);
+        let stored = query
+            .get_asset_by_id(tenant_id, spanner.asset.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.tags, spanner.tags);
+        assert_eq!(tags.list_tags(tenant_id, None).await.unwrap(), spanner.tags);
+    }
+
+    #[sqlx::test]
+    async fn an_asset_and_its_tags_are_saved_together_or_not_at_all(pool: PgPool) {
+        let tenant_id = insert_test_tenant(&pool).await;
+        let command = PostgresAssetCommand::new(pool.clone());
+        let query = PostgresAssetQuery::new(pool.clone());
+        let tags = PostgresTags::new(pool);
+
+        // Postgres rejects NUL in text, so the second tag fails after the asset and first tag.
+        let bad_tag = tagged("Spanner", &["metal", "tool\0"]);
+        let bad_parent = NewAsset {
+            parent: Some(AssetId::from(999)),
+            ..tagged("Spanner", &["metal"])
+        };
+        let tag_failure = command.create_asset(tenant_id, bad_tag).await;
+        let asset_failure = command.create_asset(tenant_id, bad_parent).await;
+
+        assert!(matches!(tag_failure, Err(AssetCommandError::Persist(_))));
+        assert_eq!(asset_failure, Err(AssetCommandError::ParentNotFound));
+        assert_eq!(query.list_active_assets(tenant_id).await.unwrap(), []);
+        assert_eq!(tags.list_tags(tenant_id, None).await.unwrap(), []);
+    }
+
+    #[sqlx::test]
+    async fn simultaneous_saves_share_their_new_tags(pool: PgPool) {
+        let tenant_id = insert_test_tenant(&pool).await;
+        let command = PostgresAssetCommand::new(pool.clone());
+        let tags = PostgresTags::new(pool);
+
+        for round in 0..20 {
+            let names = ["a", "b", "c", "d"].map(|name| format!("{name}{round}"));
+            let forwards: Vec<_> = names.iter().map(String::as_str).collect();
+            let backwards: Vec<_> = forwards.iter().rev().copied().collect();
+            let (first, second) = tokio::join!(
+                command.create_asset(tenant_id, tagged("Spanner", &forwards)),
+                command.create_asset(tenant_id, tagged("Drill", &backwards)),
+            );
+            let (first, second) = (first.unwrap(), second.unwrap());
+            assert_eq!(tag_names(&first.tags), forwards);
+            assert_eq!(first.tags, second.tags);
+        }
+
+        assert_eq!(tags.list_tags(tenant_id, None).await.unwrap().len(), 80);
     }
 
     #[sqlx::test]
