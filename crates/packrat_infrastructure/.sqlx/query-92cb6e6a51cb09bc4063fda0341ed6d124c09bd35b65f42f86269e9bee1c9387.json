@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, tenant_id, name, parent_id, created, deleted FROM assets\n               WHERE deleted IS NULL AND tenant_id = $1\n                 AND ($2::text IS NULL OR name = $2)\n                 AND ($3::text IS NULL OR strpos(lower(name), lower($3)) > 0)\n               ORDER BY (parent_id IS NULL) DESC, LOWER(name) ASC",
+  "query": "SELECT id, tenant_id, name, parent_id, created AS \"created: Timestamp\", deleted AS \"deleted: Timestamp\" FROM assets WHERE deleted IS NULL AND tenant_id = $1 ORDER BY (parent_id IS NULL) DESC, LOWER(name) ASC",
   "describe": {
     "columns": [
       {
@@ -25,20 +25,18 @@
       },
       {
         "ordinal": 4,
-        "name": "created",
+        "name": "created: Timestamp",
         "type_info": "Timestamptz"
       },
       {
         "ordinal": 5,
-        "name": "deleted",
+        "name": "deleted: Timestamp",
         "type_info": "Timestamptz"
       }
     ],
     "parameters": {
       "Left": [
-        "Int8",
-        "Text",
-        "Text"
+        "Int8"
       ]
     },
     "nullable": [
@@ -50,5 +48,5 @@
       true
     ]
   },
-  "hash": "399cf3b4391607e59260ccd13040dd61059bccaed5307b38359d78cc9a71c358"
+  "hash": "92cb6e6a51cb09bc4063fda0341ed6d124c09bd35b65f42f86269e9bee1c9387"
 }

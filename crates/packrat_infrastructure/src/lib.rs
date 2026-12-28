@@ -7,6 +7,7 @@ mod postgres_tenant;
 mod postgres_user;
 mod postgres_user_session;
 mod readiness;
+mod timestamp;
 
 pub use postgres::{
     PostgresAssetCommand, PostgresAssetQuery, connect_pool, ping_database, run_migrations,

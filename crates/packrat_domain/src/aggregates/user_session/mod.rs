@@ -2,6 +2,8 @@ pub mod models;
 
 pub use models::token_hash::TokenHash;
 
+use jiff::{SignedDuration, Timestamp};
+
 use crate::{asset::AssetTimestamp, user::UserId};
 
 #[derive(Debug, Clone)]
@@ -16,7 +18,7 @@ pub struct UserSession {
 impl UserSession {
     pub fn new(token_hash: TokenHash, user_id: UserId, duration: i64) -> Self {
         let expires_at =
-            AssetTimestamp::from(chrono::Utc::now() + chrono::Duration::hours(duration));
+            AssetTimestamp::from(Timestamp::now() + SignedDuration::from_hours(duration));
         Self {
             token_hash,
             user_id,
