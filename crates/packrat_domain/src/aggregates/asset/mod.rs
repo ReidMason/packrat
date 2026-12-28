@@ -1,6 +1,9 @@
 pub mod models;
 
-pub use models::{asset_id::AssetId, asset_name::AssetName, asset_timestamp::AssetTimestamp};
+pub use models::{
+    asset_description::AssetDescription, asset_id::AssetId, asset_name::AssetName,
+    asset_timestamp::AssetTimestamp,
+};
 
 use crate::aggregates::partial_asset::PartialAsset;
 use crate::aggregates::tenant::TenantId;
@@ -10,33 +13,41 @@ pub struct Asset {
     pub id: AssetId,
     pub tenant_id: TenantId,
     pub name: AssetName,
+    pub description: Option<AssetDescription>,
     pub parent: Option<AssetId>,
     pub created: AssetTimestamp,
     pub deleted: Option<AssetTimestamp>,
 }
 
-impl Asset {
-    pub fn new(
-        id: AssetId,
-        tenant_id: TenantId,
-        name: AssetName,
-        parent: Option<AssetId>,
-        created: AssetTimestamp,
-        deleted: Option<AssetTimestamp>,
-    ) -> Self {
-        Self {
+/// Details of an asset that has not been created yet.
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct NewAsset {
+    pub name: AssetName,
+    pub description: Option<AssetDescription>,
+    pub parent: Option<AssetId>,
+}
+
+impl NewAsset {
+    pub fn into_asset(self, id: AssetId, tenant_id: TenantId, created: AssetTimestamp) -> Asset {
+        Asset {
             id,
             tenant_id,
-            name,
-            parent,
+            name: self.name,
+            description: self.description,
+            parent: self.parent,
             created,
-            deleted,
+            deleted: None,
         }
     }
+}
 
+impl Asset {
     pub fn apply_partial(&mut self, changes: PartialAsset) {
         if let Some(name) = changes.name {
             self.name = name;
+        }
+        if let Some(description) = changes.description {
+            self.description = description;
         }
         if let Some(parent) = changes.parent {
             self.parent = parent;

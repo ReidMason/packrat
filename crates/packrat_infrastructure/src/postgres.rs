@@ -7,7 +7,9 @@ use packrat_application::{
     AssetWithTags,
 };
 use packrat_domain::aggregates::partial_asset::PartialAsset;
-use packrat_domain::asset::{Asset, AssetId, AssetName, AssetTimestamp};
+use packrat_domain::asset::{
+    Asset, AssetDescription, AssetId, AssetName, AssetTimestamp, NewAsset,
+};
 use packrat_domain::tag::{Tag, TagId, TagName};
 use packrat_domain::tenant::TenantId;
 use sqlx::PgPool;
@@ -15,22 +17,28 @@ use sqlx::postgres::PgPoolOptions;
 
 use crate::timestamp::{from_db, to_db};
 
-fn asset_from_db(
+struct AssetRow {
     id: i64,
     tenant_id: i64,
     name: String,
+    description: Option<String>,
     parent_id: Option<i64>,
     created: Timestamp,
     deleted: Option<Timestamp>,
-) -> Asset {
-    Asset::new(
-        AssetId::from(id),
-        TenantId::from(tenant_id),
-        AssetName::from(name),
-        parent_id.map(AssetId::from),
-        from_db(created),
-        deleted.map(from_db),
-    )
+}
+
+impl From<AssetRow> for Asset {
+    fn from(row: AssetRow) -> Self {
+        Self {
+            id: AssetId::from(row.id),
+            tenant_id: TenantId::from(row.tenant_id),
+            name: AssetName::from(row.name),
+            description: row.description.map(AssetDescription::from),
+            parent: row.parent_id.map(AssetId::from),
+            created: from_db(row.created),
+            deleted: row.deleted.map(from_db),
+        }
+    }
 }
 
 fn tag_from_db(id: i64, tenant_id: i64, name: String) -> Tag {
@@ -64,11 +72,10 @@ impl AssetCommandPort for PostgresAssetCommand {
     async fn create_asset(
         &self,
         tenant_id: TenantId,
-        name: AssetName,
-        parent: Option<AssetId>,
+        new_asset: NewAsset,
     ) -> Result<Asset, AssetCommandError> {
         let tid = i64::from(tenant_id);
-        if let Some(pid) = parent {
+        if let Some(pid) = new_asset.parent {
             let row_tid: Option<i64> = sqlx::query_scalar!(
                 "SELECT tenant_id FROM assets WHERE id = $1 AND deleted IS NULL",
                 i64::from(pid),
@@ -85,9 +92,12 @@ impl AssetCommandPort for PostgresAssetCommand {
 
         let created = AssetTimestamp::now();
         let id: i64 = sqlx::query_scalar!(
-            "INSERT INTO assets (name, parent_id, created, tenant_id) VALUES ($1, $2, $3, $4) RETURNING id",
-            name.as_str(),
-            parent.map(i64::from),
+            r#"INSERT INTO assets (name, description, parent_id, created, tenant_id)
+               VALUES ($1, $2, $3, $4, $5)
+               RETURNING id"#,
+            new_asset.name.as_str(),
+            new_asset.description.as_ref().map(AssetDescription::as_str),
+            new_asset.parent.map(i64::from),
             to_db(created) as _,
             tid,
         )
@@ -95,14 +105,7 @@ impl AssetCommandPort for PostgresAssetCommand {
         .await
         .map_err(persist_error)?;
 
-        Ok(Asset::new(
-            AssetId::from(id),
-            tenant_id,
-            name,
-            parent,
-            created,
-            None,
-        ))
+        Ok(new_asset.into_asset(AssetId::from(id), tenant_id, created))
     }
 
     async fn update_asset(
@@ -161,9 +164,12 @@ impl AssetCommandPort for PostgresAssetCommand {
         let result = sqlx::query!(
             r#"UPDATE assets
                SET name = COALESCE($1, name),
-                   parent_id = CASE WHEN $2 THEN $3 ELSE parent_id END
-               WHERE id = $4 AND tenant_id = $5 AND deleted IS NULL"#,
+                   description = CASE WHEN $2 THEN $3 ELSE description END,
+                   parent_id = CASE WHEN $4 THEN $5 ELSE parent_id END
+               WHERE id = $6 AND tenant_id = $7 AND deleted IS NULL"#,
             changes.name.map(String::from),
+            changes.description.is_some(),
+            changes.description.flatten().map(String::from),
             changes.parent.is_some(),
             changes.parent.flatten().map(i64::from),
             id,
@@ -261,16 +267,15 @@ impl PostgresAssetQuery {
     async fn merge_with_tags(
         &self,
         tenant_id: TenantId,
-        assets: Vec<Asset>,
+        rows: Vec<AssetRow>,
     ) -> Result<Vec<AssetWithTags>, AssetQueryError> {
-        let ids: Vec<i64> = assets.iter().map(|a| i64::from(a.id)).collect();
-        let map = self.load_tags_for_assets(tenant_id, &ids).await?;
-        Ok(assets
+        let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
+        let mut map = self.load_tags_for_assets(tenant_id, &ids).await?;
+        Ok(rows
             .into_iter()
-            .map(|a| {
-                let id = i64::from(a.id);
-                let tags = map.get(&id).cloned().unwrap_or_default();
-                AssetWithTags::new(a, tags)
+            .map(|row| {
+                let tags = map.remove(&row.id).unwrap_or_default();
+                AssetWithTags::new(row.into(), tags)
             })
             .collect())
     }
@@ -283,8 +288,9 @@ impl AssetQueryPort for PostgresAssetQuery {
         tenant_id: TenantId,
         id: AssetId,
     ) -> Result<Option<AssetWithTags>, AssetQueryError> {
-        let Some(row) = sqlx::query!(
-            r#"SELECT id, tenant_id, name, parent_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE id = $1 AND tenant_id = $2"#,
+        let Some(row) = sqlx::query_as!(
+            AssetRow,
+            r#"SELECT id, tenant_id, name, description, parent_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE id = $1 AND tenant_id = $2"#,
             i64::from(id),
             i64::from(tenant_id),
         )
@@ -295,46 +301,26 @@ impl AssetQueryPort for PostgresAssetQuery {
             return Ok(None);
         };
 
-        let asset = asset_from_db(
-            row.id,
-            row.tenant_id,
-            row.name,
-            row.parent_id,
-            row.created,
-            row.deleted,
-        );
-        let map = self.load_tags_for_assets(tenant_id, &[row.id]).await?;
-        let tags = map.get(&row.id).cloned().unwrap_or_default();
-        Ok(Some(AssetWithTags::new(asset, tags)))
+        let id = row.id;
+        let mut map = self.load_tags_for_assets(tenant_id, &[id]).await?;
+        let tags = map.remove(&id).unwrap_or_default();
+        Ok(Some(AssetWithTags::new(row.into(), tags)))
     }
 
     async fn list_active_assets(
         &self,
         tenant_id: TenantId,
     ) -> Result<Vec<AssetWithTags>, AssetQueryError> {
-        let rows = sqlx::query!(
-            r#"SELECT id, tenant_id, name, parent_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE deleted IS NULL AND tenant_id = $1 ORDER BY (parent_id IS NULL) DESC, LOWER(name) ASC"#,
+        let rows = sqlx::query_as!(
+            AssetRow,
+            r#"SELECT id, tenant_id, name, description, parent_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE deleted IS NULL AND tenant_id = $1 ORDER BY (parent_id IS NULL) DESC, LOWER(name) ASC"#,
             i64::from(tenant_id),
         )
         .fetch_all(&self.pool)
         .await
         .map_err(query_error)?;
 
-        let assets: Vec<Asset> = rows
-            .into_iter()
-            .map(|row| {
-                asset_from_db(
-                    row.id,
-                    row.tenant_id,
-                    row.name,
-                    row.parent_id,
-                    row.created,
-                    row.deleted,
-                )
-            })
-            .collect();
-
-        self.merge_with_tags(tenant_id, assets).await
+        self.merge_with_tags(tenant_id, rows).await
     }
 
     async fn search_assets(
@@ -355,35 +341,26 @@ impl AssetQueryPort for PostgresAssetQuery {
             .filter(|s| !s.is_empty())
             .map(|s| s.to_string());
 
-        let rows = sqlx::query!(
-            r#"SELECT id, tenant_id, name, parent_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets
+        let rows = sqlx::query_as!(
+            AssetRow,
+            r#"SELECT id, tenant_id, name, description, parent_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets
                WHERE deleted IS NULL AND tenant_id = $1
                  AND ($2::text IS NULL OR name = $2)
                  AND ($3::text IS NULL OR strpos(lower(name), lower($3)) > 0)
+                 AND ($4::text IS NULL
+                      OR strpos(lower(name), lower($4)) > 0
+                      OR strpos(lower(description), lower($4)) > 0)
                ORDER BY (parent_id IS NULL) DESC, LOWER(name) ASC"#,
             i64::from(tenant_id),
             name as Option<String>,
             fuzzy as Option<String>,
+            query.text.as_deref(),
         )
         .fetch_all(&self.pool)
         .await
         .map_err(query_error)?;
 
-        let assets: Vec<Asset> = rows
-            .into_iter()
-            .map(|row| {
-                asset_from_db(
-                    row.id,
-                    row.tenant_id,
-                    row.name,
-                    row.parent_id,
-                    row.created,
-                    row.deleted,
-                )
-            })
-            .collect();
-
-        self.merge_with_tags(tenant_id, assets).await
+        self.merge_with_tags(tenant_id, rows).await
     }
 
     async fn list_child_assets(
@@ -391,8 +368,9 @@ impl AssetQueryPort for PostgresAssetQuery {
         tenant_id: TenantId,
         parent_id: AssetId,
     ) -> Result<Vec<AssetWithTags>, AssetQueryError> {
-        let rows = sqlx::query!(
-            r#"SELECT id, tenant_id, name, parent_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE deleted IS NULL AND tenant_id = $1 AND parent_id = $2 ORDER BY LOWER(name) ASC"#,
+        let rows = sqlx::query_as!(
+            AssetRow,
+            r#"SELECT id, tenant_id, name, description, parent_id, created AS "created: Timestamp", deleted AS "deleted: Timestamp" FROM assets WHERE deleted IS NULL AND tenant_id = $1 AND parent_id = $2 ORDER BY LOWER(name) ASC"#,
             i64::from(tenant_id),
             i64::from(parent_id),
         )
@@ -400,21 +378,7 @@ impl AssetQueryPort for PostgresAssetQuery {
         .await
         .map_err(query_error)?;
 
-        let assets: Vec<Asset> = rows
-            .into_iter()
-            .map(|row| {
-                asset_from_db(
-                    row.id,
-                    row.tenant_id,
-                    row.name,
-                    row.parent_id,
-                    row.created,
-                    row.deleted,
-                )
-            })
-            .collect();
-
-        self.merge_with_tags(tenant_id, assets).await
+        self.merge_with_tags(tenant_id, rows).await
     }
 }
 
@@ -460,24 +424,18 @@ mod postgres_tests {
         let tenant_id = insert_test_tenant(&pool).await;
         let command = PostgresAssetCommand::new(pool.clone());
 
-        let parent = command
-            .create_asset(tenant_id, AssetName::from("Parent"), None)
-            .await
-            .unwrap();
+        let parent = create(&command, tenant_id, "Parent", None).await;
 
-        let _child = command
-            .create_asset(tenant_id, AssetName::from("Child"), Some(parent.id))
-            .await
-            .unwrap();
+        let _child = create(&command, tenant_id, "Child", Some(parent)).await;
 
-        let result = command.delete_asset(tenant_id, parent.id).await;
+        let result = command.delete_asset(tenant_id, parent).await;
 
         assert!(result.is_err());
         assert_eq!(result.unwrap_err(), AssetCommandError::HasChildren);
 
         let row = sqlx::query!(
             r#"SELECT deleted AS "deleted: Timestamp" FROM assets WHERE id = $1"#,
-            i64::from(parent.id),
+            i64::from(parent),
         )
         .fetch_one(&pool)
         .await
@@ -502,18 +460,15 @@ mod postgres_tests {
     async fn test_delete_asset_successfully(pool: PgPool) {
         let tenant_id = insert_test_tenant(&pool).await;
         let command = PostgresAssetCommand::new(pool.clone());
-        let asset = command
-            .create_asset(tenant_id, AssetName::from("Target"), None)
-            .await
-            .unwrap();
+        let asset = create(&command, tenant_id, "Target", None).await;
 
-        let result = command.delete_asset(tenant_id, asset.id).await;
+        let result = command.delete_asset(tenant_id, asset).await;
 
         assert!(result.is_ok());
 
         let row = sqlx::query!(
             r#"SELECT deleted AS "deleted: Timestamp" FROM assets WHERE id = $1"#,
-            i64::from(asset.id),
+            i64::from(asset),
         )
         .fetch_one(&pool)
         .await
@@ -528,7 +483,7 @@ mod postgres_tests {
         let command = PostgresAssetCommand::new(pool.clone());
         let query = PostgresAssetQuery::new(pool);
         let created = command
-            .create_asset(tenant_id, AssetName::from("Camera"), None)
+            .create_asset(tenant_id, new_asset("Camera", None))
             .await
             .unwrap();
         command.delete_asset(tenant_id, created.id).await.unwrap();
@@ -549,25 +504,30 @@ mod postgres_tests {
     async fn test_update_asset_name_only(pool: PgPool) {
         let tenant_id = insert_test_tenant(&pool).await;
         let command = PostgresAssetCommand::new(pool.clone());
-        let asset = command
-            .create_asset(tenant_id, AssetName::from("Old Name"), None)
-            .await
-            .unwrap();
+        let asset = create(&command, tenant_id, "Old Name", None).await;
 
         let changes = PartialAsset {
             name: Some(AssetName::from("New Name")),
-            parent: None,
+            ..Default::default()
         };
 
-        let result = command.update_asset(tenant_id, asset.id, changes).await;
+        let result = command.update_asset(tenant_id, asset, changes).await;
         assert!(result.is_ok());
 
-        let row = sqlx::query!("SELECT name FROM assets WHERE id = $1", i64::from(asset.id),)
+        let row = sqlx::query!("SELECT name FROM assets WHERE id = $1", i64::from(asset),)
             .fetch_one(&pool)
             .await
             .unwrap();
 
         assert_eq!(row.name, "New Name");
+    }
+
+    fn new_asset(name: &str, parent: Option<AssetId>) -> NewAsset {
+        NewAsset {
+            name: AssetName::from(name),
+            description: None,
+            parent,
+        }
     }
 
     async fn create(
@@ -577,14 +537,17 @@ mod postgres_tests {
         parent: Option<AssetId>,
     ) -> AssetId {
         command
-            .create_asset(tenant_id, AssetName::from(name), parent)
+            .create_asset(tenant_id, new_asset(name, parent))
             .await
             .unwrap()
             .id
     }
 
     fn move_to(parent: Option<AssetId>) -> PartialAsset {
-        PartialAsset::new(None, Some(parent))
+        PartialAsset {
+            parent: Some(parent),
+            ..Default::default()
+        }
     }
 
     #[sqlx::test]
@@ -608,6 +571,89 @@ mod postgres_tests {
                 .asset;
             assert_eq!(asset.parent, parent);
             assert_eq!(asset.name.as_str(), "Toolbox");
+        }
+    }
+
+    #[sqlx::test]
+    async fn a_description_is_stored_changed_and_cleared_alone(pool: PgPool) {
+        let tenant_id = insert_test_tenant(&pool).await;
+        let command = PostgresAssetCommand::new(pool.clone());
+        let query = PostgresAssetQuery::new(pool);
+        let garage = create(&command, tenant_id, "Garage", None).await;
+        let drill = command
+            .create_asset(
+                tenant_id,
+                NewAsset {
+                    description: AssetDescription::parse("Corded"),
+                    ..new_asset("Drill", Some(garage))
+                },
+            )
+            .await
+            .unwrap()
+            .id;
+        let rename = PartialAsset {
+            name: Some(AssetName::from("Hammer drill")),
+            ..Default::default()
+        };
+        let describe = |text| PartialAsset {
+            description: Some(AssetDescription::parse(text)),
+            ..Default::default()
+        };
+
+        for (changes, expected) in [
+            (PartialAsset::default(), ("Drill", Some("Corded"))),
+            (rename, ("Hammer drill", Some("Corded"))),
+            (describe("Cordless"), ("Hammer drill", Some("Cordless"))),
+            (describe(""), ("Hammer drill", None)),
+        ] {
+            command
+                .update_asset(tenant_id, drill, changes)
+                .await
+                .unwrap();
+            let asset = query
+                .get_asset_by_id(tenant_id, drill)
+                .await
+                .unwrap()
+                .unwrap()
+                .asset;
+            let description = asset.description.as_ref().map(AssetDescription::as_str);
+            assert_eq!((asset.name.as_str(), description), expected);
+            assert_eq!(asset.parent, Some(garage));
+        }
+    }
+
+    #[sqlx::test]
+    async fn text_search_covers_names_and_descriptions(pool: PgPool) {
+        let tenant_id = insert_test_tenant(&pool).await;
+        let other_tenant = insert_test_tenant(&pool).await;
+        let command = PostgresAssetCommand::new(pool.clone());
+        let query = PostgresAssetQuery::new(pool);
+        for (tenant, name, description) in [
+            (tenant_id, "Drill", "Cordless, 100% charged"),
+            (tenant_id, "Cordless kettle", ""),
+            (tenant_id, "Spanner", "10mm"),
+            (other_tenant, "Foreign", "Cordless"),
+        ] {
+            let asset = NewAsset {
+                description: AssetDescription::parse(description),
+                ..new_asset(name, None)
+            };
+            command.create_asset(tenant, asset).await.unwrap();
+        }
+
+        for (text, expected) in [
+            ("cordLESS", vec!["Cordless kettle", "Drill"]),
+            ("0%", vec!["Drill"]),
+            ("spanner", vec!["Spanner"]),
+            ("saw", vec![]),
+        ] {
+            let search = AssetSearchQuery {
+                text: Some(text.into()),
+                ..Default::default()
+            };
+            let found = query.search_assets(tenant_id, &search).await.unwrap();
+            let names: Vec<_> = found.iter().map(|a| a.asset.name.as_str()).collect();
+            assert_eq!(names, expected, "{text}");
         }
     }
 
@@ -679,16 +725,13 @@ mod postgres_tests {
         let tenant_b = insert_test_tenant(&pool).await;
         let command = PostgresAssetCommand::new(pool.clone());
         let tags = PostgresTags::new(pool.clone());
-        let asset = command
-            .create_asset(tenant_a, AssetName::from("Thing"), None)
-            .await
-            .unwrap();
+        let asset = create(&command, tenant_a, "Thing", None).await;
         let foreign = tags
             .ensure_tag(tenant_b, TagName::parse("orphan").unwrap())
             .await
             .unwrap();
         let err = tags
-            .set_asset_tags(tenant_a, asset.id, vec![foreign.id])
+            .set_asset_tags(tenant_a, asset, vec![foreign.id])
             .await
             .unwrap_err();
         assert_eq!(err, TagCommandError::TagNotFound);
@@ -699,21 +742,18 @@ mod postgres_tests {
         let tenant_id = insert_test_tenant(&pool).await;
         let command = PostgresAssetCommand::new(pool.clone());
         let tags = PostgresTags::new(pool.clone());
-        let asset = command
-            .create_asset(tenant_id, AssetName::from("Camera"), None)
-            .await
-            .unwrap();
+        let asset = create(&command, tenant_id, "Camera", None).await;
         let tag = tags
             .ensure_tag(tenant_id, TagName::parse("photo").unwrap())
             .await
             .unwrap();
-        tags.set_asset_tags(tenant_id, asset.id, vec![tag.id])
+        tags.set_asset_tags(tenant_id, asset, vec![tag.id])
             .await
             .unwrap();
 
         let query = PostgresAssetQuery::new(pool.clone());
         let by_id = query
-            .get_asset_by_id(tenant_id, asset.id)
+            .get_asset_by_id(tenant_id, asset)
             .await
             .unwrap()
             .unwrap();
@@ -751,7 +791,7 @@ mod postgres_tests {
         let tags = PostgresTags::new(pool.clone());
         let search = AssetSearchQuery {
             name: Some("Camera".into()),
-            fuzzyname: None,
+            ..Default::default()
         };
         let id = AssetId::from(1);
         pool.close().await;

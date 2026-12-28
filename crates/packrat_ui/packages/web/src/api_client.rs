@@ -48,6 +48,8 @@ pub struct AssetDto {
     pub id: i64,
     pub tenant_id: i64,
     pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
     pub parent_id: Option<i64>,
     pub created: String,
     pub deleted: Option<String>,
@@ -78,10 +80,18 @@ pub struct LoginDto {
 }
 
 #[derive(Debug, Serialize)]
-struct CreateAssetRequest {
-    name: String,
+pub struct CreateAssetRequest {
+    pub name: String,
+    pub description: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    parent_id: Option<i64>,
+    pub parent_id: Option<i64>,
+}
+
+/// `None` fields are left unchanged. A blank description clears it.
+#[derive(Debug, Default, Serialize)]
+pub struct UpdateAssetRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 fn tenant_assets_base(base: &str, tenant_id: i64) -> String {
@@ -198,26 +208,22 @@ pub async fn fetch_api_status(base: &str) -> (Result<HealthDto, String>, Result<
 
 #[derive(Debug, Serialize)]
 struct SearchAssetsRequest {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    fuzzyname: Option<String>,
+    text: String,
 }
 
 pub async fn search_assets(
     base: &str,
     tenant_id: i64,
-    fuzzyname: &str,
+    text: &str,
     token: Option<&str>,
 ) -> Result<Vec<AssetDto>, String> {
-    let needle = fuzzyname.trim();
+    let needle = text.trim();
     if needle.is_empty() {
         return Err("Search text must not be empty.".into());
     }
     let url = format!("{}/search", tenant_assets_base(base, tenant_id));
     let body = SearchAssetsRequest {
-        name: None,
-        fuzzyname: Some(needle.to_string()),
+        text: needle.to_string(),
     };
     let resp = with_bearer(reqwest::Client::new().post(&url).json(&body), token)
         .send()
@@ -290,13 +296,11 @@ pub async fn list_child_assets(
 pub async fn create_asset(
     base: &str,
     tenant_id: i64,
-    name: String,
-    parent_id: Option<i64>,
+    body: &CreateAssetRequest,
     token: Option<&str>,
 ) -> Result<AssetDto, String> {
     let url = tenant_assets_base(base, tenant_id);
-    let body = CreateAssetRequest { name, parent_id };
-    let resp = with_bearer(reqwest::Client::new().post(&url).json(&body), token)
+    let resp = with_bearer(reqwest::Client::new().post(&url).json(body), token)
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -305,6 +309,24 @@ pub async fn create_asset(
     }
     let wrapped: SuccessBody<AssetDto> = resp.json().await.map_err(|e| e.to_string())?;
     Ok(wrapped.data)
+}
+
+pub async fn update_asset(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    body: &UpdateAssetRequest,
+    token: Option<&str>,
+) -> Result<(), String> {
+    let url = format!("{}/{}", tenant_assets_base(base, tenant_id), id);
+    let resp = with_bearer(reqwest::Client::new().patch(&url).json(body), token)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(map_api_error(resp).await);
+    }
+    Ok(())
 }
 
 pub async fn delete_asset(

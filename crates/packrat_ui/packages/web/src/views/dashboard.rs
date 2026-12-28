@@ -50,7 +50,7 @@ pub fn Dashboard() -> Element {
                 class: "space-y-1",
                 h1 { class: "text-2xl font-semibold text-ui-text tracking-tight", "Dashboard" }
                 p { class: "text-sm text-ui-text-muted max-w-2xl leading-relaxed",
-                    "Search assets by name. Recent opens stay in this browser only. ",
+                    "Search assets by name or description. Recent opens stay in this browser only. ",
                     "API URL and health checks are under Debug."
                 }
                 {
@@ -75,7 +75,7 @@ pub fn Dashboard() -> Element {
                 class: "rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-5 space-y-4 max-w-2xl",
                 h2 { class: "text-lg font-medium text-ui-text", "Search assets" }
                 p { class: "text-sm text-ui-text-muted",
-                    "Case-insensitive partial match on the asset name. Click a result to open its page."
+                    "Case-insensitive partial match on the name or description. Click a result to open its page."
                 }
                 div {
                     class: "flex flex-col sm:flex-row gap-3 sm:items-end",

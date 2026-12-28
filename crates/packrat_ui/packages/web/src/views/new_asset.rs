@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use super::recent_store::{remember_recent, RecentBrief};
-use crate::api_client;
+use crate::api_client::{self, CreateAssetRequest};
 use crate::Route;
 
 #[component]
@@ -11,6 +11,7 @@ pub fn NewAsset(tenant_id: i64) -> Element {
     let recent = use_context::<Signal<Vec<RecentBrief>>>();
 
     let mut name = use_signal(String::new);
+    let mut description = use_signal(String::new);
     let mut parent_sel = use_signal(String::new);
     let mut flash = use_signal(|| Option::<String>::None);
     let mut last_created = use_signal(|| Option::<(i64, i64)>::None);
@@ -33,7 +34,7 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                 class: "space-y-1",
                 h1 { class: "text-2xl font-semibold text-ui-text tracking-tight", "New asset" }
                 p { class: "text-sm text-ui-text-muted",
-                    "Name is required. Parent is optional — pick an existing asset or leave this row at the top level."
+                    "Only the name is required. Pick a parent to nest the asset, or leave it at the top level."
                 }
             }
 
@@ -48,6 +49,18 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                         placeholder: "e.g. Canon R5",
                         value: "{name}",
                         oninput: move |e| *name.write() = e.value(),
+                    }
+                }
+
+                label {
+                    class: "flex flex-col gap-2 text-sm text-ui-text-muted",
+                    span { "Description (optional)" }
+                    textarea {
+                        class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-ui-text placeholder:text-ui-text-dim focus:outline-none focus:ring-2 focus:ring-ui-secondary",
+                        rows: 3,
+                        placeholder: "e.g. Bought second-hand, spare battery in the case",
+                        value: "{description}",
+                        oninput: move |e| description.set(e.value()),
                     }
                 }
 
@@ -101,6 +114,11 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                                     }
                                 },
                             };
+                            let body = CreateAssetRequest {
+                                name: n,
+                                description: description(),
+                                parent_id,
+                            };
                             let recent_sig = recent;
                             let token = auth_token();
                             let tid = tenant_id;
@@ -111,8 +129,7 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                                 match api_client::create_asset(
                                         &base,
                                         tid,
-                                        n,
-                                        parent_id,
+                                        &body,
                                         token.as_deref(),
                                     )
                                     .await
@@ -127,6 +144,7 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                                         last_created.set(Some((asset.tenant_id, asset.id)));
                                         flash.set(Some(format!("Created “{}”.", asset.name)));
                                         name.write().clear();
+                                        description.write().clear();
                                         parent_sel.write().clear();
                                         *list_gen.write() += 1;
                                     }
