@@ -5,8 +5,8 @@ pub mod use_cases;
 pub use asset_with_tags::AssetWithTags;
 pub use ports::{
     AssetCommandError, AssetCommandPort, AssetQueryError, AssetQueryPort, AssetSearchQuery,
-    AuthorizationQueryPort, ReadinessPort, TagCommandError, TagCommandPort, TagQueryError,
-    TagQueryPort, TenantCommandError, TenantCommandPort, TenantMembershipQueryPort,
+    AuthorizationQueryPort, PasswordHasherPort, ReadinessPort, TagCommandError, TagCommandPort,
+    TagQueryError, TagQueryPort, TenantCommandError, TenantCommandPort, TenantMembershipQueryPort,
     UserCommandError, UserCommandPort, UserQueryError, UserQueryPort, UserSessionCommandError,
     UserSessionCommandPort, UserSessionQueryError, UserSessionQueryPort,
 };

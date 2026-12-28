@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use packrat_domain::user::{Email, PasswordHash, User};
+use packrat_domain::user::{Email, User};
 
-use crate::{UserCommandError, UserCommandPort, UserQueryPort};
+use crate::{PasswordHasherPort, UserCommandError, UserCommandPort, UserQueryPort};
 
 pub const MIN_PASSWORD_LENGTH: usize = 8;
 
@@ -44,13 +44,19 @@ impl From<UserCommandError> for CreateUserError {
 pub struct CreateUserUseCase {
     user_command: Arc<dyn UserCommandPort>,
     user_query: Arc<dyn UserQueryPort>,
+    password_hasher: Arc<dyn PasswordHasherPort>,
 }
 
 impl CreateUserUseCase {
-    pub fn new(user_command: Arc<dyn UserCommandPort>, user_query: Arc<dyn UserQueryPort>) -> Self {
+    pub fn new(
+        user_command: Arc<dyn UserCommandPort>,
+        user_query: Arc<dyn UserQueryPort>,
+        password_hasher: Arc<dyn PasswordHasherPort>,
+    ) -> Self {
         Self {
             user_command,
             user_query,
+            password_hasher,
         }
     }
 
@@ -77,7 +83,11 @@ impl CreateUserUseCase {
             return Err(CreateUserError::DuplicateEmail);
         }
 
-        let password_hash = PasswordHash::generate(password).map_err(CreateUserError::Internal)?;
+        let password_hash = self
+            .password_hasher
+            .hash(password)
+            .await
+            .map_err(CreateUserError::Internal)?;
 
         Ok(self.user_command.create_user(email, password_hash).await?)
     }

@@ -90,3 +90,14 @@ async fn signup_rejects_empty_and_short_passwords() {
         );
     }
 }
+
+#[tokio::test]
+async fn signup_can_be_disabled() {
+    let app = TestApp::with_signup_disabled();
+    let signup = json!({ "email": "new@example.com", "password": "correct horse" });
+
+    let (status, body) = app.post("/api/users", signup).await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"]["message"], "signup is disabled");
+}

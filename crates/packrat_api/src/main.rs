@@ -2,12 +2,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use packrat_api::{AppState, build_app};
+use packrat_api::{AppState, build_app, parse_flag, parse_origins};
 use packrat_infrastructure::{
-    PostgresAssetCommand, PostgresAssetQuery, PostgresAuthorizationQuery, PostgresReadiness,
-    PostgresTags, PostgresTenantCommand, PostgresTenantQuery, PostgresUserCommand,
-    PostgresUserQuery, PostgresUserSessionCommand, PostgresUserSessionQuery, connect_pool,
-    run_migrations,
+    BlockingPasswordHasher, PostgresAssetCommand, PostgresAssetQuery, PostgresAuthorizationQuery,
+    PostgresReadiness, PostgresTags, PostgresTenantCommand, PostgresTenantQuery,
+    PostgresUserCommand, PostgresUserQuery, PostgresUserSessionCommand, PostgresUserSessionQuery,
+    connect_pool, run_migrations,
 };
 
 /// Must stay below Docker's default 10-second stop timeout.
@@ -26,6 +26,10 @@ fn static_ui_dir() -> Option<PathBuf> {
             None
         }
     })
+}
+
+fn setting(name: &str) -> Option<String> {
+    std::env::var(name).ok()
 }
 
 async fn shutdown_signal() {
@@ -63,6 +67,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let database_url = std::env::var("DATABASE_URL")?;
     let listen = std::env::var("LISTEN_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
 
+    let signup_enabled = parse_flag(
+        "PACKRAT_SIGNUP_ENABLED",
+        setting("PACKRAT_SIGNUP_ENABLED").as_deref(),
+        true,
+    )?;
+    let cors_origins = parse_origins(
+        "PACKRAT_CORS_ORIGINS",
+        setting("PACKRAT_CORS_ORIGINS").as_deref(),
+    )?;
+
     let pool = connect_pool(&database_url).await?;
     run_migrations(&pool).await?;
 
@@ -82,9 +96,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         authorization: Arc::new(PostgresAuthorizationQuery::new(pool)),
         tag_command: tags.clone(),
         tag_query: tags,
+        password_hasher: Arc::new(BlockingPasswordHasher::new(
+            std::thread::available_parallelism().map_or(1, usize::from),
+        )),
+        signup_enabled,
     };
 
-    let app = build_app(state, static_ui);
+    let app = build_app(state, static_ui, cors_origins);
 
     let listener = tokio::net::TcpListener::bind(&listen).await?;
     tracing::info!("listening on http://{}", listen);

@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use axum::Router;
 use axum::body::Body;
-use axum::http::{Method, Request, StatusCode, header};
+use axum::http::{HeaderValue, Method, Request, StatusCode, header};
+use axum::response::Response;
 use http_body_util::BodyExt;
 use packrat_api::{AppState, build_app};
 use packrat_application::*;
@@ -17,6 +18,7 @@ use packrat_domain::asset::{Asset, AssetId, AssetName, AssetTimestamp};
 use packrat_domain::tag::{Tag, TagId, TagName};
 use packrat_domain::tenant::{Tenant, TenantId, TenantName};
 use packrat_domain::user::{Email, PasswordHash, User, UserId};
+use packrat_infrastructure::BlockingPasswordHasher;
 use serde_json::Value;
 use tower::ServiceExt;
 
@@ -72,6 +74,18 @@ pub struct TestApp {
 
 impl TestApp {
     pub fn new() -> Self {
+        Self::build(true, &[])
+    }
+
+    pub fn with_signup_disabled() -> Self {
+        Self::build(false, &[])
+    }
+
+    pub fn with_cors_origins(origins: &[&'static str]) -> Self {
+        Self::build(true, origins)
+    }
+
+    fn build(signup_enabled: bool, cors_origins: &[&'static str]) -> Self {
         let store = Arc::new(InMemory::default());
         let state = AppState {
             readiness: store.clone(),
@@ -86,10 +100,20 @@ impl TestApp {
             authorization: store.clone(),
             tag_command: store.clone(),
             tag_query: store.clone(),
+            password_hasher: Arc::new(BlockingPasswordHasher::new(4)),
+            signup_enabled,
         };
         Self {
             store,
-            router: build_app(state, None),
+            router: build_app(
+                state,
+                None,
+                cors_origins
+                    .iter()
+                    .copied()
+                    .map(HeaderValue::from_static)
+                    .collect(),
+            ),
         }
     }
 
@@ -98,6 +122,10 @@ impl TestApp {
         let session = UserSession::new(hash, UserId::from(1), 1);
         self.store.sessions.lock().unwrap().push(session);
         token
+    }
+
+    pub async fn respond(&self, request: Request<Body>) -> Response {
+        self.router.clone().oneshot(request).await.unwrap()
     }
 
     pub async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
@@ -119,7 +147,7 @@ impl TestApp {
             request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
         }
         let request = request.body(Body::from(body.to_string())).unwrap();
-        let response = self.router.clone().oneshot(request).await.unwrap();
+        let response = self.respond(request).await;
         let status = response.status();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         (
