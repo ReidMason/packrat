@@ -134,14 +134,6 @@ pub struct GroupPhotoDto {
     pub model_problem: Option<ModelProblem>,
 }
 
-/// What an uploaded photo became.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum AddedPhotoDto {
-    GroupPhoto(GroupPhotoDto),
-    Draft(DraftDto),
-}
-
 /// Where a draft would go if approved now.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -856,7 +848,7 @@ pub async fn add_photo(
     location_id: Option<i64>,
     several_things: bool,
     token: Option<&str>,
-) -> Result<AddedPhotoDto, String> {
+) -> Result<(), String> {
     let location = location_id.map(|id| ("location_id", id.to_string()));
     let several = several_things.then(|| ("several_things", "true".to_string()));
     let query: Vec<_> = location.into_iter().chain(several).collect();
@@ -865,13 +857,8 @@ pub async fn add_photo(
         .query(&query)
         .header(CONTENT_TYPE, photo.media_type)
         .body(photo.bytes);
-    let resp = send(req, token).await?;
-    if several_things {
-        let body: SuccessBody<AddedPhotoDto> = resp.json().await.map_err(|e| e.to_string())?;
-        return Ok(body.data);
-    }
-    let body: SuccessBody<DraftDto> = resp.json().await.map_err(|e| e.to_string())?;
-    Ok(AddedPhotoDto::Draft(body.data))
+    send(req, token).await?;
+    Ok(())
 }
 
 pub async fn list_group_photos(

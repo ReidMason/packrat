@@ -2,7 +2,7 @@
 use dioxus::html::FileData;
 use dioxus::prelude::*;
 
-use crate::api_client::{self, AddedPhotoDto, DraftDto};
+use crate::api_client;
 use crate::photo;
 
 #[derive(Clone, PartialEq)]
@@ -12,8 +12,6 @@ pub struct ChosenPhoto {
     pub location_id: Option<i64>,
     /// Shows several things, which should each become a draft.
     pub several_things: bool,
-    /// Chosen by itself, so its draft opens once it is added.
-    pub alone: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -52,7 +50,6 @@ pub struct Uploads {
     /// How many photos the last batch added.
     pub added: Signal<usize>,
     pub failed: Signal<Vec<FailedPhoto>>,
-    pub to_open: Signal<Option<DraftDto>>,
     /// Goes up when a batch ends, so the inbox knows to refresh.
     pub batches_ended: Signal<u32>,
 }
@@ -63,7 +60,6 @@ impl Uploads {
             progress: Signal::new(None),
             added: Signal::new(0),
             failed: Signal::new(vec![]),
-            to_open: Signal::new(None),
             batches_ended: Signal::new(0),
         }
     }
@@ -72,7 +68,6 @@ impl Uploads {
     pub fn forget(mut self) {
         self.failed.set(vec![]);
         self.added.set(0);
-        self.to_open.set(None);
     }
 
     /// Tries again, in the location each photo was meant for unless another is given.
@@ -110,7 +105,7 @@ impl Uploads {
         self.added.set(0);
         self.progress.set(Some(Progress { done: 0, total }));
 
-        // Outlives the inbox, so opening a draft doesn't lose the rest of the batch.
+        // Outlives the page, so leaving it doesn't lose the rest of the batch.
         dioxus::core::spawn_forever(async move {
             for (index, photo) in photos.into_iter().enumerate() {
                 let added = add(&base, &photo, token.as_deref()).await;
@@ -119,12 +114,7 @@ impl Uploads {
                     break;
                 }
                 match added {
-                    Ok(added) => {
-                        self.added += 1;
-                        if photo.alone && total == 1 {
-                            self.to_open.set(draft_to_open(added));
-                        }
-                    }
+                    Ok(()) => self.added += 1,
                     Err(message) => self.failed.write().push(FailedPhoto { photo, message }),
                 }
                 self.progress.set(Some(Progress {
@@ -138,19 +128,7 @@ impl Uploads {
     }
 }
 
-// A group photo has nothing to edit, so it leaves the person where they are.
-fn draft_to_open(added: AddedPhotoDto) -> Option<DraftDto> {
-    match added {
-        AddedPhotoDto::Draft(draft) => Some(draft),
-        AddedPhotoDto::GroupPhoto(_) => None,
-    }
-}
-
-async fn add(
-    base: &str,
-    photo: &ChosenPhoto,
-    token: Option<&str>,
-) -> Result<AddedPhotoDto, String> {
+async fn add(base: &str, photo: &ChosenPhoto, token: Option<&str>) -> Result<(), String> {
     let shrunk = photo::shrink(&photo.file).await?;
     api_client::add_photo(
         base,
@@ -166,17 +144,6 @@ async fn add(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_a_draft_opens_once_it_is_added() {
-        use crate::review::{sample_draft, sample_group_photo};
-
-        let draft = sample_draft(4);
-        let opened = draft_to_open(AddedPhotoDto::Draft(draft.clone()));
-        assert!(opened == Some(draft));
-        let group_photo = AddedPhotoDto::GroupPhoto(sample_group_photo(4));
-        assert!(draft_to_open(group_photo).is_none());
-    }
 
     #[test]
     fn a_new_location_only_replaces_those_in_its_own_workspace() {

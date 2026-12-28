@@ -1,5 +1,7 @@
 use dioxus::prelude::*;
 
+use super::add_photos::AddPhotos;
+use super::choice::Choice;
 use super::location_picker::{LocationChoice, LocationPicker};
 use super::recent_store::{remember_recent, RecentBrief};
 use super::suggest_details::{stop_suggesting, Edited, SuggestDetails};
@@ -15,6 +17,7 @@ pub fn NewAsset(tenant_id: i64) -> Element {
     let AssetEditingRefused(refused) = use_context();
     let recent = use_context::<Signal<Vec<RecentBrief>>>();
 
+    let mut by_hand = use_signal(|| false);
     let mut name = use_signal(String::new);
     let mut description = use_signal(String::new);
     let mut location = use_signal(LocationChoice::default);
@@ -52,13 +55,43 @@ pub fn NewAsset(tenant_id: i64) -> Element {
             div {
                 class: "space-y-1",
                 h1 { class: "text-2xl font-semibold text-ui-text tracking-tight", "New asset" }
-                p { class: "text-sm text-ui-text-muted",
-                    "Only the name is required. Pick the container it is stored in, or leave it at the top level."
+            }
+
+            fieldset {
+                legend { class: "mb-2 text-sm text-ui-text-muted", "How do you want to add it?" }
+                div {
+                    class: "grid gap-3 sm:grid-cols-2",
+                    Choice {
+                        group: "how",
+                        label: "From photos",
+                        hint: "Review them in the inbox before they become assets.",
+                        checked: !by_hand(),
+                        on_pick: move |_| by_hand.set(false),
+                    }
+                    Choice {
+                        group: "how",
+                        label: "Enter by hand",
+                        hint: "Type the details of one asset yourself.",
+                        checked: by_hand(),
+                        on_pick: move |_| by_hand.set(true),
+                    }
                 }
             }
 
+            if !by_hand() {
+                div {
+                    class: "rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-6",
+                    AddPhotos { tenant_id }
+                }
+            }
+
+            // Hidden rather than removed, so switching to photos and back keeps what was typed.
             div {
-                class: "rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-6 space-y-5",
+                class: if by_hand() { "rounded-xl border border-ui-bg-dim bg-ui-bg-accent p-6 space-y-5" } else { "hidden" },
+
+                p { class: "text-sm text-ui-text-muted",
+                    "Only the name is required. Pick the container it is stored in, or leave it at the top level."
+                }
 
                 label {
                     class: "flex flex-col gap-2 text-sm text-ui-text-muted",

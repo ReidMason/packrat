@@ -45,7 +45,7 @@ Models are stored in `./data/ollama`. There is no recommended model yet; [#80](h
 
 ### Several things in one photo
 
-To catalogue a whole drawer at once, lay the things out with a gap between them, tick "Several things in each photo" in the inbox and add the photo. The model finds the things in it, and Packrat replaces the photo with one draft per thing, each showing only its own part of the photo. The model then fills in each draft as usual.
+To catalogue a whole drawer at once, lay the things out with a gap between them, choose "Add new asset", then "From photos" and "Several things", and add the photo. The model finds the things in it, and Packrat replaces the photo with one draft per thing, each showing only its own part of the photo. The model then fills in each draft as usual.
 
 - Leave gaps. Things that overlap or sit close together may be missed, or show up in each other's pictures.
 - Identical things become one draft, whose description says how many there are.

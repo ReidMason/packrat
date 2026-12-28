@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use super::add_photos::AddPhotos;
+use super::add_photos::UploadStatus;
 use super::confirm_discard::ConfirmDiscard;
 use super::photo_image::PhotoImage;
 use super::recent_store::{remember_recent, RecentBrief};
@@ -103,7 +103,12 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
             }
 
             if can_edit() {
-                AddPhotos { tenant_id }
+                Link {
+                    class: "inline-flex rounded-lg border border-ui-primary px-4 py-2.5 text-sm font-medium text-ui-primary hover:bg-ui-primary/10",
+                    to: Route::NewAsset { tenant_id: tenant_id() },
+                    "Add photos"
+                }
+                UploadStatus { tenant_id }
             }
 
             match inbox() {
