@@ -61,7 +61,6 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
         rows.retain(|row| row.draft.tenant_id == tenant_id());
         let rows = update_rows(&rows, newest);
         shown.set(rows.clone());
-        // The menu counts drafts, and splitting a group photo adds some.
         let before = shown_group_photos.replace(group_photos.clone());
         if group_photos_changed(&before, &group_photos) {
             inbox_version += 1;

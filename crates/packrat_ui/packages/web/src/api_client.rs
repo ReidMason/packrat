@@ -1,6 +1,7 @@
 //! HTTP client for the Packrat Axum API (`/api/*`).
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use reqwest::{RequestBuilder, StatusCode};
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 use crate::photo::Photo;
@@ -795,14 +796,20 @@ pub async fn list_drafts(
     Ok(body.data)
 }
 
-/// How many drafts are in the inbox, or `None` for someone who can't edit assets.
+/// How many drafts and group photos are in the inbox, or `None` for someone who can't edit assets.
 pub async fn inbox_size(
     base: &str,
     tenant_id: i64,
     token: Option<&str>,
 ) -> Result<Option<usize>, String> {
-    let req = reqwest::Client::new().get(tenant_drafts_url(base, tenant_id));
-    let resp = with_bearer(req, token)
+    // Before the drafts, so a photo split in between is counted twice, not left out.
+    let group_photos = count(tenant_group_photos_url(base, tenant_id), token).await?;
+    let drafts = count(tenant_drafts_url(base, tenant_id), token).await?;
+    Ok(group_photos.zip(drafts).map(|(a, b)| a + b))
+}
+
+async fn count(url: String, token: Option<&str>) -> Result<Option<usize>, String> {
+    let resp = with_bearer(reqwest::Client::new().get(url), token)
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -812,7 +819,7 @@ pub async fn inbox_size(
     if !resp.status().is_success() {
         return Err(map_api_error(resp).await);
     }
-    let body: SuccessBody<Vec<DraftDto>> = resp.json().await.map_err(|e| e.to_string())?;
+    let body: SuccessBody<Vec<IgnoredAny>> = resp.json().await.map_err(|e| e.to_string())?;
     Ok(Some(body.data.len()))
 }
 

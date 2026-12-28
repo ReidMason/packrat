@@ -5,7 +5,7 @@ use crate::api_client::{self, DraftDto, DraftState, GroupPhotoDto, ModelProblem}
 use crate::polling::Pace;
 use crate::Route;
 
-/// Goes up when a draft is approved from the inbox, which stays open.
+/// Goes up when the number of things in the inbox may have changed while it stays open.
 #[derive(Clone, Copy)]
 pub struct InboxVersion(pub Signal<u32>);
 
