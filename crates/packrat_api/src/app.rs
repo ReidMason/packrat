@@ -18,6 +18,7 @@ use crate::handlers::drafts::{
     list_drafts_handler,
 };
 use crate::handlers::health::health_handler;
+use crate::handlers::locations::suggest_locations_handler;
 use crate::handlers::ready::ready_handler;
 use crate::handlers::tags::{ensure_tag_handler, search_tags_handler, set_asset_tags_handler};
 use crate::handlers::tenants::{create_tenant_handler, list_my_tenants_handler};
@@ -64,6 +65,10 @@ fn api_router(state: AppState) -> Router {
             get(get_asset_handler)
                 .patch(update_asset_handler)
                 .delete(delete_asset_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/locations/suggestions",
+            post(suggest_locations_handler),
         )
         .route(
             "/tenants/{tenant_id}/drafts",

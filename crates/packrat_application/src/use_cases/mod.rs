@@ -7,7 +7,7 @@ pub mod user;
 
 pub use asset::{
     create_asset, delete_asset, get_asset, list_assets, list_child_assets, search_assets,
-    update_asset,
+    suggest_locations, update_asset,
 };
 pub use draft::{
     GetDraftPhotoError, add_draft, discard_draft, get_draft, get_draft_photo, list_drafts,

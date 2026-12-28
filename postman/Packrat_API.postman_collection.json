@@ -151,6 +151,25 @@
           "response": []
         },
         {
+          "name": "Suggest locations",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Camping stove\",\n  \"description\": \"Runs on gas\",\n  \"tags\": [\"Camping\"]\n}"
+            },
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/locations/suggestions",
+            "description": "Requires `Authorization: Bearer <token>`. Returns up to three containers that suit the asset described, best first, each with `reasons`. An empty list means there is no good match. All body fields are optional and nothing is saved. Set `asset_id` for an existing asset, so that it is not suggested itself or anything inside it. **403** if the user lacks `assets.read` (or parent) for this tenant."
+          },
+          "response": []
+        },
+        {
           "name": "Create asset",
           "request": {
             "method": "POST",

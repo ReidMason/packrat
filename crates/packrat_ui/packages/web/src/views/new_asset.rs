@@ -1,5 +1,6 @@
 use dioxus::prelude::*;
 
+use super::location_picker::LocationPicker;
 use super::recent_store::{remember_recent, RecentBrief};
 use super::tag_picker::{unfinished_tag, TagPicker};
 use crate::api_client::{self, CreateAssetRequest};
@@ -13,7 +14,7 @@ pub fn NewAsset(tenant_id: i64) -> Element {
 
     let mut name = use_signal(String::new);
     let mut description = use_signal(String::new);
-    let mut location_sel = use_signal(String::new);
+    let mut location = use_signal(|| Option::<i64>::None);
     let mut is_container = use_signal(|| false);
     let mut tags = use_signal(Vec::<String>::new);
     let tag_text = use_signal(String::new);
@@ -21,18 +22,6 @@ pub fn NewAsset(tenant_id: i64) -> Element {
     let mut last_created = use_signal(|| Option::<(i64, i64)>::None);
     let mut busy = use_signal(|| false);
     let mut list_gen = use_signal(|| 0u32);
-
-    let containers = use_resource(move || {
-        let _ = list_gen();
-        let base = api_base();
-        let token = auth_token();
-        let tid = tenant_id;
-        async move {
-            let mut assets = api_client::list_assets(&base, tid, token.as_deref()).await?;
-            assets.retain(|asset| asset.is_container);
-            Ok::<_, String>(assets)
-        }
-    });
 
     rsx! {
         div {
@@ -74,40 +63,6 @@ pub fn NewAsset(tenant_id: i64) -> Element {
 
                 div {
                     class: "flex flex-col gap-2 text-sm text-ui-text-muted",
-                    span { "Location" }
-                    match containers() {
-                        None => rsx! {
-                            p { class: "text-sm text-ui-text-dim", "Loading containers…" }
-                        },
-                        Some(Err(err)) => rsx! {
-                            p { class: "text-sm text-ui-error", "{err}" }
-                        },
-                        Some(Ok(list)) => rsx! {
-                            select {
-                                aria_label: "Location",
-                                class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-ui-text focus:outline-none focus:ring-2 focus:ring-ui-secondary",
-                                value: "{location_sel}",
-                                onchange: move |e| *location_sel.write() = e.value(),
-                                option { value: "", "— None (top level) —" }
-                                for row in list.iter() {
-                                    option {
-                                        key: "{row.id}",
-                                        value: "{row.id}",
-                                        "{row.name}"
-                                    }
-                                }
-                            }
-                            if list.is_empty() {
-                                p { class: "text-xs text-ui-text-dim",
-                                    "No containers yet. Mark an asset as a container to store others in it."
-                                }
-                            }
-                        },
-                    }
-                }
-
-                div {
-                    class: "flex flex-col gap-2 text-sm text-ui-text-muted",
                     span { "Tags (optional)" }
                     TagPicker {
                         tenant_id,
@@ -116,6 +71,17 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                         on_change: move |changed| tags.set(changed),
                         disabled: busy(),
                     }
+                }
+
+                LocationPicker {
+                    tenant_id,
+                    name,
+                    description,
+                    tags,
+                    selected: location(),
+                    on_change: move |picked| location.set(picked),
+                    refresh: list_gen,
+                    disabled: busy(),
                 }
 
                 label {
@@ -149,20 +115,10 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                                 flash.set(Some(message));
                                 return;
                             }
-                            let parent_id = match location_sel().trim() {
-                                "" => None,
-                                s => match s.parse::<i64>() {
-                                    Ok(id) => Some(id),
-                                    Err(_) => {
-                                        flash.set(Some("Choose a location from the list.".into()));
-                                        return;
-                                    }
-                                },
-                            };
                             let body = CreateAssetRequest {
                                 name: n,
                                 description: description(),
-                                parent_id,
+                                parent_id: location(),
                                 is_container: is_container(),
                                 tags: tags(),
                             };
@@ -192,7 +148,7 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                                         flash.set(Some(format!("Created “{}”.", asset.name)));
                                         name.write().clear();
                                         description.write().clear();
-                                        location_sel.write().clear();
+                                        location.set(None);
                                         is_container.set(false);
                                         tags.write().clear();
                                         *list_gen.write() += 1;

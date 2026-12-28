@@ -2,6 +2,7 @@ pub mod assets;
 pub mod auth;
 pub mod drafts;
 pub mod health;
+pub mod locations;
 pub mod ready;
 pub mod tags;
 pub mod tenants;
