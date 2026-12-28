@@ -18,19 +18,21 @@ Open <http://localhost:3000> and create an account. Data is stored in `./data/po
 
 Packrat can suggest an asset's name, description, tags and whether it is a container. This is off until you connect a model behind an OpenAI-style chat API, such as [Ollama](https://ollama.com), llama.cpp or vLLM. The model must support image input to read photos, and replies that follow a JSON schema.
 
+Use the largest model your server can run well. We recommend `qwen3-vl:8b-instruct`; if that is too slow or too big, try `qwen3-vl:4b-instruct` or `qwen3-vl:2b-instruct`.
+
 Docker Compose has an optional Ollama service called `model`. To use it, put this in a `.env` file next to `compose.yml`:
 
 ```sh
 COMPOSE_PROFILES=model
 PACKRAT_MODEL_URL=http://model:11434/v1
-PACKRAT_MODEL_NAME=<model>
+PACKRAT_MODEL_NAME=qwen3-vl:8b-instruct
 ```
 
 Then start everything and download the model:
 
 ```sh
 docker compose up -d
-docker compose exec model ollama pull <model>
+docker compose exec model ollama pull qwen3-vl:8b-instruct
 ```
 
 To use a model server you already run, leave out `COMPOSE_PROFILES` and set the URL to match.
@@ -41,7 +43,7 @@ The model server does not have to run all the time. While Packrat can't reach it
 
 If the model is running but takes too long, or its answer can't be used, Packrat tries that draft again after 1, 5, 15, 60 and 240 minutes. After that the draft is marked failed, and people can retry it, or every failed draft in the inbox at once. The server log says what went wrong. A draft that was being filled in when a server crashed goes back in the queue about a minute after a server is running again, which counts as one attempt.
 
-Models are stored in `./data/ollama`. There is no recommended model yet; [#80](https://github.com/ReidMason/packrat/issues/80) will compare some.
+Models are stored in `./data/ollama`.
 
 ### What is sent
 
@@ -84,7 +86,7 @@ This starts the API on port 3000 and the web app with live reload. The API appli
 | `PACKRAT_SIGNUP_ENABLED` | `true` | Set to `false` to stop new accounts being created |
 | `PACKRAT_CORS_ORIGINS` | Unset (the dev server in `just run-api`) | Comma-separated origins allowed to call the API from another site |
 | `PACKRAT_MODEL_URL` | Unset | Base URL of an OpenAI-style API, such as `http://localhost:11434/v1`. Set it with `PACKRAT_MODEL_NAME` to turn on suggestions |
-| `PACKRAT_MODEL_NAME` | Unset | Model to use |
+| `PACKRAT_MODEL_NAME` | Unset | Model to use, such as `qwen3-vl:8b-instruct` |
 | `PACKRAT_MODEL_API_KEY` | Unset | Sent to the model server as a bearer token |
 | `PACKRAT_MODEL_TIMEOUT_SECONDS` | `120` | How long to wait for a suggestion |
 | `RUST_LOG` | `info,tower_http=debug` | Log filter |
