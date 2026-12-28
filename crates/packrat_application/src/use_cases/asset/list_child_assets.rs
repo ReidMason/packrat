@@ -5,7 +5,7 @@ use crate::asset_with_tags::AssetWithTags;
 use crate::ports::AssetQueryPort;
 
 pub async fn execute(
-    port: &impl AssetQueryPort,
+    port: &dyn AssetQueryPort,
     tenant_id: TenantId,
     parent_id: AssetId,
 ) -> Vec<AssetWithTags> {

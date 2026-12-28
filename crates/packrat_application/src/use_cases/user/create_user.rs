@@ -1,129 +1,74 @@
+use std::sync::Arc;
+
 use packrat_domain::user::{Email, PasswordHash, User};
 
-use crate::{UserCommandPort, UserQueryPort};
+use crate::{UserCommandError, UserCommandPort, UserQueryPort};
 
-pub struct CreateUserUseCase<C, Q> {
-    user_command: C,
-    user_query: Q,
+#[derive(Debug, PartialEq, Eq)]
+pub enum CreateUserError {
+    EmptyEmail,
+    InvalidEmail,
+    DuplicateEmail,
+    Internal(String),
 }
 
-impl<C, Q> CreateUserUseCase<C, Q>
-where
-    C: UserCommandPort,
-    Q: UserQueryPort,
-{
-    pub fn new(user_command: C, user_query: Q) -> Self {
+impl std::fmt::Display for CreateUserError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyEmail => write!(f, "email must not be empty"),
+            Self::InvalidEmail => write!(f, "email must contain @"),
+            Self::DuplicateEmail => write!(f, "email already registered"),
+            Self::Internal(msg) => write!(f, "{msg}"),
+        }
+    }
+}
+
+impl std::error::Error for CreateUserError {}
+
+impl From<UserCommandError> for CreateUserError {
+    fn from(err: UserCommandError) -> Self {
+        match err {
+            UserCommandError::DuplicateEmail => Self::DuplicateEmail,
+            UserCommandError::Persist(msg) => Self::Internal(msg),
+        }
+    }
+}
+
+pub struct CreateUserUseCase {
+    user_command: Arc<dyn UserCommandPort>,
+    user_query: Arc<dyn UserQueryPort>,
+}
+
+impl CreateUserUseCase {
+    pub fn new(user_command: Arc<dyn UserCommandPort>, user_query: Arc<dyn UserQueryPort>) -> Self {
         Self {
             user_command,
             user_query,
         }
     }
 
-    pub async fn execute(&self, email: String, password: String) -> Result<User, String> {
+    pub async fn execute(&self, email: &str, password: &str) -> Result<User, CreateUserError> {
+        let email = email.trim();
+        if email.is_empty() {
+            return Err(CreateUserError::EmptyEmail);
+        }
+        if !email.contains('@') {
+            return Err(CreateUserError::InvalidEmail);
+        }
         let email = Email::from(email);
 
         if self
             .user_query
             .get_user_by_email(&email)
             .await
-            .map_err(|err| err.to_string())?
+            .map_err(|err| CreateUserError::Internal(err.to_string()))?
             .is_some()
         {
-            return Err("Email already exists".to_string());
+            return Err(CreateUserError::DuplicateEmail);
         }
 
-        let password_hash = PasswordHash::generate(&password)?;
+        let password_hash = PasswordHash::generate(password).map_err(CreateUserError::Internal)?;
 
-        self.user_command
-            .create_user(email, password_hash)
-            .await
-            .map_err(|err| err.to_string())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::UserQueryError;
-    use crate::UserQueryPort;
-    use crate::use_cases::user::create_user::CreateUserUseCase;
-    use async_trait::async_trait;
-    use packrat_domain::{
-        asset::AssetTimestamp,
-        user::{Email, PasswordHash, User, UserId},
-    };
-
-    use crate::{UserCommandError, UserCommandPort};
-
-    fn some_user(email: Email) -> Option<User> {
-        let id = UserId::from(1);
-        let password_hash = PasswordHash::generate("test_password").unwrap();
-        let timestamp = AssetTimestamp::static_for_tests();
-
-        let user = User::new(id, email, password_hash, timestamp, timestamp);
-
-        Some(user)
-    }
-
-    #[derive(Clone)]
-    struct MockUserRepo {
-        should_find_user: bool,
-    }
-
-    #[async_trait]
-    impl UserCommandPort for MockUserRepo {
-        async fn create_user(
-            &self,
-            email: Email,
-            password_hash: PasswordHash,
-        ) -> Result<User, UserCommandError> {
-            let timestamp = AssetTimestamp::static_for_tests();
-            let user = User::new(UserId::from(1), email, password_hash, timestamp, timestamp);
-
-            Ok(user)
-        }
-    }
-
-    #[async_trait]
-    impl UserQueryPort for MockUserRepo {
-        async fn get_user_by_email(&self, email: &Email) -> Result<Option<User>, UserQueryError> {
-            if self.should_find_user {
-                return Ok(some_user(email.clone()));
-            }
-            Ok(None)
-        }
-        async fn get_user_by_id(&self, _id: UserId) -> Result<Option<User>, UserQueryError> {
-            Ok(None)
-        }
-    }
-
-    #[tokio::test]
-    async fn test_create_success() {
-        let mock = MockUserRepo {
-            should_find_user: false,
-        };
-        let use_case = CreateUserUseCase::new(mock.clone(), mock);
-
-        let result = use_case
-            .execute("new@test.com".to_string(), "test_password".to_string())
-            .await;
-
-        assert!(result.is_ok());
-        let user = result.unwrap();
-        assert_eq!(user.email.as_str(), "new@test.com");
-    }
-
-    #[tokio::test]
-    async fn test_create_fails_if_email_exists() {
-        let mock = MockUserRepo {
-            should_find_user: true,
-        };
-        let use_case = CreateUserUseCase::new(mock.clone(), mock);
-
-        let result = use_case
-            .execute("existing@test.com".to_string(), "test_password".to_string())
-            .await;
-
-        assert!(result.is_err());
-        assert_eq!(result.unwrap_err(), "Email already exists");
+        Ok(self.user_command.create_user(email, password_hash).await?)
     }
 }

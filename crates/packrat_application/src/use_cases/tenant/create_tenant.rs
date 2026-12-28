@@ -4,7 +4,7 @@ use packrat_domain::user::UserId;
 use crate::ports::{TenantCommandError, TenantCommandPort};
 
 pub async fn execute(
-    port: &impl TenantCommandPort,
+    port: &dyn TenantCommandPort,
     user_id: UserId,
     name: TenantName,
 ) -> Result<Tenant, TenantCommandError> {

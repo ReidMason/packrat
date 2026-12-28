@@ -1,6 +1,5 @@
 use axum::Json;
 use axum::http::StatusCode;
-use packrat_application::AuthorizationQueryPort;
 use packrat_domain::PermissionSlug;
 use packrat_domain::tenant::TenantId;
 

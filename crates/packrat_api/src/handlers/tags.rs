@@ -23,7 +23,7 @@ pub async fn search_tags_handler(
         let t = s.trim();
         if t.is_empty() { None } else { Some(t) }
     });
-    let tags = list_tags(state.tags.as_ref(), TenantId::from(tenant_id), prefix).await;
+    let tags = list_tags(state.tag_query.as_ref(), TenantId::from(tenant_id), prefix).await;
     Ok(Json(SuccessBody::new(
         tags.into_iter().map(TagDto::from_tag).collect(),
     )))
@@ -38,7 +38,7 @@ pub async fn ensure_tag_handler(
     ensure_tenant_permission(&state, &session, tenant_id, PermissionSlug::AssetsWrite).await?;
     let name = TagName::parse(&body.name)
         .map_err(|m| (StatusCode::BAD_REQUEST, Json(ErrorBody::message(m))))?;
-    let tag = ensure_tag(state.tags.as_ref(), TenantId::from(tenant_id), name)
+    let tag = ensure_tag(state.tag_command.as_ref(), TenantId::from(tenant_id), name)
         .await
         .map_err(|e| {
             (
@@ -58,7 +58,7 @@ pub async fn set_asset_tags_handler(
     ensure_tenant_permission(&state, &session, tenant_id, PermissionSlug::AssetsWrite).await?;
     let tag_ids: Vec<TagId> = body.tag_ids.into_iter().map(TagId::from).collect();
     set_asset_tags(
-        state.tags.as_ref(),
+        state.tag_command.as_ref(),
         TenantId::from(tenant_id),
         AssetId::from(id),
         tag_ids,

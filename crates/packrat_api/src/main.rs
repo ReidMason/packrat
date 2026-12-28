@@ -1,22 +1,13 @@
-mod app;
-mod authorization;
-mod dto;
-mod handlers;
-mod middleware;
-mod state;
-mod static_ui;
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use packrat_api::{AppState, build_app};
 use packrat_infrastructure::{
     PostgresAssetCommand, PostgresAssetQuery, PostgresAuthorizationQuery, PostgresReadiness,
     PostgresTags, PostgresTenantCommand, PostgresTenantQuery, PostgresUserCommand,
     PostgresUserQuery, PostgresUserSessionCommand, PostgresUserSessionQuery, connect_pool,
     run_migrations,
 };
-
-use crate::state::AppState;
 
 fn static_ui_dir() -> Option<PathBuf> {
     std::env::var("PACKRAT_STATIC_UI").ok().and_then(|s| {
@@ -50,8 +41,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let static_ui = static_ui_dir();
 
+    let tags = Arc::new(PostgresTags::new(pool.clone()));
     let state = AppState {
-        readiness: PostgresReadiness::new(pool.clone()),
+        readiness: Arc::new(PostgresReadiness::new(pool.clone())),
         command: Arc::new(PostgresAssetCommand::new(pool.clone())),
         query: Arc::new(PostgresAssetQuery::new(pool.clone())),
         user_command: Arc::new(PostgresUserCommand::new(pool.clone())),
@@ -60,11 +52,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         user_session_query: Arc::new(PostgresUserSessionQuery::new(pool.clone())),
         tenant_command: Arc::new(PostgresTenantCommand::new(pool.clone())),
         tenant_query: Arc::new(PostgresTenantQuery::new(pool.clone())),
-        authorization: Arc::new(PostgresAuthorizationQuery::new(pool.clone())),
-        tags: Arc::new(PostgresTags::new(pool)),
+        authorization: Arc::new(PostgresAuthorizationQuery::new(pool)),
+        tag_command: tags.clone(),
+        tag_query: tags,
     };
 
-    let app = app::build_app(state, static_ui);
+    let app = build_app(state, static_ui);
 
     let listener = tokio::net::TcpListener::bind(&listen).await?;
     tracing::info!("listening on http://{}", listen);

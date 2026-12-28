@@ -10,7 +10,7 @@ pub use ports::{
     UserSessionCommandPort, UserSessionQueryError, UserSessionQueryPort,
 };
 pub use use_cases::{
-    CreateUserUseCase, LoginResponse, LoginUseCase, check_readiness, create_asset, create_tenant,
-    delete_asset, ensure_tag, get_asset, list_assets, list_child_assets, list_tags,
+    CreateUserError, CreateUserUseCase, LoginResponse, LoginUseCase, check_readiness, create_asset,
+    create_tenant, delete_asset, ensure_tag, get_asset, list_assets, list_child_assets, list_tags,
     list_tenants_for_user, search_assets, set_asset_tags, update_asset,
 };

@@ -1092,12 +1092,16 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 name = "packrat_api"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "axum",
+ "http-body-util",
  "packrat_application",
  "packrat_domain",
  "packrat_infrastructure",
  "serde",
+ "serde_json",
  "tokio",
+ "tower",
  "tower-http",
  "tracing",
  "tracing-subscriber",
