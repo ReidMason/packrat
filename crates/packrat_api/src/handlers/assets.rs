@@ -2,30 +2,50 @@ use axum::Json;
 use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use packrat_application::{
-    AssetSearchQuery, create_asset, delete_asset, get_asset, list_assets, list_child_assets,
-    search_assets,
+    AssetCommandError, AssetQueryError, AssetSearchQuery, create_asset, delete_asset, get_asset,
+    list_assets, list_child_assets, search_assets,
 };
 use packrat_domain::PermissionSlug;
 use packrat_domain::asset::{AssetId, AssetName};
 use packrat_domain::tenant::TenantId;
 
 use crate::authorization::ensure_tenant_permission;
-use crate::dto::{AssetDto, CreateAssetDto, ErrorBody, SearchAssetsDto, SuccessBody};
+use crate::dto::{AssetDto, CreateAssetDto, SearchAssetsDto, SuccessBody};
+use crate::error::{ApiError, api_error, internal_error};
 use crate::middleware::AuthSession;
 use crate::state::AppState;
+
+fn query_error(err: AssetQueryError) -> ApiError {
+    match err {
+        AssetQueryError::Infrastructure(_) => internal_error(err),
+    }
+}
+
+fn command_error(err: AssetCommandError) -> ApiError {
+    let status = match err {
+        AssetCommandError::NotFound => StatusCode::NOT_FOUND,
+        AssetCommandError::ParentNotFound | AssetCommandError::ParentInAnotherTenant => {
+            StatusCode::BAD_REQUEST
+        }
+        AssetCommandError::HasChildren => StatusCode::CONFLICT,
+        AssetCommandError::Persist(_) => return internal_error(err),
+    };
+    api_error(status, err.to_string())
+}
 
 pub async fn list_child_assets_handler(
     State(state): State<AppState>,
     Extension(session): Extension<AuthSession>,
     Path((tenant_id, id)): Path<(i64, i64)>,
-) -> Result<Json<SuccessBody<Vec<AssetDto>>>, (StatusCode, Json<ErrorBody>)> {
+) -> Result<Json<SuccessBody<Vec<AssetDto>>>, ApiError> {
     ensure_tenant_permission(&state, &session, tenant_id, PermissionSlug::AssetsRead).await?;
     let entities = list_child_assets(
         state.query.as_ref(),
         TenantId::from(tenant_id),
         AssetId::from(id),
     )
-    .await;
+    .await
+    .map_err(query_error)?;
     Ok(Json(SuccessBody::new(
         entities
             .into_iter()
@@ -39,7 +59,7 @@ pub async fn search_assets_handler(
     Extension(session): Extension<AuthSession>,
     Path(tenant_id): Path<i64>,
     Json(body): Json<SearchAssetsDto>,
-) -> Result<Json<SuccessBody<Vec<AssetDto>>>, (StatusCode, Json<ErrorBody>)> {
+) -> Result<Json<SuccessBody<Vec<AssetDto>>>, ApiError> {
     ensure_tenant_permission(&state, &session, tenant_id, PermissionSlug::AssetsRead).await?;
     let name = body
         .name
@@ -54,15 +74,15 @@ pub async fn search_assets_handler(
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string());
     if name.is_none() && fuzzyname.is_none() {
-        return Err((
+        return Err(api_error(
             StatusCode::BAD_REQUEST,
-            Json(ErrorBody::message(
-                "at least one of name or fuzzyname must be a non-empty string",
-            )),
+            "at least one of name or fuzzyname must be a non-empty string",
         ));
     }
     let query = AssetSearchQuery { name, fuzzyname };
-    let entities = search_assets(state.query.as_ref(), TenantId::from(tenant_id), &query).await;
+    let entities = search_assets(state.query.as_ref(), TenantId::from(tenant_id), &query)
+        .await
+        .map_err(query_error)?;
     Ok(Json(SuccessBody::new(
         entities
             .into_iter()
@@ -75,9 +95,11 @@ pub async fn list_assets_handler(
     State(state): State<AppState>,
     Extension(session): Extension<AuthSession>,
     Path(tenant_id): Path<i64>,
-) -> Result<Json<SuccessBody<Vec<AssetDto>>>, (StatusCode, Json<ErrorBody>)> {
+) -> Result<Json<SuccessBody<Vec<AssetDto>>>, ApiError> {
     ensure_tenant_permission(&state, &session, tenant_id, PermissionSlug::AssetsRead).await?;
-    let entities = list_assets(state.query.as_ref(), TenantId::from(tenant_id)).await;
+    let entities = list_assets(state.query.as_ref(), TenantId::from(tenant_id))
+        .await
+        .map_err(query_error)?;
     let dtos: Vec<AssetDto> = entities
         .into_iter()
         .map(AssetDto::from_asset_with_tags)
@@ -90,13 +112,10 @@ pub async fn create_asset_handler(
     Extension(session): Extension<AuthSession>,
     Path(tenant_id): Path<i64>,
     Json(body): Json<CreateAssetDto>,
-) -> Result<(StatusCode, Json<SuccessBody<AssetDto>>), (StatusCode, Json<ErrorBody>)> {
+) -> Result<(StatusCode, Json<SuccessBody<AssetDto>>), ApiError> {
     ensure_tenant_permission(&state, &session, tenant_id, PermissionSlug::AssetsWrite).await?;
     if body.name.trim().is_empty() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            Json(ErrorBody::message("name must not be empty")),
-        ));
+        return Err(api_error(StatusCode::BAD_REQUEST, "name must not be empty"));
     }
     let entity = create_asset(
         state.command.as_ref(),
@@ -105,14 +124,7 @@ pub async fn create_asset_handler(
         body.parent_id.map(AssetId::from),
     )
     .await
-    .map_err(|e| {
-        let status = if e.contains("parent") {
-            StatusCode::BAD_REQUEST
-        } else {
-            StatusCode::INTERNAL_SERVER_ERROR
-        };
-        (status, Json(ErrorBody::message(e)))
-    })?;
+    .map_err(command_error)?;
     Ok((
         StatusCode::CREATED,
         Json(SuccessBody::new(AssetDto::from_entity(entity))),
@@ -123,7 +135,7 @@ pub async fn get_asset_handler(
     State(state): State<AppState>,
     Extension(session): Extension<AuthSession>,
     Path((tenant_id, id)): Path<(i64, i64)>,
-) -> Result<Json<SuccessBody<AssetDto>>, (StatusCode, Json<ErrorBody>)> {
+) -> Result<Json<SuccessBody<AssetDto>>, ApiError> {
     ensure_tenant_permission(&state, &session, tenant_id, PermissionSlug::AssetsRead).await?;
     match get_asset(
         state.query.as_ref(),
@@ -131,12 +143,10 @@ pub async fn get_asset_handler(
         AssetId::from(id),
     )
     .await
+    .map_err(query_error)?
     {
         Some(e) => Ok(Json(SuccessBody::new(AssetDto::from_asset_with_tags(e)))),
-        None => Err((
-            StatusCode::NOT_FOUND,
-            Json(ErrorBody::message("asset not found")),
-        )),
+        None => Err(api_error(StatusCode::NOT_FOUND, "asset not found")),
     }
 }
 
@@ -144,7 +154,7 @@ pub async fn delete_asset_handler(
     State(state): State<AppState>,
     Extension(session): Extension<AuthSession>,
     Path((tenant_id, id)): Path<(i64, i64)>,
-) -> Result<StatusCode, (StatusCode, Json<ErrorBody>)> {
+) -> Result<StatusCode, ApiError> {
     ensure_tenant_permission(&state, &session, tenant_id, PermissionSlug::AssetsDelete).await?;
     delete_asset(
         state.command.as_ref(),
@@ -153,14 +163,5 @@ pub async fn delete_asset_handler(
     )
     .await
     .map(|_| StatusCode::NO_CONTENT)
-    .map_err(|e| {
-        let status = if e.contains("not found") {
-            StatusCode::NOT_FOUND
-        } else if e.contains("children") {
-            StatusCode::CONFLICT
-        } else {
-            StatusCode::INTERNAL_SERVER_ERROR
-        };
-        (status, Json(ErrorBody::message(e)))
-    })
+    .map_err(command_error)
 }

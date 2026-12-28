@@ -12,13 +12,13 @@ mod user_query_port;
 mod user_session_command_port;
 mod user_session_query_port;
 
-pub use asset_command_port::AssetCommandPort;
-pub use asset_query_port::AssetQueryPort;
+pub use asset_command_port::{AssetCommandError, AssetCommandPort};
+pub use asset_query_port::{AssetQueryError, AssetQueryPort};
 pub use asset_search_query::AssetSearchQuery;
 pub use authorization_query_port::AuthorizationQueryPort;
 pub use readiness_port::ReadinessPort;
-pub use tag_command_port::TagCommandPort;
-pub use tag_query_port::TagQueryPort;
+pub use tag_command_port::{TagCommandError, TagCommandPort};
+pub use tag_query_port::{TagQueryError, TagQueryPort};
 pub use tenant_command_port::{TenantCommandError, TenantCommandPort};
 pub use tenant_membership_query_port::TenantMembershipQueryPort;
 pub use user_command_port::{UserCommandError, UserCommandPort};

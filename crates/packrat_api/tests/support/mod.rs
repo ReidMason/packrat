@@ -1,10 +1,12 @@
+#![allow(dead_code)]
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use axum::Router;
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use packrat_api::{AppState, build_app};
 use packrat_application::*;
@@ -22,10 +24,36 @@ use tower::ServiceExt;
 pub struct InMemory {
     users: Mutex<Vec<User>>,
     sessions: Mutex<Vec<UserSession>>,
+    assets: Mutex<Vec<AssetWithTags>>,
+    tags: Mutex<Vec<Tag>>,
     hide_users_from_queries: AtomicBool,
+    database_down: AtomicBool,
 }
 
+pub const DATABASE_ERROR: &str = "connection to 10.0.0.5 refused";
+
 impl InMemory {
+    /// Fails every user, asset and tag operation. Sessions and permissions keep working.
+    pub fn take_database_down(&self) {
+        self.database_down.store(true, Ordering::Relaxed);
+    }
+
+    fn check<E>(&self, error: impl FnOnce(String) -> E) -> Result<(), E> {
+        if self.database_down.load(Ordering::Relaxed) {
+            return Err(error(DATABASE_ERROR.into()));
+        }
+        Ok(())
+    }
+
+    fn active_assets(&self, tenant_id: TenantId) -> Vec<AssetWithTags> {
+        let assets = self.assets.lock().unwrap();
+        assets
+            .iter()
+            .filter(|a| a.asset.tenant_id == tenant_id && !a.asset.is_deleted())
+            .cloned()
+            .collect()
+    }
+
     /// Makes email lookups miss, as they do when two signups race.
     pub fn hide_users_from_queries(&self) {
         self.hide_users_from_queries.store(true, Ordering::Relaxed);
@@ -60,11 +88,32 @@ impl TestApp {
         }
     }
 
+    pub fn sign_in(&self) -> String {
+        let (hash, token) = TokenHash::generate();
+        let session = UserSession::new(hash, UserId::from(1), 1);
+        self.store.sessions.lock().unwrap().push(session);
+        token
+    }
+
     pub async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
-        let request = Request::post(path)
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(body.to_string()))
-            .unwrap();
+        self.send(Method::POST, path, None, body).await
+    }
+
+    pub async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(token) = token {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let request = request.body(Body::from(body.to_string())).unwrap();
         let response = self.router.clone().oneshot(request).await.unwrap();
         let status = response.status();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
@@ -82,6 +131,7 @@ impl UserCommandPort for InMemory {
         email: Email,
         password: PasswordHash,
     ) -> Result<User, UserCommandError> {
+        self.check(UserCommandError::Persist)?;
         let mut users = self.users.lock().unwrap();
         let email = Email::from(email.as_str().to_lowercase());
         if users.iter().any(|u| u.email == email) {
@@ -103,11 +153,13 @@ impl UserCommandPort for InMemory {
 #[async_trait]
 impl UserQueryPort for InMemory {
     async fn get_user_by_id(&self, id: UserId) -> Result<Option<User>, UserQueryError> {
+        self.check(UserQueryError::Infrastructure)?;
         let users = self.users.lock().unwrap();
         Ok(users.iter().find(|u| u.id == id).cloned())
     }
 
     async fn get_user_by_email(&self, email: &Email) -> Result<Option<User>, UserQueryError> {
+        self.check(UserQueryError::Infrastructure)?;
         if self.hide_users_from_queries.load(Ordering::Relaxed) {
             return Ok(None);
         }
@@ -181,7 +233,7 @@ impl AuthorizationQueryPort for InMemory {
         _: TenantId,
         _: PermissionSlug,
     ) -> Result<bool, String> {
-        unimplemented!()
+        Ok(true)
     }
 }
 
@@ -189,55 +241,159 @@ impl AuthorizationQueryPort for InMemory {
 impl AssetCommandPort for InMemory {
     async fn create_asset(
         &self,
+        tenant_id: TenantId,
+        name: AssetName,
+        parent: Option<AssetId>,
+    ) -> Result<Asset, AssetCommandError> {
+        self.check(AssetCommandError::Persist)?;
+        let mut assets = self.assets.lock().unwrap();
+        if let Some(parent) = parent {
+            match assets.iter().find(|a| a.asset.id == parent) {
+                None => return Err(AssetCommandError::ParentNotFound),
+                Some(a) if a.asset.tenant_id != tenant_id => {
+                    return Err(AssetCommandError::ParentInAnotherTenant);
+                }
+                Some(_) => {}
+            }
+        }
+        let id = AssetId::from(assets.len() as i64 + 1);
+        let asset = Asset::new(id, tenant_id, name, parent, AssetTimestamp::now(), None);
+        assets.push(AssetWithTags::new(asset.clone(), vec![]));
+        Ok(asset)
+    }
+
+    async fn update_asset(
+        &self,
         _: TenantId,
-        _: AssetName,
-        _: Option<AssetId>,
-    ) -> Result<Asset, String> {
+        _: AssetId,
+        _: PartialAsset,
+    ) -> Result<(), AssetCommandError> {
         unimplemented!()
     }
 
-    async fn update_asset(&self, _: TenantId, _: AssetId, _: PartialAsset) -> Result<(), String> {
-        unimplemented!()
-    }
-
-    async fn delete_asset(&self, _: TenantId, _: AssetId) -> Result<(), String> {
-        unimplemented!()
+    async fn delete_asset(
+        &self,
+        tenant_id: TenantId,
+        id: AssetId,
+    ) -> Result<(), AssetCommandError> {
+        self.check(AssetCommandError::Persist)?;
+        let active = self.active_assets(tenant_id);
+        if active.iter().any(|a| a.asset.parent == Some(id)) {
+            return Err(AssetCommandError::HasChildren);
+        }
+        if !active.iter().any(|a| a.asset.id == id) {
+            return Err(AssetCommandError::NotFound);
+        }
+        let mut assets = self.assets.lock().unwrap();
+        assets
+            .iter_mut()
+            .filter(|a| a.asset.id == id)
+            .for_each(|a| a.asset.mark_as_deleted());
+        Ok(())
     }
 }
 
 #[async_trait]
 impl AssetQueryPort for InMemory {
-    async fn get_asset_by_id(&self, _: TenantId, _: AssetId) -> Option<AssetWithTags> {
-        unimplemented!()
+    async fn get_asset_by_id(
+        &self,
+        tenant_id: TenantId,
+        id: AssetId,
+    ) -> Result<Option<AssetWithTags>, AssetQueryError> {
+        self.check(AssetQueryError::Infrastructure)?;
+        let assets = self.active_assets(tenant_id);
+        Ok(assets.into_iter().find(|a| a.asset.id == id))
     }
 
-    async fn list_active_assets(&self, _: TenantId) -> Vec<AssetWithTags> {
-        unimplemented!()
+    async fn list_active_assets(
+        &self,
+        tenant_id: TenantId,
+    ) -> Result<Vec<AssetWithTags>, AssetQueryError> {
+        self.check(AssetQueryError::Infrastructure)?;
+        Ok(self.active_assets(tenant_id))
     }
 
-    async fn search_assets(&self, _: TenantId, _: &AssetSearchQuery) -> Vec<AssetWithTags> {
-        unimplemented!()
+    async fn search_assets(
+        &self,
+        tenant_id: TenantId,
+        query: &AssetSearchQuery,
+    ) -> Result<Vec<AssetWithTags>, AssetQueryError> {
+        self.check(AssetQueryError::Infrastructure)?;
+        let mut assets = self.active_assets(tenant_id);
+        assets.retain(|a| {
+            let name = a.asset.name.as_str();
+            query.name.as_deref().is_none_or(|n| name == n)
+                && query
+                    .fuzzyname
+                    .as_deref()
+                    .is_none_or(|n| name.to_lowercase().contains(&n.to_lowercase()))
+        });
+        Ok(assets)
     }
 
-    async fn list_child_assets(&self, _: TenantId, _: AssetId) -> Vec<AssetWithTags> {
-        unimplemented!()
+    async fn list_child_assets(
+        &self,
+        tenant_id: TenantId,
+        parent_id: AssetId,
+    ) -> Result<Vec<AssetWithTags>, AssetQueryError> {
+        self.check(AssetQueryError::Infrastructure)?;
+        let mut assets = self.active_assets(tenant_id);
+        assets.retain(|a| a.asset.parent == Some(parent_id));
+        Ok(assets)
     }
 }
 
 #[async_trait]
 impl TagCommandPort for InMemory {
-    async fn ensure_tag(&self, _: TenantId, _: TagName) -> Result<Tag, String> {
-        unimplemented!()
+    async fn ensure_tag(&self, tenant_id: TenantId, name: TagName) -> Result<Tag, TagCommandError> {
+        self.check(TagCommandError::Persist)?;
+        let mut tags = self.tags.lock().unwrap();
+        let id = TagId::from(tags.len() as i64 + 1);
+        let tag = Tag::new(id, tenant_id, name);
+        tags.push(tag.clone());
+        Ok(tag)
     }
 
-    async fn set_asset_tags(&self, _: TenantId, _: AssetId, _: Vec<TagId>) -> Result<(), String> {
-        unimplemented!()
+    async fn set_asset_tags(
+        &self,
+        tenant_id: TenantId,
+        asset_id: AssetId,
+        tag_ids: Vec<TagId>,
+    ) -> Result<(), TagCommandError> {
+        self.check(TagCommandError::Persist)?;
+        let mut assets = self.assets.lock().unwrap();
+        let asset = assets
+            .iter_mut()
+            .find(|a| a.asset.id == asset_id)
+            .ok_or(TagCommandError::AssetNotFound)?;
+        if asset.asset.tenant_id != tenant_id {
+            return Err(TagCommandError::AssetInAnotherTenant);
+        }
+        let tags = self.tags.lock().unwrap();
+        asset.tags = tag_ids
+            .into_iter()
+            .map(|id| {
+                tags.iter()
+                    .find(|t| t.id == id && t.tenant_id == tenant_id)
+                    .cloned()
+                    .ok_or(TagCommandError::TagNotFound)
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(())
     }
 }
 
 #[async_trait]
 impl TagQueryPort for InMemory {
-    async fn list_tags(&self, _: TenantId, _: Option<&str>) -> Vec<Tag> {
-        unimplemented!()
+    async fn list_tags(
+        &self,
+        tenant_id: TenantId,
+        prefix: Option<&str>,
+    ) -> Result<Vec<Tag>, TagQueryError> {
+        self.check(TagQueryError::Infrastructure)?;
+        let prefix = prefix.unwrap_or_default().to_lowercase();
+        let mut tags = self.tags.lock().unwrap().clone();
+        tags.retain(|t| t.tenant_id == tenant_id && t.name.normalized().starts_with(&prefix));
+        Ok(tags)
     }
 }
