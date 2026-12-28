@@ -55,9 +55,27 @@ fn App() -> Element {
 
 #[component]
 fn AppShell() -> Element {
+    let api_base = use_context::<Signal<String>>();
     let mut auth_token = use_context::<Signal<Option<String>>>();
     let mut active_tenant = use_context::<Signal<Option<i64>>>();
     let nav = use_navigator();
+
+    let mut sign_out = move || {
+        if let Some(token) = auth_token() {
+            let base = api_base();
+            // Outlives this component, which unmounts on the redirect below.
+            dioxus::core::spawn_forever(async move {
+                if let Err(e) = api_client::logout(&base, &token).await {
+                    dioxus::logger::tracing::warn!("could not revoke the session: {e}");
+                }
+            });
+        }
+        crate::api_base::clear_auth_token();
+        crate::api_base::clear_tenant_id();
+        *auth_token.write() = None;
+        *active_tenant.write() = None;
+        nav.push(Route::Login {});
+    };
 
     use_hook(move || {
         if auth_token().is_none() {
@@ -131,13 +149,7 @@ fn AppShell() -> Element {
                     button {
                         r#type: "button",
                         class: "mt-4 rounded-lg px-3 py-2 text-sm font-medium text-ui-error hover:bg-ui-error/10 text-left",
-                        onclick: move |_| {
-                            crate::api_base::clear_auth_token();
-                            crate::api_base::clear_tenant_id();
-                            *auth_token.write() = None;
-                            *active_tenant.write() = None;
-                            nav.push(Route::Login {});
-                        },
+                        onclick: move |_| sign_out(),
                         "Sign out"
                     }
                 }
@@ -183,13 +195,7 @@ fn AppShell() -> Element {
                     button {
                         r#type: "button",
                         class: "text-sm font-medium text-ui-error",
-                        onclick: move |_| {
-                            crate::api_base::clear_auth_token();
-                            crate::api_base::clear_tenant_id();
-                            *auth_token.write() = None;
-                            *active_tenant.write() = None;
-                            nav.push(Route::Login {});
-                        },
+                        onclick: move |_| sign_out(),
                         "Sign out"
                     }
                 }

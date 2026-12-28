@@ -12,9 +12,10 @@ use crate::dto::ErrorBody;
 use crate::error::internal_error;
 use crate::state::AppState;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct AuthSession {
     pub user_id: UserId,
+    pub token_hash: TokenHash,
 }
 
 fn parse_bearer_token(headers: &HeaderMap) -> Option<String> {
@@ -68,6 +69,7 @@ pub async fn require_session(
 
     request.extensions_mut().insert(AuthSession {
         user_id: session.user_id,
+        token_hash,
     });
 
     next.run(request).await

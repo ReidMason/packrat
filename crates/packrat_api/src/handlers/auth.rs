@@ -1,10 +1,11 @@
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Extension, State};
 use axum::http::StatusCode;
-use packrat_application::{LoginError, LoginResponse, LoginUseCase};
+use packrat_application::{LoginError, LoginResponse, LoginUseCase, logout};
 
 use crate::dto::{LoginDto, LoginRequestDto, SuccessBody};
 use crate::error::{ApiError, api_error, internal_error};
+use crate::middleware::AuthSession;
 use crate::state::AppState;
 
 pub async fn login_handler(
@@ -12,7 +13,7 @@ pub async fn login_handler(
     Json(body): Json<LoginRequestDto>,
 ) -> Result<(StatusCode, Json<SuccessBody<LoginDto>>), ApiError> {
     let email = body.email.trim();
-    let password = body.password.trim();
+    let password = body.password.as_str();
     if email.is_empty() || password.is_empty() {
         return Err(api_error(
             StatusCode::BAD_REQUEST,
@@ -35,4 +36,14 @@ pub async fn login_handler(
         }
         Err(err @ LoginError::Internal(_)) => Err(internal_error(err)),
     }
+}
+
+pub async fn logout_handler(
+    State(state): State<AppState>,
+    Extension(session): Extension<AuthSession>,
+) -> Result<StatusCode, ApiError> {
+    logout(state.user_session_command.as_ref(), session.token_hash)
+        .await
+        .map_err(internal_error)?;
+    Ok(StatusCode::NO_CONTENT)
 }

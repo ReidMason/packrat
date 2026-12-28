@@ -60,3 +60,33 @@ async fn signup_that_loses_a_race_conflicts() {
 
     assert_eq!(status, StatusCode::CONFLICT);
 }
+
+#[tokio::test]
+async fn passwords_with_surrounding_whitespace_work_exactly_as_entered() {
+    let app = TestApp::new();
+    let signup = json!({ "email": "a@example.com", "password": "  correct horse " });
+    let (status, _) = app.post("/api/users", signup.clone()).await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, _) = app.post("/api/login", signup).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let trimmed = json!({ "email": "a@example.com", "password": "correct horse" });
+    let (status, _) = app.post("/api/login", trimmed).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn signup_rejects_empty_and_short_passwords() {
+    let app = TestApp::new();
+
+    for password in ["", "1234567"] {
+        let signup = json!({ "email": "a@example.com", "password": password });
+        let (status, body) = app.post("/api/users", signup).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body["error"]["message"],
+            "password must be at least 8 characters"
+        );
+    }
+}

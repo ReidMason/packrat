@@ -13,6 +13,6 @@ pub use ports::{
 pub use use_cases::{
     CreateUserError, CreateUserUseCase, LoginError, LoginResponse, LoginUseCase, check_readiness,
     create_asset, create_tenant, delete_asset, ensure_tag, get_asset, list_assets,
-    list_child_assets, list_tags, list_tenants_for_user, search_assets, set_asset_tags,
+    list_child_assets, list_tags, list_tenants_for_user, logout, search_assets, set_asset_tags,
     update_asset,
 };

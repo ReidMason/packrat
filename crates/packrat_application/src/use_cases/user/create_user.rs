@@ -4,10 +4,13 @@ use packrat_domain::user::{Email, PasswordHash, User};
 
 use crate::{UserCommandError, UserCommandPort, UserQueryPort};
 
+pub const MIN_PASSWORD_LENGTH: usize = 8;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum CreateUserError {
     EmptyEmail,
     InvalidEmail,
+    PasswordTooShort,
     DuplicateEmail,
     Internal(String),
 }
@@ -17,6 +20,10 @@ impl std::fmt::Display for CreateUserError {
         match self {
             Self::EmptyEmail => write!(f, "email must not be empty"),
             Self::InvalidEmail => write!(f, "email must contain @"),
+            Self::PasswordTooShort => write!(
+                f,
+                "password must be at least {MIN_PASSWORD_LENGTH} characters"
+            ),
             Self::DuplicateEmail => write!(f, "email already registered"),
             Self::Internal(msg) => write!(f, "{msg}"),
         }
@@ -54,6 +61,9 @@ impl CreateUserUseCase {
         }
         if !email.contains('@') {
             return Err(CreateUserError::InvalidEmail);
+        }
+        if password.chars().count() < MIN_PASSWORD_LENGTH {
+            return Err(CreateUserError::PasswordTooShort);
         }
         let email = Email::from(email);
 

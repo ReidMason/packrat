@@ -9,7 +9,7 @@ use crate::handlers::assets::{
     create_asset_handler, delete_asset_handler, get_asset_handler, list_assets_handler,
     list_child_assets_handler, search_assets_handler,
 };
-use crate::handlers::auth::login_handler;
+use crate::handlers::auth::{login_handler, logout_handler};
 use crate::handlers::health::health_handler;
 use crate::handlers::ready::ready_handler;
 use crate::handlers::tags::{ensure_tag_handler, search_tags_handler, set_asset_tags_handler};
@@ -28,6 +28,7 @@ fn api_router(state: AppState) -> Router {
         .with_state(state.clone());
 
     let protected = Router::new()
+        .route("/logout", post(logout_handler))
         .route("/tenants", post(create_tenant_handler))
         .route("/me/tenants", get(list_my_tenants_handler))
         .route(
