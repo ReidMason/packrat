@@ -12,7 +12,7 @@ pub async fn login_handler(
     Json(body): Json<LoginRequestDto>,
 ) -> Result<(StatusCode, Json<SuccessBody<LoginDto>>), ApiError> {
     let email = body.email.trim();
-    let password = body.password.trim();
+    let password = body.password.as_str();
     if email.is_empty() || password.is_empty() {
         return Err(api_error(
             StatusCode::BAD_REQUEST,

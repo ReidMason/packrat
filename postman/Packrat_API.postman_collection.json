@@ -82,7 +82,7 @@
               "raw": "{\n  \"email\": \"you@example.com\",\n  \"password\": \"choose-a-strong-password\"\n}"
             },
             "url": "{{base_url}}/api/users",
-            "description": "Sign-up: same shape as login body. 201: `{ \"data\": { \"id\", \"email\", \"created\", \"updated\" } }` (UserDto). 400 for empty/invalid email. 409 if email already registered. Does not create a session; call Login after."
+            "description": "Sign-up: same shape as login body. 201: `{ \"data\": { \"id\", \"email\", \"created\", \"updated\" } }` (UserDto). 400 for empty/invalid email or a password under 8 characters. 409 if email already registered. Does not create a session; call Login after."
           },
           "response": []
         },

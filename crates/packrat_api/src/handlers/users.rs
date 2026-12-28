@@ -24,7 +24,9 @@ pub async fn create_user_handler(
 
 fn create_user_error(err: CreateUserError) -> ApiError {
     let status = match err {
-        CreateUserError::EmptyEmail | CreateUserError::InvalidEmail => StatusCode::BAD_REQUEST,
+        CreateUserError::EmptyEmail
+        | CreateUserError::InvalidEmail
+        | CreateUserError::PasswordTooShort => StatusCode::BAD_REQUEST,
         CreateUserError::DuplicateEmail => StatusCode::CONFLICT,
         CreateUserError::Internal(_) => return internal_error(err),
     };
