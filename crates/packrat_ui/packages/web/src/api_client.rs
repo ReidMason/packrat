@@ -546,6 +546,33 @@ pub async fn update_asset(
     Ok(())
 }
 
+/// Adds a photo to an asset, or replaces the one it has.
+pub async fn set_asset_photo(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    photo: Photo,
+    token: Option<&str>,
+) -> Result<(), String> {
+    let req = reqwest::Client::new()
+        .put(asset_photo_url(base, tenant_id, id))
+        .header(CONTENT_TYPE, photo.media_type)
+        .body(photo.bytes);
+    send(req, token).await?;
+    Ok(())
+}
+
+pub async fn remove_asset_photo(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    token: Option<&str>,
+) -> Result<(), String> {
+    let req = reqwest::Client::new().delete(asset_photo_url(base, tenant_id, id));
+    send(req, token).await?;
+    Ok(())
+}
+
 pub async fn delete_asset(
     base: &str,
     tenant_id: i64,

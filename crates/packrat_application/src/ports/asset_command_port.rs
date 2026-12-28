@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use packrat_domain::{
     aggregates::partial_asset::PartialAsset,
     asset::{AssetId, NewAsset},
+    photo::Photo,
     tenant::TenantId,
 };
 
@@ -60,6 +61,15 @@ pub trait AssetCommandPort: Send + Sync {
         tenant_id: TenantId,
         id: AssetId,
         changes: PartialAsset,
+    ) -> Result<(), AssetCommandError>;
+
+    /// Replaces the asset's photo, or removes it if there is no new one. The old photo is deleted
+    /// unless something else uses it.
+    async fn set_asset_photo(
+        &self,
+        tenant_id: TenantId,
+        id: AssetId,
+        photo: Option<Photo>,
     ) -> Result<(), AssetCommandError>;
 
     async fn delete_asset(&self, tenant_id: TenantId, id: AssetId)

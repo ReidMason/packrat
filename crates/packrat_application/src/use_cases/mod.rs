@@ -11,7 +11,7 @@ pub mod user;
 
 pub use asset::{
     GetAssetPhotoError, create_asset, delete_asset, get_asset, get_asset_photo, list_assets,
-    list_child_assets, search_assets, suggest_locations, update_asset,
+    list_child_assets, search_assets, set_asset_photo, suggest_locations, update_asset,
 };
 pub use draft::{
     DraftLocation, LocateDraftsError, RotateDraftPhotoError, SuggestForDraftError, add_draft,

@@ -10,7 +10,8 @@ use tower_http::trace::TraceLayer;
 
 use crate::handlers::assets::{
     create_asset_handler, delete_asset_handler, get_asset_handler, get_asset_photo_handler,
-    list_assets_handler, list_child_assets_handler, search_assets_handler, update_asset_handler,
+    list_assets_handler, list_child_assets_handler, remove_asset_photo_handler,
+    search_assets_handler, set_asset_photo_handler, update_asset_handler,
 };
 use crate::handlers::auth::{login_handler, logout_handler};
 use crate::handlers::drafts::{
@@ -82,7 +83,10 @@ fn api_router(state: AppState) -> Router {
         )
         .route(
             "/tenants/{tenant_id}/assets/{id}/photo",
-            get(get_asset_photo_handler),
+            get(get_asset_photo_handler)
+                .put(set_asset_photo_handler)
+                .delete(remove_asset_photo_handler)
+                .layer(DefaultBodyLimit::max(Photo::MAX_BYTES)),
         )
         .route(
             "/tenants/{tenant_id}/assets/{id}/suggestions",

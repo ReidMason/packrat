@@ -1,16 +1,12 @@
-use std::rc::Rc;
-
 use dioxus::html::FileData;
 use dioxus::prelude::*;
 
 use super::choice::Choice;
+use super::photo_picker::{PhotoButtons, PickedPhoto};
 use crate::api_client::AssetDto;
 use crate::features::use_has_model;
-use crate::photo::{empty_file_input, ObjectUrl};
 use crate::uploads::{ChosenPhoto, NewLocation, Uploads};
 use crate::{api_client, Route};
-
-const BUTTON: &str = "items-center rounded-lg px-4 py-2.5 text-sm font-medium cursor-pointer focus-within:ring-2 focus-within:ring-ui-secondary has-disabled:opacity-50 has-disabled:cursor-default";
 
 const NO_LOCATION: &str = "none";
 
@@ -40,8 +36,7 @@ fn count_photos(count: usize) -> String {
 #[derive(Clone)]
 struct Selected {
     id: usize,
-    file: FileData,
-    preview: Option<Rc<ObjectUrl>>,
+    photo: PickedPhoto,
 }
 
 /// Turns each selected photo into a draft, or into a group photo if it shows several things.
@@ -67,11 +62,11 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
 
     let mut selected = use_signal(Vec::<Selected>::new);
     let mut next_id = use_signal(|| 0);
-    let on_choose = move |evt: FormEvent| {
-        for file in evt.files() {
-            let preview = ObjectUrl::of_file(&file).map(Rc::new);
+    let on_choose = move |files: Vec<FileData>| {
+        for file in files {
             let id = next_id();
-            selected.write().push(Selected { id, file, preview });
+            let photo = PickedPhoto::from(file);
+            selected.write().push(Selected { id, photo });
             next_id += 1;
         }
     };
@@ -87,8 +82,8 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
         let photos = selected
             .take()
             .into_iter()
-            .map(|photo| ChosenPhoto {
-                file: photo.file,
+            .map(|selected| ChosenPhoto {
+                file: selected.photo.file,
                 tenant_id: tenant_id(),
                 location_id,
                 several_things,
@@ -159,34 +154,11 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
                 },
                 _ => rsx! {},
             }
-            div {
-                class: "flex flex-wrap gap-3",
-                label {
-                    class: "hidden pointer-coarse:inline-flex border border-ui-primary text-ui-primary hover:bg-ui-primary/10 {BUTTON}",
-                    "Take photo"
-                    input {
-                        class: "sr-only",
-                        r#type: "file",
-                        accept: "image/*",
-                        capture: "environment",
-                        disabled: busy,
-                        onclick: empty_file_input,
-                        onchange: on_choose,
-                    }
-                }
-                label {
-                    class: "inline-flex border border-ui-primary text-ui-primary hover:bg-ui-primary/10 {BUTTON}",
-                    if count == 0 { "Choose photos" } else { "Add more photos" }
-                    input {
-                        class: "sr-only",
-                        r#type: "file",
-                        accept: "image/*",
-                        multiple: true,
-                        disabled: busy,
-                        onclick: empty_file_input,
-                        onchange: on_choose,
-                    }
-                }
+            PhotoButtons {
+                label: if count == 0 { "Choose photos" } else { "Add more photos" },
+                multiple: true,
+                disabled: busy,
+                on_pick: on_choose,
             }
             p {
                 role: "status",
@@ -196,9 +168,9 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
             if count > 0 {
                 ul {
                     class: "grid grid-cols-3 gap-3 sm:grid-cols-4",
-                    for photo in selected() {
+                    for Selected { id, photo } in selected() {
                         li {
-                            key: "{photo.id}",
+                            key: "{id}",
                             class: "min-w-0 space-y-1 text-xs",
                             if let Some(preview) = &photo.preview {
                                 img {
@@ -211,7 +183,7 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
                                 r#type: "button",
                                 class: "w-full rounded-lg py-1.5 font-medium text-ui-text-muted hover:text-ui-error",
                                 aria_label: "Remove {photo.file.name()}",
-                                onclick: move |_| selected.write().retain(|other| other.id != photo.id),
+                                onclick: move |_| selected.write().retain(|other| other.id != id),
                                 "Remove"
                             }
                         }
