@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT g.id, g.tenant_id, g.photo_id, g.added_by, g.location_id,\n                      g.created AS \"created: Timestamp\", g.state, g.attempts, g.model_problem,\n                      u.email AS author\n               FROM group_photos g\n               INNER JOIN users u ON u.id = g.added_by\n               WHERE g.tenant_id = $1\n               ORDER BY g.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "tenant_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "photo_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "added_by",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "location_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 5,
+        "name": "created: Timestamp",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 6,
+        "name": "state",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "attempts",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 8,
+        "name": "model_problem",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "author",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "1abe223a0370a23e9866ecab81a45033236461f053573f013dc68f321dec63d4"
+}

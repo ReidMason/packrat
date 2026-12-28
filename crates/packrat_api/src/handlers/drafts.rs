@@ -3,10 +3,11 @@ use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{StatusCode, header};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use packrat_application::{
-    DraftApproval, DraftCommandError, add_draft, approve_draft, discard_draft, edit_draft,
-    get_draft, get_draft_photo, list_drafts, locate_drafts, retry_draft, retry_failed_drafts,
+    DraftApproval, DraftCommandError, add_draft, add_group_photo, approve_draft, discard_draft,
+    edit_draft, get_draft, get_draft_photo, list_drafts, locate_drafts, retry_draft,
+    retry_failed_drafts,
 };
 use packrat_domain::PermissionSlug;
 use packrat_domain::asset::{AssetId, AssetName};
@@ -17,8 +18,8 @@ use packrat_domain::tenant::TenantId;
 use super::assets::{parse_description, parse_tags};
 use crate::authorization::ensure_tenant_permission;
 use crate::dto::{
-    AddDraftQuery, ApproveDraftDto, AssetDto, DraftDto, EditDraftDto, EditedDraftDto,
-    LocatedDraftDto, SuccessBody,
+    AddDraftQuery, AddedPhotoDto, ApproveDraftDto, AssetDto, DraftDto, EditDraftDto,
+    EditedDraftDto, LocatedDraftDto, SuccessBody,
 };
 use crate::error::{ApiError, api_error, internal_error};
 use crate::middleware::AuthSession;
@@ -39,7 +40,7 @@ fn body_error(err: BytesRejection) -> ApiError {
     }
 }
 
-fn command_error(err: DraftCommandError) -> ApiError {
+pub(super) fn command_error(err: DraftCommandError) -> ApiError {
     let status = match err {
         DraftCommandError::NotFound => StatusCode::NOT_FOUND,
         DraftCommandError::LocationNotFound => StatusCode::BAD_REQUEST,
@@ -55,7 +56,7 @@ fn draft_not_found() -> ApiError {
     command_error(DraftCommandError::NotFound)
 }
 
-async fn ensure_can_edit(
+pub(super) async fn ensure_can_edit(
     state: &AppState,
     session: &AuthSession,
     tenant_id: i64,
@@ -101,23 +102,39 @@ pub async fn add_draft_handler(
     Path(tenant_id): Path<i64>,
     Query(query): Query<AddDraftQuery>,
     body: Result<Bytes, BytesRejection>,
-) -> Result<(StatusCode, Json<SuccessBody<DraftDto>>), ApiError> {
+) -> Result<Response, ApiError> {
     ensure_can_edit(&state, &session, tenant_id).await?;
     let photo = Photo::parse(body.map_err(body_error)?.into()).map_err(photo_error)?;
+    let tenant_id = TenantId::from(tenant_id);
+    let location = query.location_id.map(AssetId::from);
+    let has_model = state.model.is_some();
+    if query.several_things {
+        let added = add_group_photo(
+            state.group_photo_command.as_ref(),
+            state.draft_command.as_ref(),
+            tenant_id,
+            session.user_id,
+            photo,
+            location,
+            has_model,
+        )
+        .await
+        .map_err(command_error)?;
+        let added = Json(SuccessBody::new(AddedPhotoDto::from(added)));
+        return Ok((StatusCode::CREATED, added).into_response());
+    }
     let draft = add_draft(
         state.draft_command.as_ref(),
-        TenantId::from(tenant_id),
+        tenant_id,
         session.user_id,
         photo,
-        query.location_id.map(AssetId::from),
-        state.model.is_some(),
+        location,
+        has_model,
     )
     .await
     .map_err(command_error)?;
-    Ok((
-        StatusCode::CREATED,
-        Json(SuccessBody::new(DraftDto::from(draft))),
-    ))
+    let draft = Json(SuccessBody::new(DraftDto::from(draft)));
+    Ok((StatusCode::CREATED, draft).into_response())
 }
 
 pub async fn get_draft_handler(

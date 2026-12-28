@@ -1,5 +1,6 @@
 pub mod asset;
 pub mod draft;
+pub mod group_photo;
 pub mod partial_asset;
 pub mod photo;
 pub mod tag;

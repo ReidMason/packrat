@@ -2,8 +2,8 @@ use packrat_domain::draft::{Draft, ModelProblem};
 
 use super::get_draft_photo::{self, GetDraftPhotoError};
 use crate::ports::{
-    DetailSuggestionError, DetailSuggestionPort, DraftQueryPort, PhotoQueryPort, SuggestedDetails,
-    SuggestionSource, TagQueryPort,
+    DetailSuggestionPort, DraftQueryPort, PhotoQueryPort, SuggestedDetails, SuggestionSource,
+    TagQueryPort,
 };
 use crate::use_cases::suggestion::suggest_details::{self, SuggestDetailsError};
 
@@ -19,13 +19,7 @@ impl SuggestForDraftError {
         let Self::Suggest(SuggestDetailsError::Model(err)) = self else {
             return None;
         };
-        match err {
-            DetailSuggestionError::Unreachable(_) => Some(ModelProblem::Unreachable),
-            DetailSuggestionError::Refused(_) => Some(ModelProblem::Refused),
-            DetailSuggestionError::TimedOut
-            | DetailSuggestionError::Unavailable(_)
-            | DetailSuggestionError::InvalidReply(_) => None,
-        }
+        err.model_problem()
     }
 }
 

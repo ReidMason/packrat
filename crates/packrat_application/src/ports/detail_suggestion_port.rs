@@ -1,8 +1,10 @@
 use async_trait::async_trait;
 use packrat_domain::asset::{AssetDescription, AssetName};
-use packrat_domain::draft::DraftDetails;
+use packrat_domain::draft::{DraftDetails, ModelProblem};
 use packrat_domain::photo::Photo;
 use packrat_domain::tag::TagName;
+
+use crate::ThingBox;
 
 #[derive(Debug, PartialEq, Eq, Copy, Clone)]
 pub enum TypedDetailsError {
@@ -167,6 +169,17 @@ pub enum DetailSuggestionError {
     InvalidReply(String),
 }
 
+impl DetailSuggestionError {
+    /// Why the model can't be used for anything, or `None` if only this request failed.
+    pub fn model_problem(&self) -> Option<ModelProblem> {
+        match self {
+            Self::Unreachable(_) => Some(ModelProblem::Unreachable),
+            Self::Refused(_) => Some(ModelProblem::Refused),
+            Self::TimedOut | Self::Unavailable(_) | Self::InvalidReply(_) => None,
+        }
+    }
+}
+
 impl std::fmt::Display for DetailSuggestionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -190,4 +203,7 @@ pub trait DetailSuggestionPort: Send + Sync {
         source: &SuggestionSource,
         known_tags: &[TagName],
     ) -> Result<SuggestedDetails, DetailSuggestionError>;
+
+    /// Finds each separate thing in an upright photo. Several identical things share one box.
+    async fn find_things(&self, photo: &Photo) -> Result<Vec<ThingBox>, DetailSuggestionError>;
 }

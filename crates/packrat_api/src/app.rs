@@ -2,7 +2,7 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderValue, Method, header};
 use axum::middleware::from_fn_with_state;
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use packrat_domain::photo::Photo;
 use std::path::PathBuf;
 use tower_http::cors::CorsLayer;
@@ -19,6 +19,9 @@ use crate::handlers::drafts::{
     retry_draft_handler, retry_failed_drafts_handler,
 };
 use crate::handlers::features::features_handler;
+use crate::handlers::group_photos::{
+    discard_group_photo_handler, get_group_photo_picture_handler, list_group_photos_handler,
+};
 use crate::handlers::health::health_handler;
 use crate::handlers::locations::suggest_locations_handler;
 use crate::handlers::permissions::list_permissions_handler;
@@ -119,6 +122,18 @@ fn api_router(state: AppState) -> Router {
         .route(
             "/tenants/{tenant_id}/drafts/{id}/photo",
             get(get_draft_photo_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/group-photos",
+            get(list_group_photos_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/group-photos/{id}",
+            delete(discard_group_photo_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/group-photos/{id}/photo",
+            get(get_group_photo_picture_handler),
         )
         .route("/features", get(features_handler))
         .route(

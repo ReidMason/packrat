@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH draft AS (\n                   SELECT id, next_attempt FROM drafts\n                   WHERE state = 'waiting' AND next_attempt <= NOW()\n                     AND NOT EXISTS (SELECT 1 FROM queue_claim)\n                   ORDER BY next_attempt, id\n                   LIMIT 1\n                   FOR UPDATE SKIP LOCKED\n               ), group_photo AS (\n                   SELECT id, next_attempt FROM group_photos\n                   WHERE state = 'waiting' AND next_attempt <= NOW()\n                     AND NOT EXISTS (SELECT 1 FROM queue_claim)\n                   ORDER BY next_attempt, id\n                   LIMIT 1\n                   FOR UPDATE SKIP LOCKED\n               )\n               SELECT kind AS \"kind!\", id AS \"id!\" FROM (\n                   SELECT 'draft' AS kind, id, next_attempt FROM draft\n                   UNION ALL\n                   SELECT 'group_photo', id, next_attempt FROM group_photo\n               ) due\n               ORDER BY next_attempt, kind\n               LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "id!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "bcf36a5986d71515d2d33c03e12ac86e03ef290d1cac98a7841c51ed6e61498b"
+}

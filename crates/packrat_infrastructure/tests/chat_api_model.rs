@@ -6,8 +6,10 @@ use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use packrat_application::{
-    DetailSuggestionError, DetailSuggestionPort, SuggestedDetails, SuggestionSource, TypedDetails,
+    DetailSuggestionError, DetailSuggestionPort, SuggestedDetails, SuggestionSource, ThingBox,
+    TypedDetails,
 };
+use packrat_domain::draft::ModelProblem;
 use packrat_domain::photo::Photo;
 use packrat_domain::tag::TagName;
 use packrat_infrastructure::{ChatApiModel, ChatApiSettings};
@@ -171,6 +173,111 @@ async fn a_photo_is_sent_as_a_data_url() {
         json!({ "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,/9j/AA==" } })
     );
     assert_eq!(content.as_array().unwrap().len(), 2);
+}
+
+fn drawer() -> Photo {
+    Photo::parse(vec![0xFF, 0xD8, 0xFF, 0x00]).unwrap()
+}
+
+#[tokio::test]
+async fn things_are_found_by_sending_only_the_photo_and_reading_the_boxes() {
+    let stub = Stub::replying(json!({ "things": [
+        { "label": "6 forks", "bbox_2d": [0, 250, 500, 1000] },
+        { "label": "Tape measure", "bbox_2d": [600, 100, 725, 200] },
+    ] }))
+    .await;
+
+    let things = stub.model().find_things(&drawer()).await.unwrap();
+
+    let expected = [(0.0, 0.25, 0.5, 1.0), (0.6, 0.1, 0.725, 0.2)];
+    let expected =
+        expected.map(|(left, top, right, bottom)| ThingBox::new(left, top, right, bottom).unwrap());
+    assert_eq!(things, expected);
+    let request = stub.only_request();
+    assert_eq!(request.path, "/v1/chat/completions");
+    assert_eq!(
+        request.headers[header::AUTHORIZATION],
+        format!("Bearer {KEY}")
+    );
+    assert_eq!(request.body["model"], "some-model");
+    let instructions = request.body["messages"][0]["content"].as_str().unwrap();
+    for part in ["bbox_2d", "from 0 to 1000", "Leave out the drawer"] {
+        assert!(instructions.contains(part), "{part}");
+    }
+    assert_eq!(
+        request.body["messages"][1]["content"],
+        json!([{ "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,/9j/AA==" } }])
+    );
+    let schema = &request.body["response_format"]["json_schema"]["schema"];
+    assert_eq!(schema["required"], json!(["things"]));
+    assert_eq!(schema["properties"]["things"]["maxItems"], 30);
+    let thing = &schema["properties"]["things"]["items"];
+    assert_eq!(thing["required"], json!(["label", "bbox_2d"]));
+    assert_eq!(thing["properties"]["bbox_2d"]["minItems"], 4);
+    assert_eq!(thing["properties"]["bbox_2d"]["maxItems"], 4);
+}
+
+#[tokio::test]
+async fn finding_nothing_is_a_usable_reply() {
+    let stub = Stub::replying(json!({ "things": [] })).await;
+
+    assert_eq!(stub.model().find_things(&drawer()).await, Ok(vec![]));
+}
+
+#[tokio::test]
+async fn one_malformed_box_makes_the_whole_reply_unusable() {
+    for (problem, bbox) in [
+        ("no width", json!([300, 100, 300, 200])),
+        ("no height", json!([100, 200, 300, 200])),
+        ("left and right swapped", json!([300, 100, 100, 200])),
+        ("top and bottom swapped", json!([100, 200, 300, 100])),
+        ("starts outside", json!([-1, 100, 300, 200])),
+        ("ends outside", json!([100, 100, 300, 1001])),
+        ("too few edges", json!([100, 100, 300])),
+        ("too many edges", json!([100, 100, 300, 200, 300])),
+        ("not numbers", json!(["100", "100", "300", "200"])),
+        ("missing", Value::Null),
+    ] {
+        let stub = Stub::replying(json!({ "things": [
+            { "label": "Fork", "bbox_2d": [100, 100, 300, 200] },
+            { "label": "Knife", "bbox_2d": bbox },
+        ] }))
+        .await;
+
+        let result = stub.model().find_things(&drawer()).await;
+
+        assert!(
+            matches!(result, Err(DetailSuggestionError::InvalidReply(_))),
+            "{problem}: {result:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn finding_things_tells_a_model_that_cannot_be_used_from_a_failed_request() {
+    for (status, problem) in [
+        (StatusCode::NOT_FOUND, Some(ModelProblem::Refused)),
+        (StatusCode::BAD_GATEWAY, Some(ModelProblem::Unreachable)),
+        (StatusCode::INTERNAL_SERVER_ERROR, None),
+    ] {
+        let stub = Stub::answering(move || status).await;
+
+        let error = stub.model().find_things(&drawer()).await.unwrap_err();
+
+        assert_eq!(error.model_problem(), problem);
+    }
+}
+
+#[tokio::test]
+async fn the_model_is_asked_to_count_identical_things_when_describing_a_photo() {
+    let stub = Stub::replying(spanner()).await;
+
+    suggest(&stub.model()).await.unwrap();
+
+    let request = stub.only_request();
+    let instructions = request.body["messages"][0]["content"].as_str().unwrap();
+    assert!(instructions.contains("several identical things"));
+    assert!(instructions.contains("how many there are"));
 }
 
 #[tokio::test]

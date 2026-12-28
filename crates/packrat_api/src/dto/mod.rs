@@ -2,6 +2,7 @@ mod assets;
 mod drafts;
 mod envelope;
 mod features;
+mod group_photos;
 mod health;
 mod locations;
 mod readiness;
@@ -16,6 +17,7 @@ pub use drafts::{
 };
 pub use envelope::{ErrorBody, SuccessBody};
 pub use features::FeaturesDto;
+pub use group_photos::{AddedPhotoDto, GroupPhotoDto};
 pub use health::HealthDto;
 pub use locations::{LocationSuggestionDto, SuggestLocationsDto};
 pub use readiness::ReadyDto;

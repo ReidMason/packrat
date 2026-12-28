@@ -2,9 +2,11 @@
 
 mod chat_api_model;
 mod password_hasher;
+mod photo_editor;
 mod postgres;
 mod postgres_authorization;
 mod postgres_drafts;
+mod postgres_group_photos;
 mod postgres_tags;
 mod postgres_tenant;
 mod postgres_user;
@@ -14,6 +16,7 @@ mod timestamp;
 
 pub use chat_api_model::{ChatApiModel, ChatApiSettings};
 pub use password_hasher::BlockingPasswordHasher;
+pub use photo_editor::BlockingPhotoEditor;
 pub use postgres::{
     PostgresAssetCommand, PostgresAssetQuery, connect_pool, ping_database, run_migrations,
 };

@@ -2,6 +2,7 @@ pub mod assets;
 pub mod auth;
 pub mod drafts;
 pub mod features;
+pub mod group_photos;
 pub mod health;
 pub mod locations;
 pub mod permissions;

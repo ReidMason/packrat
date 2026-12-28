@@ -2,6 +2,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use packrat_domain::draft::{Draft, DraftState, ModelProblem};
+use packrat_domain::group_photo::{GroupPhoto, GroupPhotoState};
+use packrat_domain::photo::Photo;
 
 use crate::ports::{DraftCommandError, SuggestedDetails};
 
@@ -10,6 +12,8 @@ use crate::ports::{DraftCommandError, SuggestedDetails};
 pub enum QueueOutcome {
     /// The draft is ready for review, with any details that were suggested.
     DraftReady(Option<SuggestedDetails>),
+    /// Drafts take the place of the group photo.
+    GroupPhotoSplit(SplitPhoto),
     Failed(FailedAttempt),
     /// The model could not be used at all, so the entry keeps its place in the queue. It does not
     /// count as an attempt.
@@ -17,6 +21,14 @@ pub enum QueueOutcome {
     /// Stopped before there was a result, so the entry goes back in the queue. It does not count as
     /// an attempt.
     Interrupted,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub enum SplitPhoto {
+    /// A photo of each thing, which all become waiting drafts.
+    Things(Vec<Photo>),
+    /// The whole photo becomes one draft in this state.
+    Whole(DraftState),
 }
 
 #[derive(Debug, PartialEq, Eq, Copy, Clone)]
@@ -50,9 +62,22 @@ impl QueueOutcome {
     pub fn draft_state(&self) -> DraftState {
         match self {
             Self::DraftReady(_) => DraftState::Ready,
-            Self::Failed(failure) if failure.retry_after.is_none() => DraftState::Failed,
-            Self::Failed(_) | Self::Postponed(_) | Self::Interrupted => DraftState::Waiting,
+            _ if self.gave_up() => DraftState::Failed,
+            _ => DraftState::Waiting,
         }
+    }
+
+    /// The state of a group photo that this outcome leaves in the inbox.
+    pub fn group_photo_state(&self) -> GroupPhotoState {
+        if self.gave_up() {
+            GroupPhotoState::Failed
+        } else {
+            GroupPhotoState::Waiting
+        }
+    }
+
+    fn gave_up(&self) -> bool {
+        matches!(self, Self::Failed(failure) if failure.retry_after.is_none())
     }
 
     pub fn counts_as_attempt(&self) -> bool {
@@ -71,7 +96,7 @@ impl QueueOutcome {
         match self {
             Self::Postponed(problem) => Some(*problem),
             Self::Interrupted => before,
-            Self::DraftReady(_) | Self::Failed(_) => None,
+            Self::DraftReady(_) | Self::GroupPhotoSplit(_) | Self::Failed(_) => None,
         }
     }
 }
@@ -79,17 +104,19 @@ impl QueueOutcome {
 #[derive(Debug, PartialEq, Eq, Copy, Clone)]
 pub enum EntryKind {
     Draft,
+    GroupPhoto,
 }
 
 impl EntryKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Draft => "draft",
+            Self::GroupPhoto => "group_photo",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        [Self::Draft]
+        [Self::Draft, Self::GroupPhoto]
             .into_iter()
             .find(|kind| kind.as_str() == value)
     }
@@ -99,12 +126,14 @@ impl EntryKind {
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum QueueEntry {
     Draft(Draft),
+    GroupPhoto(GroupPhoto),
 }
 
 impl QueueEntry {
     pub fn kind(&self) -> EntryKind {
         match self {
             Self::Draft(_) => EntryKind::Draft,
+            Self::GroupPhoto(_) => EntryKind::GroupPhoto,
         }
     }
 
@@ -112,6 +141,7 @@ impl QueueEntry {
     pub fn id(&self) -> i64 {
         match self {
             Self::Draft(draft) => draft.id.into(),
+            Self::GroupPhoto(photo) => photo.id.into(),
         }
     }
 
@@ -119,6 +149,7 @@ impl QueueEntry {
     pub fn attempts(&self) -> u32 {
         match self {
             Self::Draft(draft) => draft.attempts,
+            Self::GroupPhoto(photo) => photo.attempts,
         }
     }
 }

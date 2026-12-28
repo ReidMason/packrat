@@ -18,18 +18,29 @@ use packrat_domain::aggregates::partial_asset::PartialAsset;
 use packrat_domain::aggregates::user_session::{TokenHash, UserSession};
 use packrat_domain::asset::{AssetId, AssetTimestamp, NewAsset};
 use packrat_domain::draft::{Draft, DraftDetails, DraftEdits, DraftId, DraftRevision, DraftState};
+use packrat_domain::group_photo::{GroupPhoto, GroupPhotoId, GroupPhotoState};
 use packrat_domain::photo::{Photo, PhotoId};
 use packrat_domain::tag::{Tag, TagId, TagName};
 use packrat_domain::tenant::{Tenant, TenantId, TenantName};
 use packrat_domain::user::{Email, PasswordHash, User, UserId};
-use packrat_infrastructure::BlockingPasswordHasher;
+use packrat_infrastructure::{BlockingPasswordHasher, BlockingPhotoEditor};
 use serde_json::Value;
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 use tower::ServiceExt;
 
+type EntryKey = (&'static str, i64);
+
+fn draft_key(id: DraftId) -> EntryKey {
+    (EntryKind::Draft.as_str(), id.into())
+}
+
+fn group_photo_key(id: GroupPhotoId) -> EntryKey {
+    (EntryKind::GroupPhoto.as_str(), id.into())
+}
+
 struct StoredClaim {
-    draft: DraftId,
+    entry: EntryKey,
     token: i64,
     renewed: Instant,
 }
@@ -41,11 +52,14 @@ pub struct InMemory {
     assets: Mutex<Vec<AssetWithTags>>,
     tags: Mutex<Vec<Tag>>,
     drafts: Mutex<Vec<Draft>>,
+    group_photos: Mutex<Vec<GroupPhoto>>,
     claim: Mutex<Option<StoredClaim>>,
-    /// When each draft may next be claimed.
-    due: Mutex<HashMap<DraftId, Instant>>,
+    /// When each queue entry may next be claimed.
+    due: Mutex<HashMap<EntryKey, Instant>>,
     photos: Mutex<Vec<(PhotoId, TenantId, Photo)>>,
     last_id: AtomicI64,
+    /// Separate, as in Postgres, so a group photo and a draft can have the same id.
+    last_group_photo_id: AtomicI64,
     hide_users_from_queries: AtomicBool,
     database_down: AtomicBool,
     refuse_results: AtomicBool,
@@ -55,7 +69,7 @@ pub struct InMemory {
 pub const DATABASE_ERROR: &str = "connection to 10.0.0.5 refused";
 
 impl InMemory {
-    /// Fails every user, asset, tag, draft and photo operation. Sessions and permissions keep working.
+    /// Fails every user, asset, tag, draft, group photo and photo operation. Sessions and permissions keep working.
     pub fn take_database_down(&self) {
         self.database_down.store(true, Ordering::Relaxed);
     }
@@ -90,12 +104,102 @@ impl InMemory {
         Some(DraftWithAuthor { draft, author })
     }
 
+    fn insert_draft(
+        &self,
+        tenant_id: TenantId,
+        added_by: UserId,
+        photo_id: PhotoId,
+        details: DraftDetails,
+        state: DraftState,
+    ) -> Draft {
+        let draft = Draft {
+            id: DraftId::from(self.next_id()),
+            tenant_id,
+            photo_id,
+            added_by,
+            created: AssetTimestamp::now(),
+            state,
+            attempts: 0,
+            model_problem: None,
+            revision: DraftRevision::FIRST,
+            details,
+        };
+        let mut due = self.due.lock().unwrap();
+        due.insert(draft_key(draft.id), Instant::now());
+        self.drafts.lock().unwrap().push(draft.clone());
+        draft
+    }
+
+    fn insert_photo(&self, tenant_id: TenantId, photo: Photo) -> PhotoId {
+        let id = PhotoId::from(self.next_id());
+        self.photos.lock().unwrap().push((id, tenant_id, photo));
+        id
+    }
+
+    fn replace_with_drafts(&self, group_photo: &GroupPhoto, split: SplitPhoto) {
+        let (photos, state) = match split {
+            SplitPhoto::Whole(state) => (vec![group_photo.photo_id], state),
+            SplitPhoto::Things(things) => {
+                self.photos
+                    .lock()
+                    .unwrap()
+                    .retain(|p| p.0 != group_photo.photo_id);
+                let stored = things
+                    .into_iter()
+                    .map(|thing| self.insert_photo(group_photo.tenant_id, thing));
+                (stored.collect(), DraftState::Waiting)
+            }
+        };
+        for photo in photos {
+            let details = DraftDetails::at_upload(group_photo.location);
+            let GroupPhoto {
+                tenant_id,
+                added_by,
+                ..
+            } = *group_photo;
+            self.insert_draft(tenant_id, added_by, photo, details, state);
+        }
+    }
+
+    fn group_photo_with_author(&self, group_photo: GroupPhoto) -> Option<GroupPhotoWithAuthor> {
+        let users = self.users.lock().unwrap();
+        let author = users.iter().find(|u| u.id == group_photo.added_by)?;
+        Some(GroupPhotoWithAuthor {
+            author: author.email.clone(),
+            group_photo,
+        })
+    }
+
+    fn finish_group_photo(&self, group_photo: &GroupPhoto, outcome: QueueOutcome) {
+        let mut group_photos = self.group_photos.lock().unwrap();
+        let Some(index) = group_photos.iter().position(|g| g.id == group_photo.id) else {
+            return;
+        };
+        let stored = &mut group_photos[index];
+        stored.state = outcome.group_photo_state();
+        stored.model_problem = outcome.model_problem(stored.model_problem);
+        stored.attempts -= u32::from(!outcome.counts_as_attempt());
+        if let Some(delay) = outcome.retry_after() {
+            let mut due = self.due.lock().unwrap();
+            due.insert(group_photo_key(group_photo.id), Instant::now() + delay);
+        }
+        match outcome {
+            QueueOutcome::GroupPhotoSplit(split) => {
+                let split_photo = group_photos.remove(index);
+                self.replace_with_drafts(&split_photo, split);
+            }
+            QueueOutcome::DraftReady(_) => panic!("a group photo can't be reviewed"),
+            QueueOutcome::Failed(_) | QueueOutcome::Postponed(_) | QueueOutcome::Interrupted => {}
+        }
+    }
+
     fn requeue_if_failed(&self, draft: &mut Draft) {
         if draft.state == DraftState::Failed {
             draft.state = DraftState::Waiting;
             draft.attempts = 0;
             draft.model_problem = None;
-            self.due.lock().unwrap().insert(draft.id, Instant::now());
+            let mut due = self.due.lock().unwrap();
+            due.insert(draft_key(draft.id), Instant::now());
         }
     }
 
@@ -154,6 +258,7 @@ impl InMemory {
 }
 
 type ModelReply = Result<SuggestedDetails, DetailSuggestionError>;
+type FoundThings = Result<Vec<ThingBox>, DetailSuggestionError>;
 
 /// Stands in for the host's model. Until it has a reply it does not answer.
 #[derive(Default)]
@@ -161,6 +266,8 @@ pub struct FakeModel {
     reply: Mutex<Option<ModelReply>>,
     replied: Notify,
     asked: Mutex<Vec<(SuggestionSource, Vec<String>)>>,
+    found: Mutex<Option<FoundThings>>,
+    searched: Mutex<Vec<Photo>>,
     panics: bool,
 }
 
@@ -189,6 +296,17 @@ impl FakeModel {
         self.replied.notify_waiters();
     }
 
+    /// Answers requests to find things, both those under way and later ones.
+    pub fn find(&self, found: FoundThings) {
+        *self.found.lock().unwrap() = Some(found);
+        self.replied.notify_waiters();
+    }
+
+    /// The photos it was asked to find things in so far.
+    pub fn searched(&self) -> Vec<Photo> {
+        self.searched.lock().unwrap().clone()
+    }
+
     /// The sources and tag names received so far.
     pub fn asked(&self) -> Vec<(SuggestionSource, Vec<String>)> {
         self.asked.lock().unwrap().clone()
@@ -209,6 +327,18 @@ impl DetailSuggestionPort for FakeModel {
             let replied = self.replied.notified();
             if let Some(reply) = self.reply.lock().unwrap().clone() {
                 return reply;
+            }
+            replied.await;
+        }
+    }
+
+    async fn find_things(&self, photo: &Photo) -> FoundThings {
+        self.searched.lock().unwrap().push(photo.clone());
+        assert!(!self.panics, "the model adapter broke");
+        loop {
+            let replied = self.replied.notified();
+            if let Some(found) = self.found.lock().unwrap().clone() {
+                return found;
             }
             replied.await;
         }
@@ -244,7 +374,7 @@ impl TestApp {
         Self::over(self.store.clone(), true, &[], model)
     }
 
-    /// Runs the worker for one draft. Returns whether there was one to process.
+    /// Runs the worker for one draft or group photo. Returns whether there was one to process.
     pub async fn process_next_draft(&self) -> bool {
         QueueWorker::new(&self.state)
             .process_next(&mut self.stop.subscribe())
@@ -292,8 +422,11 @@ impl TestApp {
             tag_query: store.clone(),
             draft_command: store.clone(),
             draft_query: store.clone(),
+            group_photo_command: store.clone(),
+            group_photo_query: store.clone(),
             queue: store.clone(),
             photo_query: store.clone(),
+            photo_editor: Arc::new(BlockingPhotoEditor),
             password_hasher: Arc::new(BlockingPasswordHasher::new(4)),
             model: model.map(|m| m as Arc<dyn DetailSuggestionPort>),
             signup_enabled,
@@ -698,26 +831,10 @@ impl DraftCommandPort for InMemory {
         if let Some(location) = details.location {
             check_parent(&self.assets.lock().unwrap(), tenant_id, location)?;
         }
-        let draft = Draft {
-            id: DraftId::from(self.next_id()),
-            tenant_id,
-            photo_id: PhotoId::from(self.next_id()),
-            added_by,
-            created: AssetTimestamp::now(),
-            state,
-            attempts: 0,
-            model_problem: None,
-            revision: DraftRevision::FIRST,
-            details,
-        };
-        let added = self
-            .with_author(draft.clone())
-            .ok_or_else(|| DraftCommandError::Persist("unknown user".into()))?;
-        let mut photos = self.photos.lock().unwrap();
-        photos.push((draft.photo_id, tenant_id, photo));
-        self.due.lock().unwrap().insert(draft.id, Instant::now());
-        self.drafts.lock().unwrap().push(draft);
-        Ok(added)
+        let photo_id = self.insert_photo(tenant_id, photo);
+        let draft = self.insert_draft(tenant_id, added_by, photo_id, details, state);
+        self.with_author(draft)
+            .ok_or_else(|| DraftCommandError::Persist("unknown user".into()))
     }
 
     async fn edit_draft(
@@ -811,6 +928,81 @@ impl DraftCommandPort for InMemory {
 }
 
 #[async_trait]
+impl GroupPhotoCommandPort for InMemory {
+    async fn add_group_photo(
+        &self,
+        tenant_id: TenantId,
+        added_by: UserId,
+        photo: Photo,
+        location: Option<AssetId>,
+    ) -> Result<GroupPhotoWithAuthor, DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        if let Some(location) = location {
+            check_parent(&self.assets.lock().unwrap(), tenant_id, location)?;
+        }
+        let last_id = self.last_group_photo_id.fetch_add(1, Ordering::Relaxed);
+        let group_photo = GroupPhoto {
+            id: GroupPhotoId::from(last_id + 1),
+            tenant_id,
+            photo_id: self.insert_photo(tenant_id, photo),
+            added_by,
+            location,
+            created: AssetTimestamp::now(),
+            state: GroupPhotoState::Waiting,
+            attempts: 0,
+            model_problem: None,
+        };
+        let mut due = self.due.lock().unwrap();
+        due.insert(group_photo_key(group_photo.id), Instant::now());
+        self.group_photos.lock().unwrap().push(group_photo.clone());
+        self.group_photo_with_author(group_photo)
+            .ok_or_else(|| DraftCommandError::Persist("unknown user".into()))
+    }
+
+    async fn discard_group_photo(
+        &self,
+        tenant_id: TenantId,
+        id: GroupPhotoId,
+    ) -> Result<(), DraftCommandError> {
+        self.check(DraftCommandError::Persist)?;
+        let mut group_photos = self.group_photos.lock().unwrap();
+        let index = group_photos
+            .iter()
+            .position(|g| g.id == id && g.tenant_id == tenant_id)
+            .ok_or(DraftCommandError::NotFound)?;
+        let photo_id = group_photos.remove(index).photo_id;
+        self.photos.lock().unwrap().retain(|p| p.0 != photo_id);
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl GroupPhotoQueryPort for InMemory {
+    async fn list_group_photos(
+        &self,
+        tenant_id: TenantId,
+    ) -> Result<Vec<GroupPhotoWithAuthor>, DraftQueryError> {
+        self.check(DraftQueryError::Infrastructure)?;
+        let group_photos = self.group_photos.lock().unwrap();
+        Ok(group_photos
+            .iter()
+            .filter(|g| g.tenant_id == tenant_id)
+            .filter_map(|g| self.group_photo_with_author(g.clone()))
+            .collect())
+    }
+
+    async fn get_group_photo(
+        &self,
+        tenant_id: TenantId,
+        id: GroupPhotoId,
+    ) -> Result<Option<GroupPhotoWithAuthor>, DraftQueryError> {
+        let mut found = self.list_group_photos(tenant_id).await?;
+        found.retain(|found| found.group_photo.id == id);
+        Ok(found.pop())
+    }
+}
+
+#[async_trait]
 impl QueuePort for InMemory {
     async fn claim_next(&self) -> Result<Option<QueueClaim>, DraftCommandError> {
         self.check(DraftCommandError::Persist)?;
@@ -819,25 +1011,41 @@ impl QueuePort for InMemory {
             return Ok(None);
         }
         let mut drafts = self.drafts.lock().unwrap();
+        let mut group_photos = self.group_photos.lock().unwrap();
         let due = self.due.lock().unwrap();
-        let next = drafts
-            .iter_mut()
-            .filter(|d| d.state == DraftState::Waiting && due[&d.id] <= Instant::now())
-            .min_by_key(|d| (due[&d.id], i64::from(d.id)));
-        Ok(next.map(|draft| {
+        let waiting_drafts = drafts
+            .iter()
+            .filter(|d| d.state == DraftState::Waiting)
+            .map(|d| draft_key(d.id));
+        let waiting_group_photos = group_photos
+            .iter()
+            .filter(|g| g.state == GroupPhotoState::Waiting)
+            .map(|g| group_photo_key(g.id));
+        let next = waiting_drafts
+            .chain(waiting_group_photos)
+            .filter(|key| due[key] <= Instant::now())
+            .min_by_key(|key| (due[key], *key));
+        let Some(next) = next else {
+            return Ok(None);
+        };
+        let entry = if let Some(draft) = drafts.iter_mut().find(|d| draft_key(d.id) == next) {
             draft.attempts += 1;
             draft.state = DraftState::Processing;
-            let token = self.next_id();
-            *claim = Some(StoredClaim {
-                draft: draft.id,
-                token,
-                renewed: Instant::now(),
-            });
-            QueueClaim {
-                entry: QueueEntry::Draft(draft.clone()),
-                token,
-            }
-        }))
+            QueueEntry::Draft(draft.clone())
+        } else {
+            let mut found = group_photos.iter_mut();
+            let group_photo = found.find(|g| group_photo_key(g.id) == next).unwrap();
+            group_photo.attempts += 1;
+            group_photo.state = GroupPhotoState::Processing;
+            QueueEntry::GroupPhoto(group_photo.clone())
+        };
+        let token = self.next_id();
+        *claim = Some(StoredClaim {
+            entry: next,
+            token,
+            renewed: Instant::now(),
+        });
+        Ok(Some(QueueClaim { entry, token }))
     }
 
     async fn renew_claim(&self, claim: &QueueClaim) -> Result<bool, DraftCommandError> {
@@ -857,14 +1065,23 @@ impl QueuePort for InMemory {
             return Ok(None);
         };
         let drafts = self.drafts.lock().unwrap();
-        let Some(draft) = drafts.iter().find(|d| d.id == held.draft).cloned() else {
+        let group_photos = self.group_photos.lock().unwrap();
+        let draft = drafts.iter().find(|d| draft_key(d.id) == held.entry);
+        let group_photo = group_photos
+            .iter()
+            .find(|g| group_photo_key(g.id) == held.entry);
+        let entry = draft
+            .cloned()
+            .map(QueueEntry::Draft)
+            .or_else(|| group_photo.cloned().map(QueueEntry::GroupPhoto));
+        let Some(entry) = entry else {
             *stored = None;
             return Ok(None);
         };
         held.token = self.next_id();
         held.renewed = Instant::now();
         Ok(Some(QueueClaim {
-            entry: QueueEntry::Draft(draft),
+            entry,
             token: held.token,
         }))
     }
@@ -880,12 +1097,18 @@ impl QueuePort for InMemory {
         {
             return Err(DraftCommandError::Persist("invalid byte sequence".into()));
         }
-        let QueueEntry::Draft(draft) = &claim.entry;
         let mut stored = self.claim.lock().unwrap();
         if stored.as_ref().map(|held| held.token) != Some(claim.token) {
             return Ok(());
         }
         *stored = None;
+        let draft = match &claim.entry {
+            QueueEntry::Draft(draft) => draft,
+            QueueEntry::GroupPhoto(group_photo) => {
+                self.finish_group_photo(group_photo, outcome);
+                return Ok(());
+            }
+        };
         let mut drafts = self.drafts.lock().unwrap();
         if let Some(stored) = drafts.iter_mut().find(|d| d.id == draft.id) {
             stored.state = outcome.draft_state();
@@ -904,7 +1127,7 @@ impl QueuePort for InMemory {
                     stored.model_problem = None;
                     if let Some(delay) = failure.retry_after {
                         let due = Instant::now() + delay;
-                        self.due.lock().unwrap().insert(draft.id, due);
+                        self.due.lock().unwrap().insert(draft_key(draft.id), due);
                     }
                 }
                 QueueOutcome::Postponed(problem) => {
@@ -912,6 +1135,7 @@ impl QueuePort for InMemory {
                     stored.attempts -= 1;
                 }
                 QueueOutcome::Interrupted => stored.attempts -= 1,
+                QueueOutcome::GroupPhotoSplit(_) => panic!("a draft can't be split"),
             }
         }
         Ok(())

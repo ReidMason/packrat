@@ -2,10 +2,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use packrat_application::{
-    DetailSuggestionPort, DraftCommandError, DraftQueryPort, FailedAttempt, PhotoQueryPort,
-    QueueClaim, QueueEntry, QueueOutcome, QueuePort, TagQueryPort, suggest_for_draft,
+    DetailSuggestionPort, DraftCommandError, DraftQueryPort, FailedAttempt, PhotoEditorPort,
+    PhotoQueryPort, QueueClaim, QueueEntry, QueueOutcome, QueuePort, SplitGroupPhotoError,
+    SplitPhoto, TagQueryPort, split_group_photo, suggest_for_draft,
 };
-use packrat_domain::draft::Draft;
+use packrat_domain::draft::{Draft, DraftState};
+use packrat_domain::group_photo::GroupPhoto;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
@@ -34,6 +36,7 @@ pub struct QueueWorker {
     queue: Arc<dyn QueuePort>,
     drafts: Arc<dyn DraftQueryPort>,
     photos: Arc<dyn PhotoQueryPort>,
+    photo_editor: Arc<dyn PhotoEditorPort>,
     tags: Arc<dyn TagQueryPort>,
     model: Option<Arc<dyn DetailSuggestionPort>>,
 }
@@ -44,6 +47,7 @@ impl QueueWorker {
             queue: state.queue.clone(),
             drafts: state.draft_query.clone(),
             photos: state.photo_query.clone(),
+            photo_editor: state.photo_editor.clone(),
             tags: state.tag_query.clone(),
             model: state.model.clone(),
         }
@@ -146,6 +150,7 @@ impl QueueWorker {
     async fn process(&self, entry: &QueueEntry) -> QueueOutcome {
         match entry {
             QueueEntry::Draft(draft) => self.suggest(draft).await,
+            QueueEntry::GroupPhoto(photo) => self.split(photo).await,
         }
     }
 
@@ -207,6 +212,40 @@ impl QueueWorker {
                     error = %err,
                     next = ?outcome,
                     "could not fill in a draft"
+                );
+                outcome
+            }
+        }
+    }
+
+    async fn split(&self, photo: &GroupPhoto) -> QueueOutcome {
+        let whole = |state| QueueOutcome::GroupPhotoSplit(SplitPhoto::Whole(state));
+        let Some(model) = &self.model else {
+            return whole(DraftState::Ready);
+        };
+        let split = split_group_photo(
+            model.as_ref(),
+            self.photos.as_ref(),
+            self.photo_editor.as_ref(),
+            photo,
+        )
+        .await;
+        match split {
+            Ok(things) if things.is_empty() => whole(DraftState::Waiting),
+            Ok(things) => QueueOutcome::GroupPhotoSplit(SplitPhoto::Things(things)),
+            Err(err) => {
+                let outcome = match (&err, err.model_problem()) {
+                    (_, Some(problem)) => QueueOutcome::Postponed(problem),
+                    // Another attempt would end the same way.
+                    (SplitGroupPhotoError::Edit(_), _) => whole(DraftState::Waiting),
+                    _ => QueueOutcome::Failed(FailedAttempt::after(photo.attempts)),
+                };
+                tracing::warn!(
+                    group_photo = i64::from(photo.id),
+                    attempt = photo.attempts,
+                    error = %err,
+                    next = ?outcome,
+                    "could not split a group photo"
                 );
                 outcome
             }

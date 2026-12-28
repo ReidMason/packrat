@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE group_photos\n                     SET state = $1, attempts = attempts - $2,\n                         next_attempt = COALESCE(NOW() + make_interval(secs => $3), next_attempt),\n                         model_problem = $4\n                     WHERE id = $5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4",
+        "Float8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9141df380f196eac2ed1c2ffc639006815a44e03dab8456810f3d216ff3b804b"
+}

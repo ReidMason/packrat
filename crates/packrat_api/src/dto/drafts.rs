@@ -8,6 +8,9 @@ use super::locations::LocationSuggestionDto;
 #[derive(Debug, Deserialize)]
 pub struct AddDraftQuery {
     pub location_id: Option<i64>,
+    /// The photo shows several things, which should each become a draft.
+    #[serde(default)]
+    pub several_things: bool,
 }
 
 /// Omitted fields are unchanged. A `null` or blank field is cleared, which counts as an edit.
