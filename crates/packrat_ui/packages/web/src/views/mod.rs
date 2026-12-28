@@ -7,6 +7,7 @@ mod dashboard;
 mod debug;
 mod draft_detail;
 mod home;
+mod improve_asset;
 mod inbox;
 mod location_picker;
 mod login;

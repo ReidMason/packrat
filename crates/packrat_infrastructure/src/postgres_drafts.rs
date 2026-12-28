@@ -661,6 +661,14 @@ mod tests {
         }
     }
 
+    fn improve(location: AssetId) -> PartialAsset {
+        PartialAsset {
+            parent: Some(Some(location)),
+            add_tags: vec![TagName::from("Tool"), TagName::from("Metal")],
+            ..Default::default()
+        }
+    }
+
     fn unmark() -> PartialAsset {
         PartialAsset {
             is_container: Some(false),
@@ -898,20 +906,25 @@ mod tests {
             let drawer = insert_asset(&home.pool, home.id, true).await;
             let first = home.draft(in_container("Spanner", drawer)).await;
             let second = share_photo(&home.pool, &first).await;
-            let (approved, discarded, edited, unmarked, deleted) = tokio::join!(
+            let spanner = insert_asset(&home.pool, home.id, false).await;
+            let (approved, discarded, edited, unmarked, deleted, improved) = tokio::join!(
                 home.drafts.approve_draft(home.id, first.id, None),
                 home.drafts.discard_draft(home.id, second),
                 home.drafts
                     .edit_draft(home.id, first.id, in_container("Drill", drawer)),
                 home.assets.update_asset(home.id, drawer, unmark()),
                 home.assets.delete_asset(home.id, drawer),
+                home.assets.update_asset(home.id, spanner, improve(drawer)),
             );
 
             assert_eq!(discarded, Ok(()));
             for error in [approved.err(), edited.err()].into_iter().flatten() {
                 assert!(!matches!(error, DraftCommandError::Persist(_)), "{error}");
             }
-            for error in [unmarked.err(), deleted.err()].into_iter().flatten() {
+            for error in [unmarked.err(), deleted.err(), improved.err()]
+                .into_iter()
+                .flatten()
+            {
                 assert!(!matches!(error, AssetCommandError::Persist(_)), "{error}");
             }
             assert!(home.photo_exists(first.photo_id).await);

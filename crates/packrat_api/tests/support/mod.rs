@@ -450,14 +450,23 @@ impl AssetCommandPort for InMemory {
         let holds_assets = assets
             .iter()
             .any(|a| a.asset.parent == Some(id) && !a.asset.is_deleted());
-        let asset = assets
+        let AssetWithTags { asset, tags } = assets
             .iter_mut()
-            .map(|a| &mut a.asset)
-            .find(|a| a.id == id && a.tenant_id == tenant_id && !a.is_deleted())
+            .find(|a| a.asset.id == id && a.asset.tenant_id == tenant_id && !a.asset.is_deleted())
             .ok_or(AssetCommandError::NotFound)?;
+        if !changes.expected.matches(&asset.description, asset.parent) {
+            return Err(AssetCommandError::ChangedMeanwhile);
+        }
         if changes.is_container == Some(false) && holds_assets {
             return Err(AssetCommandError::ContainerNotEmpty);
         }
+        for name in &changes.add_tags {
+            let tag = self.find_or_create_tag(tenant_id, name);
+            if !tags.contains(&tag) {
+                tags.push(tag);
+            }
+        }
+        tags.sort_by_key(|tag| tag.name.normalized());
         asset.apply_partial(changes);
         Ok(())
     }

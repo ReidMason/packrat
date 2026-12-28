@@ -17,7 +17,7 @@ pub use features::FeaturesDto;
 pub use health::HealthDto;
 pub use locations::{LocationSuggestionDto, SuggestLocationsDto};
 pub use readiness::ReadyDto;
-pub use suggestions::{SuggestDetailsDto, SuggestedDetailsDto};
+pub use suggestions::{AssetImprovementsDto, SuggestDetailsDto, SuggestedDetailsDto};
 pub use tags::{CreateTagDto, SearchTagsDto, SetAssetTagsDto, TagDto};
 pub use tenants::{CreateTenantDto, TenantDto};
 pub use users::{CreateUserDto, LoginDto, LoginRequestDto, UserDto};

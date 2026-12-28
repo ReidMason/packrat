@@ -29,6 +29,20 @@ pub struct UpdateAssetDto {
     pub parent_id: Option<Option<i64>>,
     #[serde(default)]
     pub is_container: Option<bool>,
+    /// Names of existing or new tags. The asset keeps the tags it has.
+    #[serde(default)]
+    pub add_tags: Vec<String>,
+    #[serde(default)]
+    pub expected: ExpectedAssetDto,
+}
+
+/// Values the asset must still have, or nothing is saved. Omitted fields are not checked.
+#[derive(Default, serde::Deserialize)]
+pub struct ExpectedAssetDto {
+    #[serde(default, deserialize_with = "present")]
+    pub description: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    pub parent_id: Option<Option<i64>>,
 }
 
 pub(super) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(

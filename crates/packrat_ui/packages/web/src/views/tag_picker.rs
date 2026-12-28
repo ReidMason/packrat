@@ -195,7 +195,7 @@ pub fn TagPicker(
 }
 
 #[component]
-fn NewBadge() -> Element {
+pub fn NewBadge() -> Element {
     rsx! {
         span {
             class: "shrink-0 rounded-full bg-ui-warning px-2 py-0.5 text-xs font-medium text-ui-bg",
@@ -214,11 +214,11 @@ fn normalized(name: &str) -> String {
     name.trim().to_lowercase()
 }
 
-fn contains(tags: &[String], name: &str) -> bool {
+pub fn contains(tags: &[String], name: &str) -> bool {
     tags.iter().any(|tag| normalized(tag) == normalized(name))
 }
 
-fn find<'a>(known: &'a [TagDto], name: &str) -> Option<&'a TagDto> {
+pub fn find<'a>(known: &'a [TagDto], name: &str) -> Option<&'a TagDto> {
     known
         .iter()
         .find(|tag| normalized(&tag.name) == normalized(name))

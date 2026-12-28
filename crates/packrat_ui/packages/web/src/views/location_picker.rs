@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use crate::api_client::{self, SuggestLocationsRequest};
+use crate::api_client::{self, AssetDto, SuggestLocationsRequest};
 
 #[cfg(target_arch = "wasm32")]
 const TYPING_PAUSE_MS: u32 = 250;
@@ -59,10 +59,9 @@ pub fn LocationPicker(
     let mut containers = use_resource(move || async move {
         refresh();
         let own_id = asset_id();
-        let mut assets =
+        let assets =
             api_client::list_assets(&api_base(), tenant_id(), auth_token().as_deref()).await?;
-        assets.retain(|asset| asset.is_container && Some(asset.id) != own_id);
-        Ok::<_, String>(assets)
+        Ok::<_, String>(usable_containers(assets, own_id))
     });
 
     let details = use_memo(move || SuggestLocationsRequest {
@@ -241,6 +240,21 @@ pub fn LocationPicker(
     }
 }
 
+/// Leaves out the asset being placed and everything inside it.
+fn usable_containers(assets: Vec<AssetDto>, own_id: Option<i64>) -> Vec<AssetDto> {
+    let mut unusable: Vec<i64> = own_id.into_iter().collect();
+    let mut next = 0;
+    while let Some(&holder) = unusable.get(next) {
+        let held = assets.iter().filter(|a| a.parent_id == Some(holder));
+        unusable.extend(held.map(|a| a.id));
+        next += 1;
+    }
+    assets
+        .into_iter()
+        .filter(|a| a.is_container && !unusable.contains(&a.id))
+        .collect()
+}
+
 async fn pause() {
     #[cfg(target_arch = "wasm32")]
     gloo_timers::future::TimeoutFuture::new(TYPING_PAUSE_MS).await;
@@ -248,7 +262,43 @@ async fn pause() {
 
 #[cfg(test)]
 mod tests {
+    use super::usable_containers;
     use super::LocationChoice::{self, Picked, Suggested};
+    use crate::api_client::AssetDto;
+
+    fn asset(id: i64, parent_id: Option<i64>, is_container: bool) -> AssetDto {
+        AssetDto {
+            id,
+            tenant_id: 1,
+            name: format!("Asset {id}"),
+            description: None,
+            parent_id,
+            is_container,
+            has_photo: false,
+            created: String::new(),
+            deleted: None,
+            tags: vec![],
+        }
+    }
+
+    #[test]
+    fn an_asset_cannot_be_placed_in_itself_or_anything_inside_it() {
+        let assets = vec![
+            asset(4, Some(3), true),
+            asset(1, None, true),
+            asset(2, Some(1), true),
+            asset(3, Some(2), true),
+            asset(5, Some(1), true),
+            asset(6, None, false),
+        ];
+        let ids = |own_id| -> Vec<i64> {
+            let usable = usable_containers(assets.clone(), own_id);
+            usable.iter().map(|a| a.id).collect()
+        };
+
+        assert_eq!(ids(Some(2)), [1, 5]);
+        assert_eq!(ids(None), [4, 1, 2, 3, 5]);
+    }
 
     #[test]
     fn a_suggested_location_follows_the_best_match() {

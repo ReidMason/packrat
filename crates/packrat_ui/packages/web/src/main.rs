@@ -71,6 +71,10 @@ fn App() -> Element {
 #[derive(Clone, Copy)]
 struct CanEditAssets(Memo<bool>);
 
+/// Whether the server has said the signed-in person can't edit assets in the active workspace.
+#[derive(Clone, Copy)]
+struct AssetEditingRefused(Memo<bool>);
+
 #[component]
 fn AppShell() -> Element {
     let api_base = use_context::<Signal<String>>();
@@ -90,6 +94,8 @@ fn AppShell() -> Element {
     }));
     let can_edit = use_memo(move || !matches!(inbox_size().flatten(), None | Some(Ok(None))));
     use_context_provider(|| CanEditAssets(can_edit));
+    let refused = use_memo(move || matches!(inbox_size().flatten(), Some(Ok(None))));
+    use_context_provider(|| AssetEditingRefused(refused));
     let inbox_label = match inbox_size().flatten() {
         Some(Ok(Some(size))) if size > 0 => format!("Inbox ({size})"),
         _ => "Inbox".to_string(),
