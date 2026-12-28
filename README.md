@@ -14,6 +14,39 @@ docker compose up --build
 
 Open <http://localhost:3000> and create an account. Data is stored in `./data/postgres`.
 
+## Suggestions from a model
+
+Packrat can suggest an asset's name, description, tags and whether it is a container. This is off until you connect a model behind an OpenAI-style chat API, such as [Ollama](https://ollama.com), llama.cpp or vLLM. The model must support image input to read photos, and replies that follow a JSON schema.
+
+Docker Compose has an optional Ollama service called `model`. To use it, put this in a `.env` file next to `compose.yml`:
+
+```sh
+COMPOSE_PROFILES=model
+PACKRAT_MODEL_URL=http://model:11434/v1
+PACKRAT_MODEL_NAME=<model>
+```
+
+Then start everything and download the model:
+
+```sh
+docker compose up -d
+docker compose exec model ollama pull <model>
+```
+
+To use a model server you already run, leave out `COMPOSE_PROFILES` and set the URL to match.
+
+Models are stored in `./data/ollama`. There is no recommended model yet; [#80](https://github.com/ReidMason/packrat/issues/80) will compare some.
+
+### What is sent
+
+Each request to the model server contains only:
+
+- the photo, or the name and description someone has typed
+- the names of up to 300 of the workspace's tags, so the model can reuse them
+- Packrat's fixed instructions, the model name and the API key, if you set one
+
+User details, workspace names, containers and locations are never sent. Requests go only to `PACKRAT_MODEL_URL`; redirects are not followed.
+
 ## Develop
 
 You need Docker and [just](https://just.systems). `nix develop` provides everything else. Without Nix, install stable Rust with the `wasm32-unknown-unknown` target, the [Dioxus CLI](https://dioxuslabs.com/learn/0.7/getting_started/), the Tailwind CSS 4 CLI and `lsof`.
@@ -44,6 +77,10 @@ This starts the API on port 3000 and the web app with live reload. The API appli
 | `PACKRAT_STATIC_UI` | Unset (set in the image) | Directory of the built web app to serve |
 | `PACKRAT_SIGNUP_ENABLED` | `true` | Set to `false` to stop new accounts being created |
 | `PACKRAT_CORS_ORIGINS` | Unset (the dev server in `just run-api`) | Comma-separated origins allowed to call the API from another site |
+| `PACKRAT_MODEL_URL` | Unset | Base URL of an OpenAI-style API, such as `http://localhost:11434/v1`. Set it with `PACKRAT_MODEL_NAME` to turn on suggestions |
+| `PACKRAT_MODEL_NAME` | Unset | Model to use |
+| `PACKRAT_MODEL_API_KEY` | Unset | Sent to the model server as a bearer token |
+| `PACKRAT_MODEL_TIMEOUT_SECONDS` | `120` | How long to wait for a suggestion |
 | `RUST_LOG` | `info,tower_http=debug` | Log filter |
 
 ## Layout
@@ -52,6 +89,6 @@ This starts the API on port 3000 and the web app with live reload. The API appli
 |---|---|
 | `crates/packrat_domain` | Domain model, with no IO |
 | `crates/packrat_application` | Use cases, and the ports they depend on |
-| `crates/packrat_infrastructure` | Postgres adapters and migrations |
+| `crates/packrat_infrastructure` | Postgres and model adapters, and migrations |
 | `crates/packrat_api` | HTTP API |
 | `crates/packrat_ui` | Separate Cargo workspace for the web, desktop and mobile apps |

@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use packrat_application::{
-    AssetCommandPort, AssetQueryPort, AuthorizationQueryPort, DraftCommandPort, DraftQueryPort,
-    PasswordHasherPort, PhotoQueryPort, ReadinessPort, TagCommandPort, TagQueryPort,
-    TenantCommandPort, TenantMembershipQueryPort, UserCommandPort, UserQueryPort,
-    UserSessionCommandPort, UserSessionQueryPort,
+    AssetCommandPort, AssetQueryPort, AuthorizationQueryPort, DetailSuggestionPort,
+    DraftCommandPort, DraftQueryPort, PasswordHasherPort, PhotoQueryPort, ReadinessPort,
+    TagCommandPort, TagQueryPort, TenantCommandPort, TenantMembershipQueryPort, UserCommandPort,
+    UserQueryPort, UserSessionCommandPort, UserSessionQueryPort,
 };
 
 #[derive(Clone)]
@@ -25,5 +25,7 @@ pub struct AppState {
     pub draft_query: Arc<dyn DraftQueryPort>,
     pub photo_query: Arc<dyn PhotoQueryPort>,
     pub password_hasher: Arc<dyn PasswordHasherPort>,
+    /// `None` when the host has not set up a model.
+    pub model: Option<Arc<dyn DetailSuggestionPort>>,
     pub signup_enabled: bool,
 }

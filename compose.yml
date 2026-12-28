@@ -22,8 +22,18 @@ services:
     image: packrat:local
     environment:
       DATABASE_URL: postgres://packrat:packrat@postgres:5432/packrat?sslmode=disable
+      PACKRAT_MODEL_URL: ${PACKRAT_MODEL_URL:-}
+      PACKRAT_MODEL_NAME: ${PACKRAT_MODEL_NAME:-}
+      PACKRAT_MODEL_API_KEY: ${PACKRAT_MODEL_API_KEY:-}
+      PACKRAT_MODEL_TIMEOUT_SECONDS: ${PACKRAT_MODEL_TIMEOUT_SECONDS:-}
     ports:
       - "3000:3000"
     depends_on:
       postgres:
         condition: service_healthy
+
+  model:
+    image: ollama/ollama:0.40.26
+    profiles: ["model"]
+    volumes:
+      - ./data/ollama:/root/.ollama

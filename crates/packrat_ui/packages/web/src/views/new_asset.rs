@@ -2,6 +2,7 @@ use dioxus::prelude::*;
 
 use super::location_picker::{LocationChoice, LocationPicker};
 use super::recent_store::{remember_recent, RecentBrief};
+use super::suggest_details::{stop_suggesting, Edited, SuggestDetails};
 use super::tag_picker::{unfinished_tag, TagPicker};
 use crate::api_client::{self, CreateAssetRequest};
 use crate::Route;
@@ -18,6 +19,8 @@ pub fn NewAsset(tenant_id: i64) -> Element {
     let mut is_container = use_signal(|| false);
     let mut tags = use_signal(Vec::<String>::new);
     let tag_text = use_signal(String::new);
+    let mut edited = use_signal(Edited::default);
+    let suggesting = use_signal(|| None);
     let mut flash = use_signal(|| Option::<String>::None);
     let mut last_created = use_signal(|| Option::<(i64, i64)>::None);
     let mut busy = use_signal(|| false);
@@ -45,7 +48,10 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                         class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-ui-text placeholder:text-ui-text-dim focus:outline-none focus:ring-2 focus:ring-ui-secondary",
                         placeholder: "e.g. Canon R5",
                         value: "{name}",
-                        oninput: move |e| *name.write() = e.value(),
+                        oninput: move |e| {
+                            name.set(e.value());
+                            edited.write().name = true;
+                        },
                     }
                 }
 
@@ -57,8 +63,23 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                         rows: 3,
                         placeholder: "e.g. Bought second-hand, spare battery in the case",
                         value: "{description}",
-                        oninput: move |e| description.set(e.value()),
+                        oninput: move |e| {
+                            description.set(e.value());
+                            edited.write().description = true;
+                        },
                     }
+                }
+
+                SuggestDetails {
+                    tenant_id,
+                    edited,
+                    name,
+                    description,
+                    tags,
+                    tag_text,
+                    is_container,
+                    task: suggesting,
+                    disabled: busy(),
                 }
 
                 div {
@@ -68,7 +89,10 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                         tenant_id,
                         tags: tags(),
                         text: tag_text,
-                        on_change: move |changed| tags.set(changed),
+                        on_change: move |changed| {
+                            tags.set(changed);
+                            edited.write().tags = true;
+                        },
                         disabled: busy(),
                     }
                 }
@@ -90,7 +114,10 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                         r#type: "checkbox",
                         class: "mt-1 accent-ui-primary",
                         checked: is_container(),
-                        onchange: move |e| is_container.set(e.checked()),
+                        onchange: move |e| {
+                            is_container.set(e.checked());
+                            edited.write().is_container = true;
+                        },
                     }
                     span {
                         class: "flex flex-col",
@@ -125,6 +152,7 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                             let recent_sig = recent;
                             let token = auth_token();
                             let tid = tenant_id;
+                            stop_suggesting(suggesting);
                             busy.set(true);
                             flash.set(None);
                             last_created.set(None);
@@ -151,6 +179,7 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                                         location.set(LocationChoice::default());
                                         is_container.set(false);
                                         tags.write().clear();
+                                        edited.set(Edited::default());
                                         *list_gen.write() += 1;
                                     }
                                     Err(err) => flash.set(Some(format!("Error: {err}"))),

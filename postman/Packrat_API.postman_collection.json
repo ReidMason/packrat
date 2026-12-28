@@ -240,6 +240,40 @@
       ]
     },
     {
+      "name": "Suggestions",
+      "item": [
+        {
+          "name": "List optional features",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/features",
+            "description": "Requires `Authorization: Bearer <token>`. `suggest_details` is false when the host has not set up a model."
+          },
+          "response": []
+        },
+        {
+          "name": "Suggest details",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"tool box\",\n  \"description\": \"red, two trays\"\n}"
+            },
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/suggestions",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Proposes a name, description, tags and container setting from the typed text, and saves nothing. `name` and `description` are null when nothing usable was proposed. 400 if both are blank or longer than 4000 characters together, 404 if no model is set up, 502 if the model fails or its reply is unusable, 504 if it takes too long."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
       "name": "Drafts",
       "item": [
         {
