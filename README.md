@@ -43,12 +43,27 @@ If the model is running but takes too long, or its answer can't be used, Packrat
 
 Models are stored in `./data/ollama`. There is no recommended model yet; [#80](https://github.com/ReidMason/packrat/issues/80) will compare some.
 
+### Several things in one photo
+
+To catalogue a whole drawer at once, lay the things out with a gap between them, tick "Several things in each photo" in the inbox and add the photo. The model finds the things in it, and Packrat replaces the photo with one draft per thing, each showing only its own part of the photo. The model then fills in each draft as usual.
+
+- Leave gaps. Things that overlap or sit close together may be missed, or show up in each other's pictures.
+- Identical things become one draft, whose description says how many there are.
+- One photo makes at most 30 drafts. If nothing is found, or Packrat can't cut the photo up, the whole photo becomes one draft.
+- The original photo is deleted once it is split.
+- A photo of ten things needs eleven requests, one after another, so it can take a while.
+
+This needs a model that gives boxes as left, top, right, bottom on a scale of 0 to 1000, which is what Qwen3-VL does. We recommend it: `qwen3-vl:8b-instruct` worked well in a trial of things laid out with gaps. A model that uses another format may crop the wrong area without any error.
+
+These photos share the queue with drafts. They wait for the model and are tried again in the same way.
+
 ### What is sent
 
 Each request to the model server contains only:
 
 - the photo, or the name and description someone has typed or saved
 - the names of up to 300 tags from the workspace and the drafts in its inbox, so the model can reuse them (up to 50 of them are kept for tags that only drafts have)
+- for a photo of several things, first the whole photo by itself, then the part showing each thing with the tags above
 - Packrat's fixed instructions, the model name and the API key, if you set one
 
 User details, workspace names, containers and locations are never sent. Requests go only to `PACKRAT_MODEL_URL`; redirects are not followed.
