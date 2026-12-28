@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, tenant_id, name FROM tags WHERE tenant_id = $1 AND normalized = $2",
+  "query": "INSERT INTO tags (tenant_id, name, normalized)\n         VALUES ($1, $2, $3)\n         ON CONFLICT (tenant_id, normalized) DO NOTHING\n         RETURNING id, name",
   "describe": {
     "columns": [
       {
@@ -10,11 +10,6 @@
       },
       {
         "ordinal": 1,
-        "name": "tenant_id",
-        "type_info": "Int8"
-      },
-      {
-        "ordinal": 2,
         "name": "name",
         "type_info": "Text"
       }
@@ -22,14 +17,14 @@
     "parameters": {
       "Left": [
         "Int8",
+        "Text",
         "Text"
       ]
     },
     "nullable": [
       false,
-      false,
       false
     ]
   },
-  "hash": "75d272d22d7c625ffe667bab82e7fba13a2a62357942bebe3017d042b857a26c"
+  "hash": "3f3cfffe201d0f1b362d4505cecc9ef700d695e0ca826bed0306842a3b6d5a6f"
 }

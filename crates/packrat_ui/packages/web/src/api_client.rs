@@ -99,6 +99,8 @@ pub struct CreateAssetRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<i64>,
     pub is_container: bool,
+    /// Names of existing or new tags.
+    pub tags: Vec<String>,
 }
 
 /// `None` fields are left unchanged. A blank description clears it.

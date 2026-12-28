@@ -1,6 +1,7 @@
 use dioxus::prelude::*;
 
 use super::recent_store::{remember_recent, RecentBrief};
+use super::tag_picker::{unfinished_tag, TagPicker};
 use crate::api_client::{self, CreateAssetRequest};
 use crate::Route;
 
@@ -14,6 +15,8 @@ pub fn NewAsset(tenant_id: i64) -> Element {
     let mut description = use_signal(String::new);
     let mut location_sel = use_signal(String::new);
     let mut is_container = use_signal(|| false);
+    let mut tags = use_signal(Vec::<String>::new);
+    let tag_text = use_signal(String::new);
     let mut flash = use_signal(|| Option::<String>::None);
     let mut last_created = use_signal(|| Option::<(i64, i64)>::None);
     let mut busy = use_signal(|| false);
@@ -103,6 +106,18 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                     }
                 }
 
+                div {
+                    class: "flex flex-col gap-2 text-sm text-ui-text-muted",
+                    span { "Tags (optional)" }
+                    TagPicker {
+                        tenant_id,
+                        tags: tags(),
+                        text: tag_text,
+                        on_change: move |changed| tags.set(changed),
+                        disabled: busy(),
+                    }
+                }
+
                 label {
                     class: "flex items-start gap-3 text-sm text-ui-text",
                     input {
@@ -130,6 +145,10 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                                 flash.set(Some("Name is required.".into()));
                                 return;
                             }
+                            if let Some(message) = unfinished_tag(&tag_text()) {
+                                flash.set(Some(message));
+                                return;
+                            }
                             let parent_id = match location_sel().trim() {
                                 "" => None,
                                 s => match s.parse::<i64>() {
@@ -145,6 +164,7 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                                 description: description(),
                                 parent_id,
                                 is_container: is_container(),
+                                tags: tags(),
                             };
                             let recent_sig = recent;
                             let token = auth_token();
@@ -174,6 +194,7 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                                         description.write().clear();
                                         location_sel.write().clear();
                                         is_container.set(false);
+                                        tags.write().clear();
                                         *list_gen.write() += 1;
                                     }
                                     Err(err) => flash.set(Some(format!("Error: {err}"))),
@@ -198,7 +219,7 @@ pub fn NewAsset(tenant_id: i64) -> Element {
                         Link {
                             class: "text-sm font-medium text-ui-primary hover:underline",
                             to: Route::AssetDetail { tenant_id: ltid, id: lid },
-                            "Open asset to add tags →"
+                            "Open asset →"
                         }
                     }
                 }

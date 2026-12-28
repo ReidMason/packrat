@@ -1,5 +1,4 @@
 use packrat_application::AssetWithTags;
-use packrat_domain::asset::Asset;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::tags::TagDto;
@@ -13,6 +12,9 @@ pub struct CreateAssetDto {
     pub parent_id: Option<i64>,
     #[serde(default)]
     pub is_container: bool,
+    /// Names of existing or new tags.
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 /// Omitted fields are unchanged. A `null` `parent_id` moves the asset to the top level, and a
@@ -72,9 +74,5 @@ impl AssetDto {
             deleted: e.asset.deleted.map(|d| d.to_string()),
             tags: e.tags.into_iter().map(TagDto::from_tag).collect(),
         }
-    }
-
-    pub fn from_entity(e: Asset) -> Self {
-        Self::from_asset_with_tags(AssetWithTags::new(e, vec![]))
     }
 }

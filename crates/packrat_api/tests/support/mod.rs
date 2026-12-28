@@ -14,7 +14,7 @@ use packrat_application::*;
 use packrat_domain::PermissionSlug;
 use packrat_domain::aggregates::partial_asset::PartialAsset;
 use packrat_domain::aggregates::user_session::{TokenHash, UserSession};
-use packrat_domain::asset::{Asset, AssetId, AssetTimestamp, NewAsset};
+use packrat_domain::asset::{AssetId, AssetTimestamp, NewAsset};
 use packrat_domain::draft::{Draft, DraftId};
 use packrat_domain::photo::{Photo, PhotoId};
 use packrat_domain::tag::{Tag, TagId, TagName};
@@ -74,6 +74,20 @@ impl InMemory {
             .filter(|a| a.asset.tenant_id == tenant_id && !a.asset.is_deleted())
             .cloned()
             .collect()
+    }
+
+    fn find_or_create_tag(&self, tenant_id: TenantId, name: &TagName) -> Tag {
+        let mut tags = self.tags.lock().unwrap();
+        let existing = tags
+            .iter()
+            .find(|t| t.tenant_id == tenant_id && t.name.normalized() == name.normalized());
+        if let Some(tag) = existing {
+            return tag.clone();
+        }
+        let id = TagId::from(tags.len() as i64 + 1);
+        let tag = Tag::new(id, tenant_id, name.clone());
+        tags.push(tag.clone());
+        tag
     }
 
     /// Makes email lookups miss, as they do when two signups race.
@@ -327,16 +341,25 @@ impl AssetCommandPort for InMemory {
         &self,
         tenant_id: TenantId,
         new_asset: NewAsset,
-    ) -> Result<Asset, AssetCommandError> {
+    ) -> Result<AssetWithTags, AssetCommandError> {
         self.check(AssetCommandError::Persist)?;
         let mut assets = self.assets.lock().unwrap();
         if let Some(parent) = new_asset.parent {
             check_parent(&assets, tenant_id, parent)?;
         }
         let id = AssetId::from(assets.len() as i64 + 1);
+        let mut tags: Vec<Tag> = Vec::new();
+        for name in &new_asset.tags {
+            let tag = self.find_or_create_tag(tenant_id, name);
+            if !tags.contains(&tag) {
+                tags.push(tag);
+            }
+        }
+        tags.sort_by_key(|tag| tag.name.normalized());
         let asset = new_asset.into_asset(id, tenant_id, AssetTimestamp::now());
-        assets.push(AssetWithTags::new(asset.clone(), vec![]));
-        Ok(asset)
+        let created = AssetWithTags::new(asset, tags);
+        assets.push(created.clone());
+        Ok(created)
     }
 
     async fn update_asset(
@@ -456,11 +479,7 @@ impl AssetQueryPort for InMemory {
 impl TagCommandPort for InMemory {
     async fn ensure_tag(&self, tenant_id: TenantId, name: TagName) -> Result<Tag, TagCommandError> {
         self.check(TagCommandError::Persist)?;
-        let mut tags = self.tags.lock().unwrap();
-        let id = TagId::from(tags.len() as i64 + 1);
-        let tag = Tag::new(id, tenant_id, name);
-        tags.push(tag.clone());
-        Ok(tag)
+        Ok(self.find_or_create_tag(tenant_id, &name))
     }
 
     async fn set_asset_tags(
