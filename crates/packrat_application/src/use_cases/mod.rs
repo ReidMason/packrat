@@ -16,7 +16,10 @@ pub use draft::{
     locate_drafts, suggest_for_draft,
 };
 pub use health::check_readiness;
-pub use suggestion::{SuggestDetailsError, suggest_details};
+pub use suggestion::{
+    AssetImprovements, SuggestDetailsError, SuggestForAssetError, suggest_details,
+    suggest_for_asset,
+};
 pub use tag::{ensure_tag, list_tags, set_asset_tags};
 pub use tenant::{create_tenant, list_tenants_for_user};
 pub use user::{

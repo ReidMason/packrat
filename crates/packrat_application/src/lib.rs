@@ -18,11 +18,12 @@ pub use ports::{
     UserSessionCommandError, UserSessionCommandPort, UserSessionQueryError, UserSessionQueryPort,
 };
 pub use use_cases::{
-    CreateUserError, CreateUserUseCase, DraftLocation, GetAssetPhotoError, GetDraftPhotoError,
-    LocateDraftsError, LoginError, LoginResponse, LoginUseCase, SuggestDetailsError,
-    SuggestForDraftError, add_draft, approve_draft, check_readiness, create_asset, create_tenant,
-    delete_asset, discard_draft, edit_draft, ensure_tag, get_asset, get_asset_photo, get_draft,
-    get_draft_photo, list_assets, list_child_assets, list_drafts, list_tags, list_tenants_for_user,
-    locate_drafts, logout, search_assets, set_asset_tags, suggest_details, suggest_for_draft,
+    AssetImprovements, CreateUserError, CreateUserUseCase, DraftLocation, GetAssetPhotoError,
+    GetDraftPhotoError, LocateDraftsError, LoginError, LoginResponse, LoginUseCase,
+    SuggestDetailsError, SuggestForAssetError, SuggestForDraftError, add_draft, approve_draft,
+    check_readiness, create_asset, create_tenant, delete_asset, discard_draft, edit_draft,
+    ensure_tag, get_asset, get_asset_photo, get_draft, get_draft_photo, list_assets,
+    list_child_assets, list_drafts, list_tags, list_tenants_for_user, locate_drafts, logout,
+    search_assets, set_asset_tags, suggest_details, suggest_for_asset, suggest_for_draft,
     suggest_locations, update_asset,
 };

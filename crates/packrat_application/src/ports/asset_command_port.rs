@@ -16,6 +16,7 @@ pub enum AssetCommandError {
     ParentNotAContainer,
     ContainerNotEmpty,
     HasChildren,
+    ChangedMeanwhile,
     Persist(String),
 }
 
@@ -33,6 +34,10 @@ impl std::fmt::Display for AssetCommandError {
                 write!(f, "a container that still holds assets can't be unmarked")
             }
             Self::HasChildren => write!(f, "asset has active children"),
+            Self::ChangedMeanwhile => write!(
+                f,
+                "someone changed this asset meanwhile; check its details and save again"
+            ),
             Self::Persist(msg) => write!(f, "{msg}"),
         }
     }
@@ -49,6 +54,7 @@ pub trait AssetCommandPort: Send + Sync {
         new_asset: NewAsset,
     ) -> Result<AssetWithTags, AssetCommandError>;
 
+    /// Applies every change, creating missing tags, or none of them.
     async fn update_asset(
         &self,
         tenant_id: TenantId,

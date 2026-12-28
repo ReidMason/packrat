@@ -1,4 +1,4 @@
-use packrat_application::SuggestedDetails;
+use packrat_application::{AssetImprovements, SuggestedDetails};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -29,6 +29,26 @@ impl From<SuggestedDetails> for SuggestedDetailsDto {
                 .map(|tag| tag.as_str().to_string())
                 .collect(),
             is_container: details.is_container(),
+        }
+    }
+}
+
+/// Only holds what would change the asset. `tags` are all missing from it.
+#[derive(Serialize)]
+pub struct AssetImprovementsDto {
+    pub description: Option<String>,
+    pub tags: Vec<String>,
+}
+
+impl From<AssetImprovements> for AssetImprovementsDto {
+    fn from(improvements: AssetImprovements) -> Self {
+        Self {
+            description: improvements.description.map(String::from),
+            tags: improvements
+                .new_tags
+                .into_iter()
+                .map(String::from)
+                .collect(),
         }
     }
 }

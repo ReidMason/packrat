@@ -43,7 +43,7 @@ Models are stored in `./data/ollama`. There is no recommended model yet; [#80](h
 
 Each request to the model server contains only:
 
-- the photo, or the name and description someone has typed
+- the photo, or the name and description someone has typed or saved
 - the names of up to 300 tags from the workspace and the drafts in its inbox, so the model can reuse them
 - Packrat's fixed instructions, the model name and the API key, if you set one
 

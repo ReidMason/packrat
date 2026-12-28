@@ -269,18 +269,27 @@ async fn the_model_is_offered_the_tags_of_the_workspace_and_its_other_drafts() {
 }
 
 #[tokio::test]
-async fn suggest_also_prefers_tags_proposed_by_drafts() {
+async fn suggest_also_prefers_tags_proposed_by_drafts_in_the_workspace() {
     let model = FakeModel::replying(Ok(toolbox()));
     let client = Client::new(Some(model.clone())).await;
     let id = client.draft().await;
     client.edit(id, json!({ "tags": ["storage"] })).await;
-
-    let path = "/api/tenants/1/suggestions";
+    let foreign = client.upload_to(2).await["id"].as_i64().unwrap();
+    let path = format!("/api/tenants/2/drafts/{foreign}");
+    let changes = json!({ "tags": ["Foreign proposal"] });
+    client.send(Method::PATCH, &path, changes).await;
     let typed = json!({ "name": "toolbox" });
-    let (_, body) = client.send(Method::POST, path, typed).await;
+    let path = "/api/tenants/1/assets";
+    let (_, asset) = client.send(Method::POST, path, typed.clone()).await;
+    let for_asset = format!("{path}/{}/suggestions", asset["data"]["id"]);
 
-    assert_eq!(model.asked()[0].1, ["storage"]);
-    assert_eq!(body["data"]["tags"], json!(["storage"]));
+    for path in ["/api/tenants/1/suggestions", &for_asset] {
+        let (status, body) = client.send(Method::POST, path, typed.clone()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["data"]["tags"], json!(["storage"]));
+    }
+    assert!(model.asked().iter().all(|(_, tags)| tags == &["storage"]));
+    assert_eq!(model.asked().len(), 2);
 }
 
 #[tokio::test]
