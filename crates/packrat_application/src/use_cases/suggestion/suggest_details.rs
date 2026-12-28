@@ -11,6 +11,7 @@ use crate::ports::{
 
 /// Keeps the request small enough for models with a short context.
 const MAX_TAGS_SENT: usize = 300;
+const KEPT_FOR_DRAFT_TAGS: usize = 50;
 
 #[derive(Debug)]
 pub enum SuggestDetailsError {
@@ -41,7 +42,7 @@ pub async fn execute(
     source: &SuggestionSource,
     for_draft: Option<DraftId>,
 ) -> Result<SuggestedDetails, SuggestDetailsError> {
-    let mut known: Vec<TagName> = tags
+    let existing: Vec<TagName> = tags
         .list_tags(tenant_id, None)
         .await
         .map_err(SuggestDetailsError::Tags)?
@@ -52,23 +53,32 @@ pub async fn execute(
         .list_drafts(tenant_id)
         .await
         .map_err(SuggestDetailsError::Drafts)?;
-    let mut seen: HashSet<String> = known.iter().map(TagName::normalized).collect();
-    known.extend(
-        inbox
-            .into_iter()
-            .filter(|found| Some(found.draft.id) != for_draft)
-            .flat_map(|found| found.draft.details.tags)
-            .filter(|tag| seen.insert(tag.normalized())),
-    );
-    let sent: Vec<TagName> = known
-        .iter()
-        .filter(|tag| tag.as_str().chars().count() <= SuggestedDetails::MAX_TAG_CHARS)
-        .take(MAX_TAGS_SENT)
-        .cloned()
+    let mut seen: HashSet<String> = existing.iter().map(TagName::normalized).collect();
+    let proposed: Vec<TagName> = inbox
+        .into_iter()
+        .filter(|found| Some(found.draft.id) != for_draft)
+        .flat_map(|found| found.draft.details.tags)
+        .filter(|tag| seen.insert(tag.normalized()))
         .collect();
+    let sent = tags_to_send(&existing, &proposed);
     let suggested = model
         .suggest_details(source, &sent)
         .await
         .map_err(SuggestDetailsError::Model)?;
-    Ok(suggested.preferring(&known))
+    Ok(suggested.preferring(&[existing, proposed].concat()))
+}
+
+fn tags_to_send(existing: &[TagName], proposed: &[TagName]) -> Vec<TagName> {
+    let short = |tag: &&TagName| tag.as_str().chars().count() <= SuggestedDetails::MAX_TAG_CHARS;
+    let kept = proposed
+        .iter()
+        .filter(short)
+        .count()
+        .min(KEPT_FOR_DRAFT_TAGS);
+    let existing = existing.iter().filter(short).take(MAX_TAGS_SENT - kept);
+    existing
+        .chain(proposed.iter().filter(short))
+        .take(MAX_TAGS_SENT)
+        .cloned()
+        .collect()
 }

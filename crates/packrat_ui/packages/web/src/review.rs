@@ -2,6 +2,7 @@
 use dioxus::prelude::*;
 
 use crate::api_client::{self, DraftDto, DraftState};
+use crate::polling::Pace;
 use crate::Route;
 
 /// Goes up when a draft is approved from the inbox, which stays open.
@@ -17,6 +18,20 @@ impl InboxVersion {
 /// Whether a draft can be reviewed now, rather than once its details have been suggested.
 pub fn is_ready(draft: &DraftDto) -> bool {
     draft.state == DraftState::Ready
+}
+
+/// How soon the draft may change by itself, or `None` if it won't.
+pub fn pace(draft: &DraftDto) -> Option<Pace> {
+    match draft.state {
+        DraftState::Waiting if draft.retrying => Some(Pace::Slow),
+        DraftState::Waiting | DraftState::Processing => Some(Pace::Fast),
+        DraftState::Ready | DraftState::Failed => None,
+    }
+}
+
+pub fn inbox_pace(rows: &[InboxRow]) -> Option<Pace> {
+    let unhandled = rows.iter().filter(|row| !row.handled);
+    unhandled.filter_map(|row| pace(&row.draft)).min()
 }
 
 /// A draft as the inbox shows it.
@@ -65,23 +80,33 @@ pub async fn after(base: &str, tenant_id: i64, id: i64, token: Option<&str>) -> 
 }
 
 #[cfg(test)]
+pub fn sample_draft(id: i64) -> DraftDto {
+    DraftDto {
+        id,
+        tenant_id: 1,
+        added_by: "ada@example.com".into(),
+        created: String::new(),
+        state: DraftState::Ready,
+        retrying: false,
+        model_refused: false,
+        name: None,
+        description: None,
+        tags: vec![],
+        location_id: None,
+        is_container: false,
+        edited_fields: vec![],
+        revision: 1,
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     fn draft(id: i64, state: DraftState) -> DraftDto {
         DraftDto {
-            id,
-            tenant_id: 1,
-            added_by: "ada@example.com".into(),
-            created: String::new(),
             state,
-            retrying: false,
-            name: None,
-            description: None,
-            tags: vec![],
-            location_id: None,
-            is_container: false,
-            edited_fields: vec![],
+            ..sample_draft(id)
         }
     }
 
@@ -101,6 +126,26 @@ mod tests {
 
         assert_eq!(next_ready(&drafts, 1), None);
         assert_eq!(next_ready(&drafts, 2), Some(1));
+    }
+
+    #[test]
+    fn polling_slows_down_only_when_every_unfinished_draft_waits_for_a_later_retry() {
+        let retrying = DraftDto {
+            retrying: true,
+            ..draft(1, DraftState::Waiting)
+        };
+        let processing = draft(2, DraftState::Processing);
+        let (ready, failed) = (draft(3, DraftState::Ready), draft(4, DraftState::Failed));
+        let pace = |drafts: &[&DraftDto]| {
+            inbox_pace(&update_rows(&[], drafts.iter().copied().cloned().collect()))
+        };
+
+        assert_eq!(pace(&[&ready, &failed]), None);
+        assert_eq!(pace(&[&retrying, &ready]), Some(Pace::Slow));
+        assert_eq!(pace(&[&retrying, &processing]), Some(Pace::Fast));
+
+        let shown = update_rows(&[], vec![processing]);
+        assert_eq!(inbox_pace(&update_rows(&shown, vec![])), None);
     }
 
     #[test]

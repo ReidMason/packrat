@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use async_trait::async_trait;
 use packrat_application::{TagCommandError, TagCommandPort, TagQueryError, TagQueryPort};
@@ -67,15 +67,25 @@ pub(crate) async fn add_asset_tags(
     }
 
     let tag_ids: Vec<i64> = tags.iter().map(|tag| i64::from(tag.id)).collect();
+    insert_asset_tags(conn, asset_id, &tag_ids).await?;
+    Ok(tags)
+}
+
+async fn insert_asset_tags(
+    conn: &mut PgConnection,
+    asset_id: i64,
+    tag_ids: &[i64],
+) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        "INSERT INTO asset_tags (asset_id, tag_id) SELECT $1, unnest($2::bigint[])
+        "INSERT INTO asset_tags (asset_id, tag_id)
+         SELECT $1, tag_id FROM unnest($2::bigint[]) AS tag_id ORDER BY tag_id
          ON CONFLICT DO NOTHING",
         asset_id,
-        &tag_ids,
+        tag_ids,
     )
     .execute(conn)
     .await?;
-    Ok(tags)
+    Ok(())
 }
 
 pub struct PostgresTags {
@@ -146,8 +156,9 @@ impl TagCommandPort for PostgresTags {
 
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
 
+        // Every change to an asset's tags locks the asset first, so they can't mix or deadlock.
         let asset_row = sqlx::query!(
-            "SELECT tenant_id FROM assets WHERE id = $1 AND deleted IS NULL",
+            "SELECT tenant_id FROM assets WHERE id = $1 AND deleted IS NULL FOR NO KEY UPDATE",
             aid,
         )
         .fetch_optional(&mut *tx)
@@ -160,12 +171,8 @@ impl TagCommandPort for PostgresTags {
             None => return Err(TagCommandError::AssetNotFound),
         }
 
-        let unique: Vec<i64> = tag_ids
-            .into_iter()
-            .map(i64::from)
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
+        let unique: BTreeSet<i64> = tag_ids.into_iter().map(i64::from).collect();
+        let unique = Vec::from_iter(unique);
 
         if unique.is_empty() {
             sqlx::query!("DELETE FROM asset_tags WHERE asset_id = $1", aid)
@@ -194,16 +201,9 @@ impl TagCommandPort for PostgresTags {
             .await
             .map_err(persist_error)?;
 
-        for tag_id in unique {
-            sqlx::query!(
-                "INSERT INTO asset_tags (asset_id, tag_id) VALUES ($1, $2)",
-                aid,
-                tag_id,
-            )
-            .execute(&mut *tx)
+        insert_asset_tags(&mut tx, aid, &unique)
             .await
             .map_err(persist_error)?;
-        }
 
         tx.commit().await.map_err(persist_error)?;
         Ok(())

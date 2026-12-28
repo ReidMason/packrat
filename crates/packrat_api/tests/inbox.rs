@@ -82,6 +82,18 @@ impl Client {
         self.send(Method::POST, &path, shown).await
     }
 
+    async fn approve_as_shown(&self, draft: i64, shown: &Value) -> (StatusCode, Value) {
+        let path = format!("{DRAFTS}/{draft}/approve");
+        let shown = json!({ "location_id": null, "revision": shown["revision"] });
+        self.send(Method::POST, &path, shown).await
+    }
+
+    async fn show(&self, draft: i64) -> Value {
+        let (status, body) = self.get(&format!("{DRAFTS}/{draft}")).await;
+        assert_eq!(status, StatusCode::OK);
+        body["data"].clone()
+    }
+
     async fn locations(&self) -> Value {
         let (status, body) = self.get(&format!("{DRAFTS}/locations")).await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -102,7 +114,7 @@ impl Client {
         let (status, _) = self
             .edit(draft, json!({ "name": name, "tags": tags }))
             .await;
-        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(status, StatusCode::OK);
         draft
     }
 
@@ -117,6 +129,8 @@ impl Client {
             "created",
             "state",
             "retrying",
+            "revision",
+            "model_refused",
         ] {
             details.as_object_mut().unwrap().remove(key);
         }
@@ -409,7 +423,7 @@ async fn every_detail_of_a_draft_can_be_edited() {
         )
         .await;
 
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(status, StatusCode::OK);
     assert_eq!(
         client.details(draft).await,
         json!({
@@ -462,7 +476,7 @@ async fn a_detail_cleared_on_purpose_still_counts_as_edited() {
             )
             .await;
 
-        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(status, StatusCode::OK);
         assert_eq!(
             client.details(draft).await,
             json!({
@@ -619,7 +633,7 @@ async fn approving_into_a_location_that_became_unusable_keeps_the_draft() {
         assert_eq!(client.photo(draft).await.0, StatusCode::OK);
 
         let renamed = client.edit(draft, json!({ "name": "Wrench" })).await;
-        assert_eq!(renamed.0, StatusCode::NO_CONTENT);
+        assert_eq!(renamed.0, StatusCode::OK);
         client.edit(draft, json!({ "location_id": null })).await;
         assert_eq!(client.approve(draft).await.0, StatusCode::CREATED);
     }
@@ -769,4 +783,49 @@ async fn a_chosen_location_is_never_replaced_by_a_suggestion() {
             { "draft_id": removed, "state": "unavailable" },
         ])
     );
+}
+
+#[tokio::test]
+async fn approving_what_someone_else_changed_since_is_refused_and_keeps_the_draft() {
+    let client = Client::new().await;
+    let drawer = client.asset(1, true).await;
+    let draft = client.named_draft("Spanner", &[]).await;
+
+    for change in [
+        json!({ "location_id": drawer }),
+        json!({ "name": "Wrench" }),
+        json!({ "tags": ["Tool"] }),
+    ] {
+        let shown = client.show(draft).await;
+        client.edit(draft, change).await;
+
+        let (status, body) = client.approve_as_shown(draft, &shown).await;
+
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(
+            body["error"]["message"],
+            "this draft changed since you last saw it; check it and approve it again"
+        );
+    }
+
+    let shown = client.show(draft).await;
+    assert_eq!(shown["location_id"], drawer);
+    assert_eq!(shown["name"], "Wrench");
+    let (status, _) = client.approve_as_shown(draft, &shown).await;
+    assert_eq!(status, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn an_edit_says_which_revision_it_made() {
+    let client = Client::new().await;
+    let draft = client.draft().await;
+    let before = client.show(draft).await["revision"].as_i64().unwrap();
+
+    let (status, edited) = client.edit(draft, json!({ "name": "Spanner" })).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(edited["data"]["revision"], before + 1);
+    assert_eq!(client.show(draft).await["revision"], before + 1);
+    let (status, _) = client.approve_as_shown(draft, &edited["data"]).await;
+    assert_eq!(status, StatusCode::CREATED);
 }

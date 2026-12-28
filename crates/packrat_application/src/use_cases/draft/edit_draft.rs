@@ -1,4 +1,4 @@
-use packrat_domain::draft::{DraftEdits, DraftId};
+use packrat_domain::draft::{DraftEdits, DraftId, DraftRevision};
 use packrat_domain::tenant::TenantId;
 
 use crate::ports::{DraftCommandError, DraftCommandPort};
@@ -8,6 +8,6 @@ pub async fn execute(
     tenant_id: TenantId,
     id: DraftId,
     edits: DraftEdits,
-) -> Result<(), DraftCommandError> {
+) -> Result<DraftRevision, DraftCommandError> {
     port.edit_draft(tenant_id, id, edits).await
 }

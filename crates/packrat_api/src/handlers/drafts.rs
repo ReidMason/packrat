@@ -5,19 +5,20 @@ use axum::extract::{Extension, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use packrat_application::{
-    DraftCommandError, add_draft, approve_draft, discard_draft, edit_draft, get_draft,
-    get_draft_photo, list_drafts, locate_drafts, retry_draft, retry_failed_drafts,
+    DraftApproval, DraftCommandError, add_draft, approve_draft, discard_draft, edit_draft,
+    get_draft, get_draft_photo, list_drafts, locate_drafts, retry_draft, retry_failed_drafts,
 };
 use packrat_domain::PermissionSlug;
 use packrat_domain::asset::{AssetId, AssetName};
-use packrat_domain::draft::{DraftEdits, DraftId};
+use packrat_domain::draft::{DraftEdits, DraftId, DraftRevision};
 use packrat_domain::photo::{Photo, PhotoError};
 use packrat_domain::tenant::TenantId;
 
 use super::assets::{parse_description, parse_tags};
 use crate::authorization::ensure_tenant_permission;
 use crate::dto::{
-    AddDraftQuery, ApproveDraftDto, AssetDto, DraftDto, EditDraftDto, LocatedDraftDto, SuccessBody,
+    AddDraftQuery, ApproveDraftDto, AssetDto, DraftDto, EditDraftDto, EditedDraftDto,
+    LocatedDraftDto, SuccessBody,
 };
 use crate::error::{ApiError, api_error, internal_error};
 use crate::middleware::AuthSession;
@@ -42,9 +43,9 @@ fn command_error(err: DraftCommandError) -> ApiError {
     let status = match err {
         DraftCommandError::NotFound => StatusCode::NOT_FOUND,
         DraftCommandError::LocationNotFound => StatusCode::BAD_REQUEST,
-        DraftCommandError::NameMissing | DraftCommandError::LocationNotAContainer => {
-            StatusCode::CONFLICT
-        }
+        DraftCommandError::NameMissing
+        | DraftCommandError::ChangedMeanwhile
+        | DraftCommandError::LocationNotAContainer => StatusCode::CONFLICT,
         DraftCommandError::Persist(_) => return internal_error(err),
     };
     api_error(status, err.to_string())
@@ -159,7 +160,7 @@ pub async fn edit_draft_handler(
     Extension(session): Extension<AuthSession>,
     Path((tenant_id, id)): Path<(i64, i64)>,
     Json(body): Json<EditDraftDto>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Json<SuccessBody<EditedDraftDto>>, ApiError> {
     ensure_can_edit(&state, &session, tenant_id).await?;
     let edits = DraftEdits {
         name: body
@@ -177,7 +178,11 @@ pub async fn edit_draft_handler(
         edits,
     )
     .await
-    .map(|_| StatusCode::NO_CONTENT)
+    .map(|revision| {
+        Json(SuccessBody::new(EditedDraftDto {
+            revision: revision.into(),
+        }))
+    })
     .map_err(command_error)
 }
 
@@ -193,7 +198,10 @@ pub async fn approve_draft_handler(
         state.draft_command.as_ref(),
         TenantId::from(tenant_id),
         DraftId::from(id),
-        body.location_id.map(|id| id.map(AssetId::from)),
+        DraftApproval {
+            location: body.location_id.map(|id| id.map(AssetId::from)),
+            revision: body.revision.map(DraftRevision::from),
+        },
     )
     .await
     .map_err(command_error)?;

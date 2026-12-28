@@ -26,9 +26,9 @@ pub use detail_suggestion_port::{
     DetailSuggestionError, DetailSuggestionPort, SuggestedDetails, SuggestionSource, TypedDetails,
     TypedDetailsError,
 };
-pub use draft_command_port::{DraftCommandError, DraftCommandPort};
+pub use draft_command_port::{DraftApproval, DraftCommandError, DraftCommandPort};
 pub use draft_query_port::{DraftQueryError, DraftQueryPort};
-pub use draft_queue_port::{DraftClaim, DraftOutcome, DraftQueuePort};
+pub use draft_queue_port::{DraftClaim, DraftFailure, DraftOutcome, DraftQueuePort};
 pub use password_hasher_port::PasswordHasherPort;
 pub use photo_query_port::{PhotoQueryError, PhotoQueryPort};
 pub use readiness_port::ReadinessPort;

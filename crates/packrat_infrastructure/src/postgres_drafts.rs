@@ -3,11 +3,14 @@ use std::time::Duration;
 use async_trait::async_trait;
 use jiff_sqlx::Timestamp;
 use packrat_application::{
-    AssetWithTags, DraftClaim, DraftCommandError, DraftCommandPort, DraftOutcome, DraftQueryError,
-    DraftQueryPort, DraftQueuePort, DraftWithAuthor, PhotoQueryError, PhotoQueryPort,
+    AssetWithTags, DraftApproval, DraftClaim, DraftCommandError, DraftCommandPort, DraftOutcome,
+    DraftQueryError, DraftQueryPort, DraftQueuePort, DraftWithAuthor, PhotoQueryError,
+    PhotoQueryPort,
 };
 use packrat_domain::asset::{AssetDescription, AssetId, AssetName};
-use packrat_domain::draft::{Draft, DraftDetails, DraftEdits, DraftField, DraftId, DraftState};
+use packrat_domain::draft::{
+    Draft, DraftDetails, DraftEdits, DraftField, DraftId, DraftRevision, DraftState,
+};
 use packrat_domain::photo::{Photo, PhotoFormat, PhotoId};
 use packrat_domain::tag::TagName;
 use packrat_domain::tenant::TenantId;
@@ -37,6 +40,8 @@ struct DraftRow {
     created: Timestamp,
     state: String,
     attempts: i32,
+    model_refused: bool,
+    revision: i64,
     name: Option<String>,
     description: Option<String>,
     tags: Vec<String>,
@@ -66,6 +71,8 @@ impl TryFrom<DraftRow> for DraftWithAuthor {
                 created: from_db(row.created),
                 state,
                 attempts: row.attempts.unsigned_abs(),
+                model_refused: row.model_refused,
+                revision: DraftRevision::from(row.revision),
                 details: DraftDetails {
                     name: row.name.map(AssetName::from),
                     description: row.description.map(AssetDescription::from),
@@ -96,7 +103,8 @@ async fn fetch_draft(
     sqlx::query_as!(
         DraftRow,
         r#"SELECT d.id, d.tenant_id, d.photo_id, d.added_by,
-                  d.created AS "created: Timestamp", d.state, d.attempts, d.name, d.description, d.tags,
+                  d.created AS "created: Timestamp", d.state, d.attempts,
+                  d.model_refused, d.revision, d.name, d.description, d.tags,
                   d.is_container, d.location_id, d.edited_fields, u.email AS author
            FROM drafts d
            INNER JOIN users u ON u.id = d.added_by
@@ -131,12 +139,12 @@ async fn lock_photo(
     .ok_or(DraftCommandError::NotFound)
 }
 
-/// Locks a draft and returns its details as they were once the lock was held.
+/// Locks a draft and returns it as it was once the lock was held.
 async fn lock_draft(
     conn: &mut PgConnection,
     tenant_id: TenantId,
     id: DraftId,
-) -> Result<DraftDetails, DraftCommandError> {
+) -> Result<Draft, DraftCommandError> {
     sqlx::query!(
         "SELECT id FROM drafts WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
         i64::from(tenant_id),
@@ -151,19 +159,20 @@ async fn lock_draft(
         .map_err(persist_error)?
         .ok_or(DraftCommandError::NotFound)?;
     let found = DraftWithAuthor::try_from(row).map_err(DraftCommandError::Persist)?;
-    Ok(found.draft.details)
+    Ok(found.draft)
 }
 
 async fn store_details(
     conn: &mut PgConnection,
     id: DraftId,
     details: &DraftDetails,
-) -> Result<(), DraftCommandError> {
-    sqlx::query!(
+) -> Result<DraftRevision, DraftCommandError> {
+    sqlx::query_scalar!(
         "UPDATE drafts
          SET name = $1, description = $2, tags = $3, is_container = $4, location_id = $5,
-             edited_fields = $6
-         WHERE id = $7",
+             edited_fields = $6, revision = revision + 1
+         WHERE id = $7
+         RETURNING revision",
         details.name.as_ref().map(|name| name.as_str()),
         details.description.as_ref().map(AssetDescription::as_str),
         &tag_names(details),
@@ -172,10 +181,10 @@ async fn store_details(
         &edited_names(details),
         i64::from(id),
     )
-    .execute(conn)
+    .fetch_one(conn)
     .await
-    .map_err(persist_error)?;
-    Ok(())
+    .map(DraftRevision::from)
+    .map_err(persist_error)
 }
 
 /// Deletes the draft, or fails if someone else already did.
@@ -234,7 +243,8 @@ impl DraftCommandPort for PostgresDrafts {
                    RETURNING *
                )
                SELECT a.id, a.tenant_id, a.photo_id, a.added_by,
-                      a.created AS "created: Timestamp", a.state, a.attempts, a.name, a.description, a.tags,
+                      a.created AS "created: Timestamp", a.state, a.attempts,
+                      a.model_refused, a.revision, a.name, a.description, a.tags,
                       a.is_container, a.location_id, a.edited_fields, u.email AS author
                FROM added a
                INNER JOIN users u ON u.id = a.added_by"#,
@@ -261,27 +271,35 @@ impl DraftCommandPort for PostgresDrafts {
         tenant_id: TenantId,
         id: DraftId,
         edits: DraftEdits,
-    ) -> Result<(), DraftCommandError> {
+    ) -> Result<DraftRevision, DraftCommandError> {
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
-        let mut details = lock_draft(&mut tx, tenant_id, id).await?;
+        let mut details = lock_draft(&mut tx, tenant_id, id).await?.details;
         if let Some(Some(location)) = edits.location {
             lock_parent(&mut tx, i64::from(tenant_id), i64::from(location)).await?;
         }
         details.edit(edits);
-        store_details(&mut tx, id, &details).await?;
-        tx.commit().await.map_err(persist_error)
+        let revision = store_details(&mut tx, id, &details).await?;
+        tx.commit().await.map_err(persist_error)?;
+        Ok(revision)
     }
 
     async fn approve_draft(
         &self,
         tenant_id: TenantId,
         id: DraftId,
-        location: Option<Option<AssetId>>,
+        approval: DraftApproval,
     ) -> Result<AssetWithTags, DraftCommandError> {
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         let photo_id = lock_photo(&mut tx, tenant_id, id).await?;
-        let mut details = lock_draft(&mut tx, tenant_id, id).await?;
-        if let Some(location) = location {
+        let Draft {
+            mut details,
+            revision,
+            ..
+        } = lock_draft(&mut tx, tenant_id, id).await?;
+        if approval.revision.is_some_and(|seen| seen != revision) {
+            return Err(DraftCommandError::ChangedMeanwhile);
+        }
+        if let Some(location) = approval.location {
             details.location = location;
         }
         let new_asset = details
@@ -297,7 +315,8 @@ impl DraftCommandPort for PostgresDrafts {
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         lock_draft(&mut tx, tenant_id, id).await?;
         sqlx::query!(
-            "UPDATE drafts SET state = 'waiting', attempts = 0, next_attempt = NOW()
+            "UPDATE drafts SET state = 'waiting', attempts = 0, next_attempt = NOW(),
+                               model_refused = FALSE
              WHERE id = $1 AND state = 'failed'",
             i64::from(id),
         )
@@ -310,7 +329,8 @@ impl DraftCommandPort for PostgresDrafts {
     async fn retry_failed_drafts(&self, tenant_id: TenantId) -> Result<(), DraftCommandError> {
         // Locking in order keeps two of these from deadlocking.
         sqlx::query!(
-            "UPDATE drafts SET state = 'waiting', attempts = 0, next_attempt = NOW()
+            "UPDATE drafts SET state = 'waiting', attempts = 0, next_attempt = NOW(),
+                               model_refused = FALSE
              WHERE id IN (
                  SELECT id FROM drafts
                  WHERE tenant_id = $1 AND state = 'failed'
@@ -469,28 +489,34 @@ impl DraftQueuePort for PostgresDrafts {
         if released.rows_affected() == 0 {
             return Ok(());
         }
-        if let Some(mut details) = found {
+        if let Some(Draft { mut details, .. }) = found {
             let uncounted = i32::from(outcome == DraftOutcome::Interrupted);
-            let delay = match outcome {
-                DraftOutcome::RetryAfter(delay) => Some(delay.as_secs_f64()),
-                _ => None,
+            let (delay, model_refused) = match &outcome {
+                DraftOutcome::Ready(_) => (None, Some(false)),
+                DraftOutcome::Failed(failure) => (failure.retry_after, Some(failure.model_refused)),
+                DraftOutcome::Interrupted => (None, None),
             };
             sqlx::query!(
                 "UPDATE drafts
                  SET state = $1, attempts = attempts - $2,
-                     next_attempt = COALESCE(NOW() + make_interval(secs => $3), next_attempt)
-                 WHERE id = $4",
+                     next_attempt = COALESCE(NOW() + make_interval(secs => $3), next_attempt),
+                     model_refused = COALESCE($4, model_refused)
+                 WHERE id = $5",
                 outcome.state().as_str(),
                 uncounted,
-                delay,
+                delay.map(|delay| delay.as_secs_f64()),
+                model_refused,
                 i64::from(draft.id),
             )
             .execute(&mut *tx)
             .await
             .map_err(persist_error)?;
             if let DraftOutcome::Ready(Some(suggested)) = outcome {
+                let before = details.clone();
                 details.fill_unedited(suggested.into());
-                store_details(&mut tx, draft.id, &details).await?;
+                if details != before {
+                    store_details(&mut tx, draft.id, &details).await?;
+                }
             }
         }
         tx.commit().await.map_err(persist_error)
@@ -506,7 +532,8 @@ impl DraftQueryPort for PostgresDrafts {
         let rows = sqlx::query_as!(
             DraftRow,
             r#"SELECT d.id, d.tenant_id, d.photo_id, d.added_by,
-                      d.created AS "created: Timestamp", d.state, d.attempts, d.name, d.description, d.tags,
+                      d.created AS "created: Timestamp", d.state, d.attempts,
+                  d.model_refused, d.revision, d.name, d.description, d.tags,
                       d.is_container, d.location_id, d.edited_fields, u.email AS author
                FROM drafts d
                INNER JOIN users u ON u.id = d.added_by
@@ -568,7 +595,8 @@ mod tests {
     use crate::postgres::{PostgresAssetCommand, PostgresAssetQuery, run_migrations};
     use crate::postgres_tags::PostgresTags;
     use packrat_application::{
-        AssetCommandError, AssetCommandPort, AssetQueryPort, SuggestedDetails, TagQueryPort,
+        AssetCommandError, AssetCommandPort, AssetQueryPort, DraftFailure, SuggestedDetails,
+        TagCommandPort, TagQueryPort,
     };
     use packrat_domain::partial_asset::PartialAsset;
 
@@ -973,6 +1001,7 @@ mod tests {
         let drawer = insert_asset(&home.pool, home.id, true).await;
         let draft = home.draft(DraftEdits::default()).await;
         let mut expected = DraftDetails::default();
+        let mut revision = draft.revision;
 
         for edits in [
             DraftEdits {
@@ -990,7 +1019,8 @@ mod tests {
         ] {
             expected.edit(edits.clone());
             let edited = home.drafts.edit_draft(home.id, draft.id, edits).await;
-            assert_eq!(edited, Ok(()));
+            revision = revision.next();
+            assert_eq!(edited, Ok(revision));
             assert_eq!(home.details(draft.id).await, Some(expected.clone()));
         }
 
@@ -1007,7 +1037,7 @@ mod tests {
             let draft = home.draft(DraftEdits::default()).await;
             let edit = |edits| home.drafts.edit_draft(home.id, draft.id, edits);
             let (a, b) = tokio::join!(edit(named("Spanner")), edit(tagged(&["Tool"])));
-            assert_eq!((a, b), (Ok(()), Ok(())));
+            assert!(a.is_ok() && b.is_ok() && a != b);
 
             let mut expected = DraftDetails::default();
             expected.edit(named("Spanner"));
@@ -1029,7 +1059,7 @@ mod tests {
 
         let approved = home
             .drafts
-            .approve_draft(home.id, draft.id, None)
+            .approve_draft(home.id, draft.id, DraftApproval::default())
             .await
             .unwrap();
 
@@ -1056,7 +1086,13 @@ mod tests {
 
         for location in [Some(shown), None] {
             let draft = home.draft(in_container("Spanner", stored)).await;
-            let approve = |location| home.drafts.approve_draft(home.id, draft.id, Some(location));
+            let approve = |location| {
+                let approval = DraftApproval {
+                    location: Some(location),
+                    ..DraftApproval::default()
+                };
+                home.drafts.approve_draft(home.id, draft.id, approval)
+            };
 
             let refused = approve(Some(spanner)).await;
             assert_eq!(refused, Err(DraftCommandError::LocationNotAContainer));
@@ -1065,6 +1101,51 @@ mod tests {
             let approved = approve(location).await.unwrap();
             assert_eq!(approved.asset.parent, location);
         }
+    }
+
+    #[sqlx::test]
+    async fn only_the_revision_a_person_saw_can_be_approved(pool: PgPool) {
+        let home = Home::new(pool).await;
+        let drawer = insert_asset(&home.pool, home.id, true).await;
+        let draft = home.draft(named("Spanner")).await;
+        let approve = |revision| {
+            let approval = DraftApproval {
+                revision: Some(revision),
+                location: Some(None),
+            };
+            home.drafts.approve_draft(home.id, draft.id, approval)
+        };
+        let moved = in_container("Spanner", drawer);
+        let newer = home
+            .drafts
+            .edit_draft(home.id, draft.id, moved)
+            .await
+            .unwrap();
+
+        let stale = approve(draft.revision).await;
+        assert_eq!(stale, Err(DraftCommandError::ChangedMeanwhile));
+        assert_eq!(home.details(draft.id).await.unwrap().location, Some(drawer));
+
+        assert!(approve(newer).await.is_ok());
+    }
+
+    #[sqlx::test]
+    async fn only_results_that_change_the_details_make_a_new_revision(pool: PgPool) {
+        let home = Home::new(pool).await;
+        let filled = home.waiting().await;
+        home.finish(&home.claim().await.unwrap(), toolbox()).await;
+        let everything = DraftEdits {
+            description: Some(None),
+            tags: Some(vec![]),
+            is_container: Some(false),
+            ..named("Spanner")
+        };
+        let edited = home.draft_in(DraftState::Waiting, everything).await;
+        home.finish(&home.claim().await.unwrap(), toolbox()).await;
+
+        let drafts = home.drafts.list_drafts(home.id).await.unwrap();
+        assert_eq!(drafts[0].draft.revision, filled.revision.next());
+        assert_eq!(drafts[1].draft.revision, edited.revision);
     }
 
     #[sqlx::test]
@@ -1086,7 +1167,10 @@ mod tests {
         .await
         .unwrap();
 
-        let approved = home.drafts.approve_draft(home.id, draft.id, None).await;
+        let approved = home
+            .drafts
+            .approve_draft(home.id, draft.id, DraftApproval::default())
+            .await;
 
         assert!(matches!(approved, Err(DraftCommandError::Persist(_))));
         assert_eq!(home.asset_names().await, Vec::<String>::new());
@@ -1102,7 +1186,10 @@ mod tests {
 
         for round in 1..=20 {
             let draft = home.draft(named("Spanner")).await;
-            let approve = || home.drafts.approve_draft(home.id, draft.id, None);
+            let approve = || {
+                home.drafts
+                    .approve_draft(home.id, draft.id, DraftApproval::default())
+            };
             let (a, b) = tokio::join!(approve(), approve());
 
             assert!(a.is_ok() != b.is_ok());
@@ -1118,7 +1205,8 @@ mod tests {
         for _ in 0..20 {
             let draft = home.draft(named("Spanner")).await;
             let (approved, discarded) = tokio::join!(
-                home.drafts.approve_draft(home.id, draft.id, None),
+                home.drafts
+                    .approve_draft(home.id, draft.id, DraftApproval::default()),
                 home.drafts.discard_draft(home.id, draft.id),
             );
 
@@ -1137,12 +1225,13 @@ mod tests {
         for _ in 0..20 {
             let draft = home.draft(named("Spanner")).await;
             let (approved, edited) = tokio::join!(
-                home.drafts.approve_draft(home.id, draft.id, None),
+                home.drafts
+                    .approve_draft(home.id, draft.id, DraftApproval::default()),
                 home.drafts.edit_draft(home.id, draft.id, named("Wrench")),
             );
 
             let expected = match edited {
-                Ok(()) => "Wrench",
+                Ok(_) => "Wrench",
                 Err(e) => {
                     assert_eq!(e, DraftCommandError::NotFound);
                     "Spanner"
@@ -1160,7 +1249,8 @@ mod tests {
             let drawer = insert_asset(&home.pool, home.id, true).await;
             let draft = home.draft(in_container("Spanner", drawer)).await;
             let (approved, unmarked) = tokio::join!(
-                home.drafts.approve_draft(home.id, draft.id, None),
+                home.drafts
+                    .approve_draft(home.id, draft.id, DraftApproval::default()),
                 home.assets.update_asset(home.id, drawer, unmark()),
             );
             match approved {
@@ -1176,7 +1266,8 @@ mod tests {
             let draft = home.draft(in_container("Drill", shelf)).await;
             let (deleted, approved) = tokio::join!(
                 home.assets.delete_asset(home.id, shelf),
-                home.drafts.approve_draft(home.id, draft.id, None),
+                home.drafts
+                    .approve_draft(home.id, draft.id, DraftApproval::default()),
             );
             match approved {
                 Ok(_) => assert_eq!(deleted, Err(AssetCommandError::HasChildren)),
@@ -1192,6 +1283,13 @@ mod tests {
     #[sqlx::test]
     async fn everything_at_once_never_deadlocks(pool: PgPool) {
         let home = Home::new(pool).await;
+        let tags = PostgresTags::new(home.pool.clone());
+        let ensure = async |name| tags.ensure_tag(home.id, TagName::from(name)).await;
+        let (tool, metal) = (
+            ensure("Tool").await.unwrap(),
+            ensure("Metal").await.unwrap(),
+        );
+        let (tool, metal) = (tool.id, metal.id);
 
         for _ in 0..30 {
             let drawer = insert_asset(&home.pool, home.id, true).await;
@@ -1217,6 +1315,7 @@ mod tests {
                 unmarked,
                 deleted,
                 improved,
+                retagged,
             ) = tokio::join!(
                 home.drafts.finish_draft(&claim, toolbox()),
                 home.drafts.renew_claim(&claim),
@@ -1224,16 +1323,18 @@ mod tests {
                 home.drafts.retry_draft(home.id, own),
                 home.drafts.retry_failed_drafts(home.id),
                 home.drafts.retry_failed_drafts(home.id),
-                home.drafts.approve_draft(home.id, first.id, None),
+                home.drafts
+                    .approve_draft(home.id, first.id, DraftApproval::default()),
                 home.drafts.discard_draft(home.id, second),
                 home.drafts
                     .edit_draft(home.id, first.id, in_container("Drill", drawer)),
                 home.assets.update_asset(home.id, drawer, unmark()),
                 home.assets.delete_asset(home.id, drawer),
                 home.assets.update_asset(home.id, spanner, improve(drawer)),
+                tags.set_asset_tags(home.id, spanner, vec![metal, tool]),
             );
 
-            assert_eq!(finished, Ok(()));
+            assert_eq!((finished, retagged), (Ok(()), Ok(())));
             assert!(renewed.is_ok());
             assert_eq!((retried, all_retried, again), (Ok(()), Ok(()), Ok(())));
             if let Some(taken) = taken.unwrap() {
@@ -1260,7 +1361,7 @@ mod tests {
         let second = share_photo(&home.pool, &first).await;
         let approved = home
             .drafts
-            .approve_draft(home.id, first.id, None)
+            .approve_draft(home.id, first.id, DraftApproval::default())
             .await
             .unwrap();
 
@@ -1273,6 +1374,51 @@ mod tests {
             .await
             .unwrap();
         assert!(home.photo_exists(first.photo_id).await);
+    }
+
+    fn retry_after(delay: Duration) -> DraftOutcome {
+        DraftOutcome::Failed(DraftFailure {
+            retry_after: Some(delay),
+            model_refused: false,
+        })
+    }
+
+    fn given_up() -> DraftOutcome {
+        DraftOutcome::Failed(DraftFailure {
+            retry_after: None,
+            model_refused: false,
+        })
+    }
+
+    #[sqlx::test]
+    async fn a_refusal_by_the_model_is_remembered_until_another_outcome(pool: PgPool) {
+        let home = Home::new(pool).await;
+        let draft = home.waiting().await;
+        let refused = |retry_after| {
+            DraftOutcome::Failed(DraftFailure {
+                retry_after,
+                model_refused: true,
+            })
+        };
+        for (outcome, remembered) in [
+            (retry_after(Duration::ZERO), false),
+            (refused(Some(Duration::ZERO)), true),
+            (DraftOutcome::Interrupted, true),
+            (retry_after(Duration::ZERO), false),
+            (refused(None), true),
+        ] {
+            let claim = home.claim().await.unwrap();
+            home.finish(&claim, outcome).await;
+            let found = home.drafts.get_draft(home.id, draft.id).await;
+            assert_eq!(found.unwrap().unwrap().draft.model_refused, remembered);
+        }
+
+        home.drafts.retry_draft(home.id, draft.id).await.unwrap();
+
+        let claim = home.claim().await.unwrap();
+        assert!(!claim.draft.model_refused);
+        home.finish(&claim, toolbox()).await;
+        assert_eq!(home.state(draft.id).await, Some(DraftState::Ready));
     }
 
     fn toolbox() -> DraftOutcome {
@@ -1303,7 +1449,7 @@ mod tests {
         assert_eq!(home.state(first.id).await, Some(DraftState::Ready));
         let claim = home.claim().await.unwrap();
         assert_eq!(claim.draft.id, second.id);
-        home.finish(&claim, DraftOutcome::Failed).await;
+        home.finish(&claim, given_up()).await;
         assert_eq!(home.state(second.id).await, Some(DraftState::Failed));
         assert_eq!(home.claim().await, None);
     }
@@ -1314,8 +1460,7 @@ mod tests {
         let failing = home.waiting().await;
         let claim = home.claim().await.unwrap();
         assert_eq!(claim.draft.attempts, 1);
-        home.finish(&claim, DraftOutcome::RetryAfter(5 * MINUTE))
-            .await;
+        home.finish(&claim, retry_after(5 * MINUTE)).await;
         assert_eq!(home.state(failing.id).await, Some(DraftState::Waiting));
 
         home.time_passes(4 * MINUTE).await;
@@ -1327,7 +1472,7 @@ mod tests {
 
         let claim = home.claim().await.unwrap();
         assert_eq!((claim.draft.id, claim.draft.attempts), (failing.id, 2));
-        home.finish(&claim, DraftOutcome::RetryAfter(MINUTE)).await;
+        home.finish(&claim, retry_after(MINUTE)).await;
         assert_eq!(home.claim().await, None);
     }
 
@@ -1340,7 +1485,7 @@ mod tests {
         for name in ["Spanner", "Drill"] {
             let draft = home.draft_in(DraftState::Waiting, named(name)).await;
             let claim = home.claim().await.unwrap();
-            home.finish(&claim, DraftOutcome::Failed).await;
+            home.finish(&claim, given_up()).await;
             failed.push(draft);
         }
         let retry = |tenant, id| home.drafts.retry_draft(tenant, id);
@@ -1443,8 +1588,7 @@ mod tests {
         assert_eq!(home.drafts.renew_claim(&claim).await, Ok(false));
         assert_eq!(home.claim().await, None);
 
-        home.finish(&taken[0], DraftOutcome::RetryAfter(Duration::ZERO))
-            .await;
+        home.finish(&taken[0], retry_after(Duration::ZERO)).await;
         assert_eq!(home.state(draft.id).await, Some(DraftState::Waiting));
     }
 
@@ -1458,8 +1602,7 @@ mod tests {
 
         home.finish(&lost, toolbox()).await;
         assert_eq!(home.state(draft.id).await, Some(DraftState::Processing));
-        home.finish(&taken, DraftOutcome::RetryAfter(Duration::ZERO))
-            .await;
+        home.finish(&taken, retry_after(Duration::ZERO)).await;
         let newer = home.claim().await.unwrap();
         home.finish(&lost, toolbox()).await;
 
@@ -1511,7 +1654,8 @@ mod tests {
                 home.drafts.finish_draft(&claim, toolbox()),
                 home.drafts.edit_draft(home.id, draft.id, named("Spanner")),
             );
-            assert_eq!((finished, edited), (Ok(()), Ok(())));
+            assert_eq!(finished, Ok(()));
+            assert!(edited.is_ok());
 
             let details = home.details(draft.id).await.unwrap();
             assert_eq!(details.name, AssetName::parse("Spanner"));

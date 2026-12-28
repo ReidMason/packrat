@@ -4,6 +4,7 @@ pub mod drafts;
 pub mod features;
 pub mod health;
 pub mod locations;
+pub mod permissions;
 pub mod ready;
 pub mod suggestions;
 pub mod tags;

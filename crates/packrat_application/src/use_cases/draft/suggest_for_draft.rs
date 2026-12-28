@@ -2,8 +2,8 @@ use packrat_domain::draft::Draft;
 
 use super::get_draft_photo::{self, GetDraftPhotoError};
 use crate::ports::{
-    DetailSuggestionPort, DraftQueryPort, PhotoQueryPort, SuggestedDetails, SuggestionSource,
-    TagQueryPort,
+    DetailSuggestionError, DetailSuggestionPort, DraftQueryPort, PhotoQueryPort, SuggestedDetails,
+    SuggestionSource, TagQueryPort,
 };
 use crate::use_cases::suggestion::suggest_details::{self, SuggestDetailsError};
 
@@ -11,6 +11,17 @@ use crate::use_cases::suggestion::suggest_details::{self, SuggestDetailsError};
 pub enum SuggestForDraftError {
     Photo(GetDraftPhotoError),
     Suggest(SuggestDetailsError),
+}
+
+impl SuggestForDraftError {
+    pub fn is_model_refusal(&self) -> bool {
+        matches!(
+            self,
+            Self::Suggest(SuggestDetailsError::Model(DetailSuggestionError::Refused(
+                _
+            )))
+        )
+    }
 }
 
 impl std::fmt::Display for SuggestForDraftError {

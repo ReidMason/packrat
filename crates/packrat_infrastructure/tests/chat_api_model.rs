@@ -278,9 +278,34 @@ async fn error_responses_are_reported_without_their_body_or_the_key() {
 
     let error = suggest(&stub.model()).await.unwrap_err();
 
-    assert!(matches!(error, DetailSuggestionError::Unavailable(_)));
+    assert!(matches!(error, DetailSuggestionError::Refused(_)));
     assert!(error.to_string().contains("401"), "{error}");
     assert!(!error.to_string().contains(KEY), "{error}");
+}
+
+#[tokio::test]
+async fn only_answers_that_the_host_must_act_on_count_as_a_refusal() {
+    for (status, refused) in [
+        (StatusCode::UNAUTHORIZED, true),
+        (StatusCode::FORBIDDEN, true),
+        (StatusCode::NOT_FOUND, true),
+        (StatusCode::TOO_MANY_REQUESTS, false),
+        (StatusCode::INTERNAL_SERVER_ERROR, false),
+    ] {
+        let stub = Stub::answering(move || status).await;
+
+        let error = suggest(&stub.model()).await.unwrap_err();
+
+        let expected = format!("it answered {status}");
+        assert_eq!(
+            error,
+            if refused {
+                DetailSuggestionError::Refused(expected)
+            } else {
+                DetailSuggestionError::Unavailable(expected)
+            }
+        );
+    }
 }
 
 #[tokio::test]

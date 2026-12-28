@@ -155,11 +155,13 @@ fn single_line(text: &str, max_chars: usize) -> Option<String> {
     (!line.is_empty() && line.chars().count() <= max_chars).then_some(line)
 }
 
-/// The text in `Unavailable` and `InvalidReply` is for logs, not for people using the app.
+/// The text in these is for logs, not for people using the app.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum DetailSuggestionError {
     TimedOut,
     Unavailable(String),
+    /// The model server turned Packrat away, which only the host can fix.
+    Refused(String),
     InvalidReply(String),
 }
 
@@ -168,6 +170,7 @@ impl std::fmt::Display for DetailSuggestionError {
         match self {
             Self::TimedOut => write!(f, "the model took too long"),
             Self::Unavailable(msg) => write!(f, "the model is unavailable: {msg}"),
+            Self::Refused(msg) => write!(f, "the model server refused the request: {msg}"),
             Self::InvalidReply(msg) => write!(f, "the model sent an unusable reply: {msg}"),
         }
     }

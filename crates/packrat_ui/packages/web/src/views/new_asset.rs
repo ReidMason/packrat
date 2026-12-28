@@ -5,7 +5,8 @@ use super::recent_store::{remember_recent, RecentBrief};
 use super::suggest_details::{stop_suggesting, Edited, SuggestDetails};
 use super::tag_picker::{unfinished_tag, TagPicker};
 use crate::api_client::{self, CreateAssetRequest};
-use crate::{AssetEditingRefused, Route};
+use crate::permissions::AssetEditingRefused;
+use crate::Route;
 
 #[component]
 pub fn NewAsset(tenant_id: i64) -> Element {

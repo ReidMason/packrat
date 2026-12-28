@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT d.id, d.tenant_id, d.photo_id, d.added_by,\n                  d.created AS \"created: Timestamp\", d.state, d.attempts, d.name, d.description, d.tags,\n                  d.is_container, d.location_id, d.edited_fields, u.email AS author\n           FROM drafts d\n           INNER JOIN users u ON u.id = d.added_by\n           WHERE d.tenant_id = $1 AND d.id = $2",
+  "query": "SELECT d.id, d.tenant_id, d.photo_id, d.added_by,\n                      d.created AS \"created: Timestamp\", d.state, d.attempts,\n                  d.model_refused, d.revision, d.name, d.description, d.tags,\n                      d.is_container, d.location_id, d.edited_fields, u.email AS author\n               FROM drafts d\n               INNER JOIN users u ON u.id = d.added_by\n               WHERE d.tenant_id = $1\n               ORDER BY d.id",
   "describe": {
     "columns": [
       {
@@ -40,47 +40,58 @@
       },
       {
         "ordinal": 7,
+        "name": "model_refused",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 8,
+        "name": "revision",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 9,
         "name": "name",
         "type_info": "Text"
       },
       {
-        "ordinal": 8,
+        "ordinal": 10,
         "name": "description",
         "type_info": "Text"
       },
       {
-        "ordinal": 9,
+        "ordinal": 11,
         "name": "tags",
         "type_info": "TextArray"
       },
       {
-        "ordinal": 10,
+        "ordinal": 12,
         "name": "is_container",
         "type_info": "Bool"
       },
       {
-        "ordinal": 11,
+        "ordinal": 13,
         "name": "location_id",
         "type_info": "Int8"
       },
       {
-        "ordinal": 12,
+        "ordinal": 14,
         "name": "edited_fields",
         "type_info": "TextArray"
       },
       {
-        "ordinal": 13,
+        "ordinal": 15,
         "name": "author",
         "type_info": "Text"
       }
     ],
     "parameters": {
       "Left": [
-        "Int8",
         "Int8"
       ]
     },
     "nullable": [
+      false,
+      false,
       false,
       false,
       false,
@@ -97,5 +108,5 @@
       false
     ]
   },
-  "hash": "1eeb88b4125074dc8b4d7f419d4f715615b6c4466c16b597b12833c010c3df94"
+  "hash": "3f52f7cf5a6654ca1ff8ea5ed5751a5b5a940ac4cd1734233163f3a7fbe9e0eb"
 }

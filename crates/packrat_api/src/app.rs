@@ -21,6 +21,7 @@ use crate::handlers::drafts::{
 use crate::handlers::features::features_handler;
 use crate::handlers::health::health_handler;
 use crate::handlers::locations::suggest_locations_handler;
+use crate::handlers::permissions::list_permissions_handler;
 use crate::handlers::ready::ready_handler;
 use crate::handlers::suggestions::{suggest_details_handler, suggest_for_asset_handler};
 use crate::handlers::tags::{ensure_tag_handler, search_tags_handler, set_asset_tags_handler};
@@ -44,6 +45,10 @@ fn api_router(state: AppState) -> Router {
         .route("/logout", post(logout_handler))
         .route("/tenants", post(create_tenant_handler))
         .route("/me/tenants", get(list_my_tenants_handler))
+        .route(
+            "/tenants/{tenant_id}/permissions",
+            get(list_permissions_handler),
+        )
         .route(
             "/tenants/{tenant_id}/tags/search",
             post(search_tags_handler),

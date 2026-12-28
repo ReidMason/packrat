@@ -47,7 +47,7 @@ impl std::error::Error for AssetCommandError {}
 
 #[async_trait]
 pub trait AssetCommandPort: Send + Sync {
-    /// Creates the asset, and any of its tags the tenant does not have yet, or nothing at all.
+    /// Creates the asset, and any of its tags the workspace does not have yet, or nothing at all.
     async fn create_asset(
         &self,
         tenant_id: TenantId,

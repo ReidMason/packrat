@@ -8,9 +8,11 @@ use views::{
 mod api_base;
 mod api_client;
 mod draft_edits;
+mod permissions;
 mod photo;
 mod polling;
 mod review;
+mod timer;
 mod uploads;
 mod views;
 
@@ -36,6 +38,19 @@ enum Route {
     DraftDetail { tenant_id: i64, id: i64 },
     #[route("/debug")]
     DebugPage {},
+}
+
+impl Route {
+    fn tenant_id(&self) -> Option<i64> {
+        match self {
+            Self::NewAsset { tenant_id }
+            | Self::AssetBrowse { tenant_id }
+            | Self::AssetDetail { tenant_id, .. }
+            | Self::Inbox { tenant_id }
+            | Self::DraftDetail { tenant_id, .. } => Some(*tenant_id),
+            Self::Login {} | Self::Home {} | Self::Account {} | Self::DebugPage {} => None,
+        }
+    }
 }
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
@@ -68,14 +83,6 @@ fn App() -> Element {
     }
 }
 
-/// Whether the signed-in person can edit assets in the active workspace. False until known.
-#[derive(Clone, Copy)]
-struct CanEditAssets(Memo<bool>);
-
-/// Whether the server has said the signed-in person can't edit assets in the active workspace.
-#[derive(Clone, Copy)]
-struct AssetEditingRefused(Memo<bool>);
-
 #[component]
 fn AppShell() -> Element {
     let api_base = use_context::<Signal<String>>();
@@ -93,16 +100,18 @@ fn AppShell() -> Element {
         let token = auth_token()?;
         Some(api_client::inbox_size(&api_base(), active_tenant()?, Some(&token)).await)
     }));
-    let can_edit = use_memo(move || !matches!(inbox_size().flatten(), None | Some(Ok(None))));
-    use_context_provider(|| CanEditAssets(can_edit));
-    let refused = use_memo(move || matches!(inbox_size().flatten(), Some(Ok(None))));
-    use_context_provider(|| AssetEditingRefused(refused));
+    permissions::use_permissions_provider();
+    // The links below lead to the active workspace, which need not be the one on screen.
+    let can_edit_active =
+        use_memo(move || !matches!(inbox_size().flatten(), None | Some(Ok(None))));
     let inbox_label = match inbox_size().flatten() {
         Some(Ok(Some(size))) if size > 0 => format!("Inbox ({size})"),
         _ => "Inbox".to_string(),
     };
 
+    let mut leaving = use_signal(|| false);
     let mut sign_out = move || {
+        leaving.set(false);
         if let Some(token) = auth_token() {
             let base = api_base();
             // Outlives this component, which unmounts on the redirect below.
@@ -118,8 +127,14 @@ fn AppShell() -> Element {
         crate::api_base::clear_tenant_id();
         *auth_token.write() = None;
         *active_tenant.write() = None;
+        uploads.forget();
         nav.push(Route::Login {});
     };
+    use_effect(move || {
+        if leaving() && !edits.any_unsaved() {
+            sign_out();
+        }
+    });
 
     use_hook(move || {
         if auth_token().is_none() {
@@ -166,7 +181,7 @@ fn AppShell() -> Element {
                                     to: Route::AssetBrowse { tenant_id: tid },
                                     "Browse"
                                 }
-                                if can_edit() {
+                                if can_edit_active() {
                                     Link {
                                         class: "rounded-lg px-3 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-accent/60",
                                         to: Route::Inbox { tenant_id: tid },
@@ -200,7 +215,7 @@ fn AppShell() -> Element {
                     button {
                         r#type: "button",
                         class: "mt-4 rounded-lg px-3 py-2 text-sm font-medium text-ui-error hover:bg-ui-error/10 text-left",
-                        onclick: move |_| sign_out(),
+                        onclick: move |_| leaving.set(true),
                         "Sign out"
                     }
                 }
@@ -222,7 +237,7 @@ fn AppShell() -> Element {
                                     to: Route::AssetBrowse { tenant_id: tid },
                                     "Browse"
                                 }
-                                if can_edit() {
+                                if can_edit_active() {
                                     Link {
                                         class: "text-sm font-medium text-ui-text-muted",
                                         to: Route::Inbox { tenant_id: tid },
@@ -253,8 +268,29 @@ fn AppShell() -> Element {
                     button {
                         r#type: "button",
                         class: "text-sm font-medium text-ui-error",
-                        onclick: move |_| sign_out(),
+                        onclick: move |_| leaving.set(true),
                         "Sign out"
+                    }
+                }
+                if leaving() && edits.any_unsaved() {
+                    div {
+                        role: "alert",
+                        class: "flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-ui-error/60 bg-ui-bg-accent px-4 py-3 text-sm",
+                        p { class: "text-ui-text",
+                            "Some of your edits to drafts are not saved yet. Signing out now may lose them."
+                        }
+                        button {
+                            r#type: "button",
+                            class: "font-medium text-ui-primary hover:underline",
+                            onclick: move |_| leaving.set(false),
+                            "Stay signed in"
+                        }
+                        button {
+                            r#type: "button",
+                            class: "font-medium text-ui-error hover:underline",
+                            onclick: move |_| sign_out(),
+                            "Sign out anyway"
+                        }
                     }
                 }
                 main {
@@ -262,6 +298,24 @@ fn AppShell() -> Element {
                     Outlet::<Route> {}
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_pages_in_a_workspace_have_one() {
+        for (path, expected) in [
+            ("/tenants/2/assets/7", Some(2)),
+            ("/tenants/3/inbox/7", Some(3)),
+            ("/tenants/4/assets/new", Some(4)),
+            ("/", None),
+            ("/account", None),
+        ] {
+            assert_eq!(path.parse::<Route>().unwrap().tenant_id(), expected);
         }
     }
 }

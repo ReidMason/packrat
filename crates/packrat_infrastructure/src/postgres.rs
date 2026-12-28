@@ -1135,6 +1135,42 @@ mod postgres_tests {
     }
 
     #[sqlx::test]
+    async fn replacing_tags_races_safely_with_adding_them(pool: PgPool) {
+        let tenant_id = insert_test_tenant(&pool).await;
+        let command = PostgresAssetCommand::new(pool.clone());
+        let query = PostgresAssetQuery::new(pool.clone());
+        let tags = PostgresTags::new(pool);
+        let mut ids = Vec::new();
+        for name in ["d", "b", "c", "a"] {
+            let tag = tags.ensure_tag(tenant_id, TagName::from(name)).await;
+            ids.push(tag.unwrap().id);
+        }
+        let add = || PartialAsset {
+            add_tags: ["a", "b", "c", "d"].map(TagName::from).to_vec(),
+            ..Default::default()
+        };
+
+        for _ in 0..50 {
+            let id = create(&command, tenant_id, "Spanner", None).await;
+            let (all, added, first, last) = tokio::join!(
+                tags.set_asset_tags(tenant_id, id, ids.clone()),
+                command.update_asset(tenant_id, id, add()),
+                tags.set_asset_tags(tenant_id, id, vec![ids[0]]),
+                tags.set_asset_tags(tenant_id, id, vec![ids[3]]),
+            );
+            assert_eq!((all, first, last), (Ok(()), Ok(()), Ok(())));
+            assert_eq!(added, Ok(()));
+
+            let stored = query.get_asset_by_id(tenant_id, id).await.unwrap().unwrap();
+            let stored = tag_names(&stored.tags);
+            assert!(
+                [vec!["a", "b", "c", "d"], vec!["a"], vec!["d"]].contains(&stored),
+                "{stored:?}"
+            );
+        }
+    }
+
+    #[sqlx::test]
     async fn ensure_tag_normalizes_case(pool: PgPool) {
         let tenant_id = insert_test_tenant(&pool).await;
         let tags = PostgresTags::new(pool);

@@ -8,7 +8,7 @@ use packrat_application::{
 };
 use packrat_domain::tag::TagName;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
-use reqwest::{Client, Url};
+use reqwest::{Client, StatusCode, Url};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -163,10 +163,13 @@ impl DetailSuggestionPort for ChatApiModel {
             .map_err(request_error)?;
         // The body is left out because some servers repeat part of the key in it.
         if !response.status().is_success() {
-            return Err(DetailSuggestionError::Unavailable(format!(
-                "it answered {}",
-                response.status()
-            )));
+            let answer = format!("it answered {}", response.status());
+            return Err(match response.status() {
+                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
+                    DetailSuggestionError::Refused(answer)
+                }
+                _ => DetailSuggestionError::Unavailable(answer),
+            });
         }
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(request_error)? {

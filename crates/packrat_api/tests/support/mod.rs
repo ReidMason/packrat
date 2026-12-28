@@ -17,7 +17,7 @@ use packrat_domain::PermissionSlug;
 use packrat_domain::aggregates::partial_asset::PartialAsset;
 use packrat_domain::aggregates::user_session::{TokenHash, UserSession};
 use packrat_domain::asset::{AssetId, AssetTimestamp, NewAsset};
-use packrat_domain::draft::{Draft, DraftDetails, DraftEdits, DraftId, DraftState};
+use packrat_domain::draft::{Draft, DraftDetails, DraftEdits, DraftId, DraftRevision, DraftState};
 use packrat_domain::photo::{Photo, PhotoId};
 use packrat_domain::tag::{Tag, TagId, TagName};
 use packrat_domain::tenant::{Tenant, TenantId, TenantName};
@@ -94,6 +94,7 @@ impl InMemory {
         if draft.state == DraftState::Failed {
             draft.state = DraftState::Waiting;
             draft.attempts = 0;
+            draft.model_refused = false;
             self.due.lock().unwrap().insert(draft.id, Instant::now());
         }
     }
@@ -704,6 +705,8 @@ impl DraftCommandPort for InMemory {
             created: AssetTimestamp::now(),
             state,
             attempts: 0,
+            model_refused: false,
+            revision: DraftRevision::FIRST,
             details,
         };
         let added = self
@@ -721,7 +724,7 @@ impl DraftCommandPort for InMemory {
         tenant_id: TenantId,
         id: DraftId,
         edits: DraftEdits,
-    ) -> Result<(), DraftCommandError> {
+    ) -> Result<DraftRevision, DraftCommandError> {
         self.check(DraftCommandError::Persist)?;
         let mut drafts = self.drafts.lock().unwrap();
         let draft = drafts
@@ -732,14 +735,15 @@ impl DraftCommandPort for InMemory {
             check_parent(&self.assets.lock().unwrap(), tenant_id, location)?;
         }
         draft.details.edit(edits);
-        Ok(())
+        draft.revision = draft.revision.next();
+        Ok(draft.revision)
     }
 
     async fn approve_draft(
         &self,
         tenant_id: TenantId,
         id: DraftId,
-        location: Option<Option<AssetId>>,
+        approval: DraftApproval,
     ) -> Result<AssetWithTags, DraftCommandError> {
         self.check(DraftCommandError::Persist)?;
         let mut drafts = self.drafts.lock().unwrap();
@@ -748,7 +752,10 @@ impl DraftCommandPort for InMemory {
             .position(|d| d.id == id && d.tenant_id == tenant_id)
             .ok_or(DraftCommandError::NotFound)?;
         let mut draft = drafts[index].clone();
-        if let Some(location) = location {
+        if approval.revision.is_some_and(|seen| seen != draft.revision) {
+            return Err(DraftCommandError::ChangedMeanwhile);
+        }
+        if let Some(location) = approval.location {
             draft.details.location = location;
         }
         let new_asset = draft
@@ -882,15 +889,24 @@ impl DraftQueuePort for InMemory {
         if let Some(stored) = drafts.iter_mut().find(|d| d.id == draft.id) {
             stored.state = outcome.state();
             match outcome {
-                DraftOutcome::RetryAfter(delay) => {
-                    let due = Instant::now() + delay;
-                    self.due.lock().unwrap().insert(draft.id, due);
+                DraftOutcome::Ready(suggested) => {
+                    stored.model_refused = false;
+                    let before = stored.details.clone();
+                    if let Some(suggested) = suggested {
+                        stored.details.fill_unedited(suggested.into());
+                    }
+                    if stored.details != before {
+                        stored.revision = stored.revision.next();
+                    }
+                }
+                DraftOutcome::Failed(failure) => {
+                    stored.model_refused = failure.model_refused;
+                    if let Some(delay) = failure.retry_after {
+                        let due = Instant::now() + delay;
+                        self.due.lock().unwrap().insert(draft.id, due);
+                    }
                 }
                 DraftOutcome::Interrupted => stored.attempts -= 1,
-                _ => {}
-            }
-            if let DraftOutcome::Ready(Some(suggested)) = outcome {
-                stored.details.fill_unedited(suggested.into());
             }
         }
         Ok(())

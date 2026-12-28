@@ -91,6 +91,9 @@ pub struct DraftDto {
     /// Suggesting details failed, but the server will try again by itself.
     #[serde(default)]
     pub retrying: bool,
+    /// The last attempt failed because of how the host set up the model.
+    #[serde(default)]
+    pub model_refused: bool,
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
@@ -104,6 +107,8 @@ pub struct DraftDto {
     /// The fields a person chose, including any they left empty on purpose.
     #[serde(default)]
     pub edited_fields: Vec<String>,
+    /// Goes up with every change to the details above.
+    pub revision: i64,
 }
 
 /// Where a draft would go if approved now.
@@ -712,6 +717,18 @@ async fn send(req: RequestBuilder, token: Option<&str>) -> Result<reqwest::Respo
     Ok(resp)
 }
 
+/// Slugs such as `assets.write`, for what the signed-in person may do in the workspace.
+pub async fn list_permissions(
+    base: &str,
+    tenant_id: i64,
+    token: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let url = format!("{}/api/tenants/{tenant_id}/permissions", http_base(base));
+    let resp = send(reqwest::Client::new().get(url), token).await?;
+    let body: SuccessBody<Vec<String>> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
+}
+
 /// Best first. Empty when there is no good match.
 pub async fn suggest_locations(
     base: &str,
@@ -806,17 +823,25 @@ pub async fn add_draft(
     Ok(body.data)
 }
 
+#[derive(Debug, Deserialize)]
+struct EditedDraftDto {
+    revision: i64,
+}
+
+/// Returns the revision this made.
 pub async fn edit_draft(
     base: &str,
     tenant_id: i64,
     id: i64,
     changes: &DraftChanges,
     token: Option<&str>,
-) -> Result<(), DraftError> {
+) -> Result<i64, DraftError> {
     let req = reqwest::Client::new()
         .patch(draft_url(base, tenant_id, id))
         .json(changes);
-    send_about_draft(req, token).await.map(|_| ())
+    let resp = send_about_draft(req, token).await?;
+    let body: SuccessBody<EditedDraftDto> = resp.json().await.map_err(DraftError::other)?;
+    Ok(body.data.revision)
 }
 
 async fn send_about_draft(
@@ -834,22 +859,24 @@ async fn send_about_draft(
     }
 }
 
-#[derive(Debug, Serialize)]
-struct ApproveDraftRequest {
-    location_id: Option<i64>,
+/// What a person saw when they approved a draft.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct DraftApproval {
+    pub location_id: Option<i64>,
+    pub revision: i64,
 }
 
-/// Turns the draft into an asset in the given location, whatever the draft's own is.
+/// Turns the draft into an asset in the location shown, unless the draft has changed since.
 pub async fn approve_draft(
     base: &str,
     tenant_id: i64,
     id: i64,
-    location_id: Option<i64>,
+    approval: DraftApproval,
     token: Option<&str>,
 ) -> Result<AssetDto, DraftError> {
     let req = reqwest::Client::new()
         .post(format!("{}/approve", draft_url(base, tenant_id, id)))
-        .json(&ApproveDraftRequest { location_id });
+        .json(&approval);
     let resp = send_about_draft(req, token).await?;
     let body: SuccessBody<AssetDto> = resp.json().await.map_err(DraftError::other)?;
     Ok(body.data)
