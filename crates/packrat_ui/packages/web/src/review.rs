@@ -52,6 +52,32 @@ pub struct InboxContents {
     pub group_photos: Vec<GroupPhotoDto>,
 }
 
+impl InboxContents {
+    /// The drafts still to deal with, without those `approved` since the inbox was read.
+    pub fn unhandled<'a>(&'a self, approved: &'a [i64]) -> impl Iterator<Item = &'a DraftDto> {
+        self.rows
+            .iter()
+            .filter(|row| !row.handled && !approved.contains(&row.draft.id))
+            .map(|row| &row.draft)
+    }
+
+    /// Whether anything still in the inbox is left for a person to retry.
+    pub fn any_failed(&self, approved: &[i64]) -> bool {
+        let drafts = self.unhandled(approved).map(|draft| draft.state);
+        let photos = self.group_photos.iter().map(|photo| photo.state);
+        drafts
+            .chain(photos)
+            .any(|state| state == DraftState::Failed)
+    }
+
+    /// Why the model can't be used, if anything still in the inbox is waiting for it.
+    pub fn model_problem(&self, approved: &[i64]) -> Option<ModelProblem> {
+        let drafts = self.unhandled(approved).map(|draft| draft.model_problem);
+        let photos = self.group_photos.iter().map(|photo| photo.model_problem);
+        drafts.chain(photos).flatten().next()
+    }
+}
+
 /// How much is left to deal with, as people read it.
 pub fn describe_inbox(drafts: usize, group_photos: usize) -> String {
     let count = |number: usize, name: &str| match number {
@@ -229,6 +255,50 @@ mod tests {
             ..photo(DraftState::Waiting)
         };
         assert_eq!(pace(blocked), Some(Pace::Slow));
+    }
+
+    #[test]
+    fn retrying_is_offered_if_a_draft_or_group_photo_still_in_the_inbox_failed() {
+        let photo = |state| GroupPhotoDto {
+            state,
+            ..sample_group_photo(1)
+        };
+        let failed = || update_rows(&[], vec![draft(1, DraftState::Failed)]);
+
+        assert!(inbox(failed(), vec![]).any_failed(&[]));
+        assert!(inbox(vec![], vec![photo(DraftState::Failed)]).any_failed(&[]));
+        assert!(!inbox(vec![], vec![photo(DraftState::Waiting)]).any_failed(&[]));
+        // A draft and a group photo can have the same id.
+        let both = inbox(failed(), vec![photo(DraftState::Failed)]);
+        assert!(both.any_failed(&[1]));
+
+        assert!(!inbox(failed(), vec![]).any_failed(&[1]));
+        let handled = update_rows(&failed(), vec![]);
+        assert!(!inbox(handled, vec![]).any_failed(&[]));
+    }
+
+    #[test]
+    fn the_model_problem_is_known_even_if_only_group_photos_wait_for_it() {
+        let refused = Some(ModelProblem::Refused);
+        let photo = GroupPhotoDto {
+            model_problem: refused,
+            ..sample_group_photo(1)
+        };
+        let blocked = DraftDto {
+            model_problem: refused,
+            ..draft(1, DraftState::Waiting)
+        };
+        let ready = || update_rows(&[], vec![draft(2, DraftState::Ready)]);
+
+        assert_eq!(inbox(ready(), vec![]).model_problem(&[]), None);
+        assert_eq!(
+            inbox(vec![], vec![photo.clone()]).model_problem(&[]),
+            refused
+        );
+        assert_eq!(inbox(ready(), vec![photo]).model_problem(&[2]), refused);
+        let rows = update_rows(&[], vec![blocked]);
+        assert_eq!(inbox(rows.clone(), vec![]).model_problem(&[]), refused);
+        assert_eq!(inbox(rows, vec![]).model_problem(&[1]), None);
     }
 
     #[test]

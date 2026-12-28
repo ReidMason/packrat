@@ -116,16 +116,12 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                         if (uploads.progress)().is_some() { "Drafts will appear here once the photos are uploaded." } else { "The inbox is clear." }
                     }
                 },
-                Some(Ok(InboxContents { rows, group_photos })) => {
-                    let unhandled: Vec<_> = rows
-                        .iter()
-                        .filter(|row| !row.handled && !approved.read().contains(&row.draft.id))
-                        .collect();
-                    let left = unhandled.len();
-                    let any_failed = unhandled
-                        .iter()
-                        .any(|row| row.draft.state == DraftState::Failed);
-                    let model_problem = unhandled.iter().find_map(|row| row.draft.model_problem);
+                Some(Ok(inbox)) => {
+                    let approved = approved.read();
+                    let left = inbox.unhandled(&approved).count();
+                    let any_failed = inbox.any_failed(&approved);
+                    let model_problem = inbox.model_problem(&approved);
+                    let InboxContents { rows, group_photos } = inbox;
                     rsx! {
                         section {
                             class: "space-y-3",
@@ -179,7 +175,7 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                                 // Last, where its drafts will appear, so no draft moves when it goes.
                                 for photo in group_photos {
                                     li { key: "group-photo-{photo.id}",
-                                        GroupPhotoRow { photo, on_gone: move |_| polled.restart() }
+                                        GroupPhotoRow { photo, on_changed: move |_| polled.restart() }
                                     }
                                 }
                             }
@@ -222,7 +218,7 @@ fn RetryFailed(tenant_id: i64, on_retried: EventHandler<()>) -> Element {
         busy.set(true);
         error.set(None);
         let retried =
-            api_client::retry_failed_drafts(&api_base(), tenant_id, auth_token().as_deref()).await;
+            api_client::retry_failed(&api_base(), tenant_id, auth_token().as_deref()).await;
         busy.set(false);
         match retried {
             Ok(()) => on_retried.call(()),
@@ -436,7 +432,7 @@ fn DraftRow(
 
 /// A photo that is still to be split into drafts.
 #[component]
-fn GroupPhotoRow(photo: GroupPhotoDto, on_gone: EventHandler<()>) -> Element {
+fn GroupPhotoRow(photo: GroupPhotoDto, on_changed: EventHandler<()>) -> Element {
     let api_base = use_context::<Signal<String>>();
     let auth_token = use_context::<Signal<Option<String>>>();
 
@@ -452,11 +448,24 @@ fn GroupPhotoRow(photo: GroupPhotoDto, on_gone: EventHandler<()>) -> Element {
         let discarded =
             api_client::discard_group_photo(&api_base(), tenant_id, id, token.as_deref()).await;
         match discarded {
-            Ok(()) | Err(DraftError::AlreadyHandled(_)) => on_gone.call(()),
+            Ok(()) | Err(DraftError::AlreadyHandled(_)) => on_changed.call(()),
             Err(DraftError::Other(message)) => {
                 busy.set(false);
                 error.set(Some(message));
             }
+        }
+    };
+
+    let retry = move |_| async move {
+        busy.set(true);
+        error.set(None);
+        let token = auth_token();
+        let retried =
+            api_client::retry_group_photo(&api_base(), tenant_id, id, token.as_deref()).await;
+        busy.set(false);
+        match retried {
+            Ok(()) | Err(DraftError::AlreadyHandled(_)) => on_changed.call(()),
+            Err(DraftError::Other(message)) => error.set(Some(message)),
         }
     };
 
@@ -508,6 +517,16 @@ fn GroupPhotoRow(photo: GroupPhotoDto, on_gone: EventHandler<()>) -> Element {
                     StateBadge {
                         state: if photo.model_problem.is_some() { DraftState::Waiting } else { photo.state },
                         retrying: photo.retrying && photo.model_problem.is_none(),
+                    }
+                    if photo.state == DraftState::Failed {
+                        button {
+                            r#type: "button",
+                            class: "text-sm font-medium text-ui-primary hover:underline disabled:opacity-50",
+                            aria_label: "Retry group photo",
+                            disabled: busy(),
+                            onclick: retry,
+                            if busy() { "Retrying…" } else { "Retry" }
+                        }
                     }
                     button {
                         r#type: "button",

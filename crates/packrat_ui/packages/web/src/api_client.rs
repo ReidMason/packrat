@@ -878,6 +878,19 @@ pub async fn list_group_photos(
     Ok(body.data)
 }
 
+/// Asks for it to be split again after every automatic attempt failed. [`DraftError::AlreadyHandled`]
+/// means it was split or discarded meanwhile.
+pub async fn retry_group_photo(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    token: Option<&str>,
+) -> Result<(), DraftError> {
+    let url = format!("{}/{id}/retry", tenant_group_photos_url(base, tenant_id));
+    let req = reqwest::Client::new().post(url);
+    send_about_draft(req, token).await.map(|_| ())
+}
+
 /// [`DraftError::AlreadyHandled`] means it was split or discarded meanwhile.
 pub async fn discard_group_photo(
     base: &str,
@@ -971,11 +984,8 @@ pub async fn retry_draft(
     send_about_draft(req, token).await.map(|_| ())
 }
 
-pub async fn retry_failed_drafts(
-    base: &str,
-    tenant_id: i64,
-    token: Option<&str>,
-) -> Result<(), String> {
+/// Retries every failed draft and group photo in the inbox.
+pub async fn retry_failed(base: &str, tenant_id: i64, token: Option<&str>) -> Result<(), String> {
     let url = format!("{}/retry", tenant_drafts_url(base, tenant_id));
     send(reqwest::Client::new().post(url), token)
         .await
