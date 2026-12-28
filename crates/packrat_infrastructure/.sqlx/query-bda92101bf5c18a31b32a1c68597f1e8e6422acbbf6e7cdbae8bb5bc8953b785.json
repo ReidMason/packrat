@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.id, d.tenant_id, d.photo_id, d.added_by,\n                      d.created AS \"created: Timestamp\", u.email AS author\n               FROM drafts d\n               INNER JOIN users u ON u.id = d.added_by\n               WHERE d.tenant_id = $1 AND d.id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "tenant_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "photo_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "added_by",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "created: Timestamp",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 5,
+        "name": "author",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "bda92101bf5c18a31b32a1c68597f1e8e6422acbbf6e7cdbae8bb5bc8953b785"
+}

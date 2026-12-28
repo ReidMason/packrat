@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id FROM photos p\n             INNER JOIN drafts d ON d.photo_id = p.id\n             WHERE d.tenant_id = $1 AND d.id = $2\n             FOR UPDATE OF p",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2155dca8c93ac829d37669af09743efea586530d272faddbfc2fab573d1a273a"
+}

@@ -1,7 +1,9 @@
 //! HTTP client for the Packrat Axum API (`/api/*`).
-use reqwest::header::AUTHORIZATION;
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use reqwest::RequestBuilder;
 use serde::{Deserialize, Serialize};
+
+use crate::photo::Photo;
 
 fn with_bearer(req: RequestBuilder, token: Option<&str>) -> RequestBuilder {
     if let Some(t) = token.map(str::trim).filter(|s| !s.is_empty()) {
@@ -57,6 +59,15 @@ pub struct AssetDto {
     pub tags: Vec<TagDto>,
 }
 
+/// A draft in the inbox, without its photo.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct DraftDto {
+    pub id: i64,
+    pub tenant_id: i64,
+    pub added_by: String,
+    pub created: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct UserDto {
     pub id: i64,
@@ -96,6 +107,18 @@ pub struct UpdateAssetRequest {
 
 fn tenant_assets_base(base: &str, tenant_id: i64) -> String {
     format!("{}/api/tenants/{tenant_id}/assets", http_base(base))
+}
+
+fn tenant_drafts_url(base: &str, tenant_id: i64) -> String {
+    format!("{}/api/tenants/{tenant_id}/drafts", http_base(base))
+}
+
+fn draft_url(base: &str, tenant_id: i64, id: i64) -> String {
+    format!("{}/{id}", tenant_drafts_url(base, tenant_id))
+}
+
+pub fn draft_photo_url(base: &str, tenant_id: i64, id: i64) -> String {
+    format!("{}/photo", draft_url(base, tenant_id, id))
 }
 
 fn tenant_tags_search_url(base: &str, tenant_id: i64) -> String {
@@ -518,4 +541,79 @@ pub async fn create_tenant(
     }
     let wrapped: SuccessBody<TenantDto> = resp.json().await.map_err(|e| e.to_string())?;
     Ok(wrapped.data)
+}
+
+async fn send(req: RequestBuilder, token: Option<&str>) -> Result<reqwest::Response, String> {
+    let resp = with_bearer(req, token)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(map_api_error(resp).await);
+    }
+    Ok(resp)
+}
+
+pub async fn list_drafts(
+    base: &str,
+    tenant_id: i64,
+    token: Option<&str>,
+) -> Result<Vec<DraftDto>, String> {
+    let req = reqwest::Client::new().get(tenant_drafts_url(base, tenant_id));
+    let resp = send(req, token).await?;
+    let body: SuccessBody<Vec<DraftDto>> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
+}
+
+pub async fn get_draft(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    token: Option<&str>,
+) -> Result<DraftDto, String> {
+    let req = reqwest::Client::new().get(draft_url(base, tenant_id, id));
+    let resp = send(req, token).await?;
+    let body: SuccessBody<DraftDto> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
+}
+
+/// Uploads a photo, which becomes a draft in the inbox.
+pub async fn add_draft(
+    base: &str,
+    tenant_id: i64,
+    photo: Photo,
+    token: Option<&str>,
+) -> Result<DraftDto, String> {
+    let req = reqwest::Client::new()
+        .post(tenant_drafts_url(base, tenant_id))
+        .header(CONTENT_TYPE, photo.media_type)
+        .body(photo.bytes);
+    let resp = send(req, token).await?;
+    let body: SuccessBody<DraftDto> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
+}
+
+pub async fn discard_draft(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    token: Option<&str>,
+) -> Result<(), String> {
+    let req = reqwest::Client::new().delete(draft_url(base, tenant_id, id));
+    send(req, token).await.map(|_| ())
+}
+
+pub async fn fetch_photo(url: &str, token: Option<&str>) -> Result<Photo, String> {
+    let resp = send(reqwest::Client::new().get(url), token).await?;
+    let media_type = resp
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    Ok(Photo {
+        media_type,
+        bytes: bytes.into(),
+    })
 }
