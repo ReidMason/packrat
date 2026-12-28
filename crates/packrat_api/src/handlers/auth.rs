@@ -1,23 +1,22 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use packrat_application::{LoginResponse, LoginUseCase};
+use packrat_application::{LoginError, LoginResponse, LoginUseCase};
 
-use crate::dto::{ErrorBody, LoginDto, LoginRequestDto, SuccessBody};
+use crate::dto::{LoginDto, LoginRequestDto, SuccessBody};
+use crate::error::{ApiError, api_error, internal_error};
 use crate::state::AppState;
 
 pub async fn login_handler(
     State(state): State<AppState>,
     Json(body): Json<LoginRequestDto>,
-) -> Result<(StatusCode, Json<SuccessBody<LoginDto>>), (StatusCode, Json<ErrorBody>)> {
+) -> Result<(StatusCode, Json<SuccessBody<LoginDto>>), ApiError> {
     let email = body.email.trim();
     let password = body.password.trim();
     if email.is_empty() || password.is_empty() {
-        return Err((
+        return Err(api_error(
             StatusCode::BAD_REQUEST,
-            Json(ErrorBody::message(
-                "email and password must not be empty".to_string(),
-            )),
+            "email and password must not be empty",
         ));
     }
 
@@ -31,13 +30,9 @@ pub async fn login_handler(
             StatusCode::OK,
             Json(SuccessBody::new(LoginDto { user_id, token })),
         )),
-        Err(msg) if msg == "Invalid email" || msg == "Invalid password" => Err((
-            StatusCode::UNAUTHORIZED,
-            Json(ErrorBody::message("Invalid email or password".to_string())),
-        )),
-        Err(msg) => Err((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ErrorBody::message(msg)),
-        )),
+        Err(err @ LoginError::InvalidCredentials) => {
+            Err(api_error(StatusCode::UNAUTHORIZED, err.to_string()))
+        }
+        Err(err @ LoginError::Internal(_)) => Err(internal_error(err)),
     }
 }

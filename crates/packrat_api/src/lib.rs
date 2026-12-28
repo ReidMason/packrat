@@ -1,6 +1,7 @@
 mod app;
 mod authorization;
 mod dto;
+mod error;
 mod handlers;
 mod middleware;
 mod state;

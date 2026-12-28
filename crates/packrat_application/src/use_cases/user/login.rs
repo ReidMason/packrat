@@ -13,6 +13,23 @@ pub struct LoginResponse {
     pub token: String,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum LoginError {
+    InvalidCredentials,
+    Internal(String),
+}
+
+impl std::fmt::Display for LoginError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidCredentials => write!(f, "Invalid email or password"),
+            Self::Internal(msg) => write!(f, "{msg}"),
+        }
+    }
+}
+
+impl std::error::Error for LoginError {}
+
 pub struct LoginUseCase {
     user_query: Arc<dyn UserQueryPort>,
     session_command: Arc<dyn UserSessionCommandPort>,
@@ -29,18 +46,22 @@ impl LoginUseCase {
         }
     }
 
-    pub async fn execute(&self, email: String, password: String) -> Result<LoginResponse, String> {
+    pub async fn execute(
+        &self,
+        email: String,
+        password: String,
+    ) -> Result<LoginResponse, LoginError> {
         let email = Email::from(email);
 
         let user = self
             .user_query
             .get_user_by_email(&email)
             .await
-            .map_err(|err| err.to_string())?
-            .ok_or_else(|| "Invalid email".to_string())?;
+            .map_err(|err| LoginError::Internal(err.to_string()))?
+            .ok_or(LoginError::InvalidCredentials)?;
 
         if !user.password.verify(&password) {
-            return Err("Invalid password".to_string());
+            return Err(LoginError::InvalidCredentials);
         }
 
         let (token_hash, token) = TokenHash::generate();
@@ -50,7 +71,7 @@ impl LoginUseCase {
         self.session_command
             .save(session)
             .await
-            .map_err(|err| err.to_string())?;
+            .map_err(|err| LoginError::Internal(err.to_string()))?;
 
         let login_response = LoginResponse {
             user_id: i64::from(user.id),
@@ -75,7 +96,7 @@ mod tests {
     use crate::{
         UserQueryError, UserQueryPort,
         ports::{UserSessionCommandError, UserSessionCommandPort},
-        use_cases::user::login::LoginUseCase,
+        use_cases::user::login::{LoginError, LoginUseCase},
     };
 
     struct MockLoginRepo {
@@ -157,6 +178,6 @@ mod tests {
             .await;
 
         assert!(result.is_err());
-        assert_eq!(result.unwrap_err(), "Invalid password");
+        assert_eq!(result.unwrap_err(), LoginError::InvalidCredentials);
     }
 }

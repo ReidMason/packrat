@@ -9,6 +9,7 @@ use packrat_domain::aggregates::user_session::TokenHash;
 use packrat_domain::user::UserId;
 
 use crate::dto::ErrorBody;
+use crate::error::internal_error;
 use crate::state::AppState;
 
 #[derive(Clone, Copy, Debug)]
@@ -61,12 +62,7 @@ pub async fn require_session(
         Ok(Some(s)) => s,
         Ok(None) => return unauthorized,
         Err(e) => {
-            tracing::error!(error = %e, "session lookup failed");
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(ErrorBody::message(e.to_string())),
-            )
-                .into_response();
+            return internal_error(e).into_response();
         }
     };
 

@@ -1,11 +1,19 @@
 use std::collections::HashSet;
 
 use async_trait::async_trait;
-use packrat_application::{TagCommandPort, TagQueryPort};
+use packrat_application::{TagCommandError, TagCommandPort, TagQueryError, TagQueryPort};
 use packrat_domain::asset::AssetId;
 use packrat_domain::tag::{Tag, TagId, TagName};
 use packrat_domain::tenant::TenantId;
 use sqlx::PgPool;
+
+fn persist_error(err: sqlx::Error) -> TagCommandError {
+    TagCommandError::Persist(err.to_string())
+}
+
+fn query_error(err: sqlx::Error) -> TagQueryError {
+    TagQueryError::Infrastructure(err.to_string())
+}
 
 pub struct PostgresTags {
     pool: PgPool,
@@ -19,7 +27,11 @@ impl PostgresTags {
 
 #[async_trait]
 impl TagQueryPort for PostgresTags {
-    async fn list_tags(&self, tenant_id: TenantId, prefix: Option<&str>) -> Vec<Tag> {
+    async fn list_tags(
+        &self,
+        tenant_id: TenantId,
+        prefix: Option<&str>,
+    ) -> Result<Vec<Tag>, TagQueryError> {
         let tid = i64::from(tenant_id);
         let normalized_prefix: Option<String> = prefix
             .map(str::trim)
@@ -36,9 +48,10 @@ impl TagQueryPort for PostgresTags {
         )
         .fetch_all(&self.pool)
         .await
-        .unwrap_or_default();
+        .map_err(query_error)?;
 
-        rows.into_iter()
+        Ok(rows
+            .into_iter()
             .map(|row| {
                 Tag::new(
                     TagId::from(row.id),
@@ -46,13 +59,13 @@ impl TagQueryPort for PostgresTags {
                     TagName::from(row.name),
                 )
             })
-            .collect()
+            .collect())
     }
 }
 
 #[async_trait]
 impl TagCommandPort for PostgresTags {
-    async fn ensure_tag(&self, tenant_id: TenantId, name: TagName) -> Result<Tag, String> {
+    async fn ensure_tag(&self, tenant_id: TenantId, name: TagName) -> Result<Tag, TagCommandError> {
         let tid = i64::from(tenant_id);
         let normalized = name.normalized();
         let display = name.as_str().to_string();
@@ -68,7 +81,7 @@ impl TagCommandPort for PostgresTags {
         )
         .fetch_optional(&self.pool)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(persist_error)?;
 
         if let Some(row) = inserted {
             return Ok(Tag::new(
@@ -85,7 +98,7 @@ impl TagCommandPort for PostgresTags {
         )
         .fetch_one(&self.pool)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(persist_error)?;
 
         Ok(Tag::new(
             TagId::from(row.id),
@@ -99,11 +112,11 @@ impl TagCommandPort for PostgresTags {
         tenant_id: TenantId,
         asset_id: AssetId,
         tag_ids: Vec<TagId>,
-    ) -> Result<(), String> {
+    ) -> Result<(), TagCommandError> {
         let tid = i64::from(tenant_id);
         let aid = i64::from(asset_id);
 
-        let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
+        let mut tx = self.pool.begin().await.map_err(persist_error)?;
 
         let asset_row = sqlx::query!(
             "SELECT tenant_id FROM assets WHERE id = $1 AND deleted IS NULL",
@@ -111,12 +124,12 @@ impl TagCommandPort for PostgresTags {
         )
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(persist_error)?;
 
         match asset_row {
             Some(row) if row.tenant_id == tid => {}
-            Some(_) => return Err("asset belongs to another tenant".into()),
-            None => return Err("asset not found".into()),
+            Some(_) => return Err(TagCommandError::AssetInAnotherTenant),
+            None => return Err(TagCommandError::AssetNotFound),
         }
 
         let unique: Vec<i64> = tag_ids
@@ -130,8 +143,8 @@ impl TagCommandPort for PostgresTags {
             sqlx::query!("DELETE FROM asset_tags WHERE asset_id = $1", aid)
                 .execute(&mut *tx)
                 .await
-                .map_err(|e| e.to_string())?;
-            tx.commit().await.map_err(|e| e.to_string())?;
+                .map_err(persist_error)?;
+            tx.commit().await.map_err(persist_error)?;
             return Ok(());
         }
 
@@ -142,16 +155,16 @@ impl TagCommandPort for PostgresTags {
         .bind(&unique)
         .fetch_one(&mut *tx)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(persist_error)?;
 
         if count != unique.len() as i64 {
-            return Err("one or more tags not found for this tenant".into());
+            return Err(TagCommandError::TagNotFound);
         }
 
         sqlx::query!("DELETE FROM asset_tags WHERE asset_id = $1", aid)
             .execute(&mut *tx)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(persist_error)?;
 
         for tag_id in unique {
             sqlx::query!(
@@ -161,10 +174,10 @@ impl TagCommandPort for PostgresTags {
             )
             .execute(&mut *tx)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(persist_error)?;
         }
 
-        tx.commit().await.map_err(|e| e.to_string())?;
+        tx.commit().await.map_err(persist_error)?;
         Ok(())
     }
 }
