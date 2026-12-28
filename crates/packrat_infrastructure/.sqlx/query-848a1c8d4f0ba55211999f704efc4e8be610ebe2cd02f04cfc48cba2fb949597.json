@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO assets (name, parent_id, created, tenant_id) VALUES ($1, $2, $3, $4) RETURNING id",
+  "query": "INSERT INTO assets (name, description, parent_id, created, tenant_id)\n               VALUES ($1, $2, $3, $4, $5)\n               RETURNING id",
   "describe": {
     "columns": [
       {
@@ -12,6 +12,7 @@
     "parameters": {
       "Left": [
         "Text",
+        "Text",
         "Int8",
         "Timestamptz",
         "Int8"
@@ -21,5 +22,5 @@
       false
     ]
   },
-  "hash": "d632313f4038a672b27626adbd072d2b1681fc01311dd295d77736fd247ead14"
+  "hash": "848a1c8d4f0ba55211999f704efc4e8be610ebe2cd02f04cfc48cba2fb949597"
 }

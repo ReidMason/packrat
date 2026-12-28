@@ -7,7 +7,7 @@ use packrat_application::{
 };
 use packrat_domain::PermissionSlug;
 use packrat_domain::aggregates::partial_asset::PartialAsset;
-use packrat_domain::asset::{AssetId, AssetName};
+use packrat_domain::asset::{AssetDescription, AssetId, AssetName, NewAsset};
 use packrat_domain::tenant::TenantId;
 
 use crate::authorization::ensure_tenant_permission;
@@ -34,6 +34,14 @@ fn command_error(err: AssetCommandError) -> ApiError {
         AssetCommandError::Persist(_) => return internal_error(err),
     };
     api_error(status, err.to_string())
+}
+
+fn parse_description(text: Option<String>) -> Option<AssetDescription> {
+    text.as_deref().and_then(AssetDescription::parse)
+}
+
+fn non_blank(text: Option<String>) -> Option<String> {
+    text.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
 pub async fn list_child_assets_handler(
@@ -64,25 +72,17 @@ pub async fn search_assets_handler(
     Json(body): Json<SearchAssetsDto>,
 ) -> Result<Json<SuccessBody<Vec<AssetDto>>>, ApiError> {
     ensure_tenant_permission(&state, &session, tenant_id, PermissionSlug::AssetsRead).await?;
-    let name = body
-        .name
-        .as_ref()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string());
-    let fuzzyname = body
-        .fuzzyname
-        .as_ref()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string());
-    if name.is_none() && fuzzyname.is_none() {
+    let query = AssetSearchQuery {
+        name: non_blank(body.name),
+        fuzzyname: non_blank(body.fuzzyname),
+        text: non_blank(body.text),
+    };
+    if query == AssetSearchQuery::default() {
         return Err(api_error(
             StatusCode::BAD_REQUEST,
-            "at least one of name or fuzzyname must be a non-empty string",
+            "at least one of name, fuzzyname or text must be a non-empty string",
         ));
     }
-    let query = AssetSearchQuery { name, fuzzyname };
     let entities = search_assets(state.query.as_ref(), TenantId::from(tenant_id), &query)
         .await
         .map_err(query_error)?;
@@ -123,8 +123,11 @@ pub async fn create_asset_handler(
     let entity = create_asset(
         state.command.as_ref(),
         TenantId::from(tenant_id),
-        AssetName::from(body.name),
-        body.parent_id.map(AssetId::from),
+        NewAsset {
+            name: AssetName::from(body.name),
+            description: parse_description(body.description),
+            parent: body.parent_id.map(AssetId::from),
+        },
     )
     .await
     .map_err(command_error)?;
@@ -163,10 +166,11 @@ pub async fn update_asset_handler(
     if body.name.as_ref().is_some_and(|n| n.trim().is_empty()) {
         return Err(api_error(StatusCode::BAD_REQUEST, "name must not be empty"));
     }
-    let changes = PartialAsset::new(
-        body.name.map(AssetName::from),
-        body.parent_id.map(|parent| parent.map(AssetId::from)),
-    );
+    let changes = PartialAsset {
+        name: body.name.map(AssetName::from),
+        description: body.description.map(parse_description),
+        parent: body.parent_id.map(|parent| parent.map(AssetId::from)),
+    };
     update_asset(
         state.command.as_ref(),
         TenantId::from(tenant_id),

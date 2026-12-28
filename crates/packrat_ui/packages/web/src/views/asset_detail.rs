@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use super::recent_store::{self, RecentBrief};
-use crate::api_client::{self, AssetDto, SearchTagsRequest, TagDto};
+use crate::api_client::{self, AssetDto, SearchTagsRequest, TagDto, UpdateAssetRequest};
 use crate::Route;
 
 const TAG_SUGGESTION_ROWS: usize = 5;
@@ -309,6 +309,116 @@ fn AssetTagsSection(
 }
 
 #[component]
+fn AssetDescriptionSection(
+    tenant_id: i64,
+    asset_id: i64,
+    description: Option<String>,
+    on_saved: EventHandler<()>,
+) -> Element {
+    let api_base = use_context::<Signal<String>>();
+    let auth_token = use_context::<Signal<Option<String>>>();
+
+    let mut draft = use_signal(|| Option::<String>::None);
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| Option::<String>::None);
+
+    use_effect(use_reactive(&asset_id, move |_| {
+        draft.set(None);
+        error.set(None);
+    }));
+
+    let current = description.clone().unwrap_or_default();
+
+    rsx! {
+        div {
+            class: "pt-2 border-t border-ui-bg-dim space-y-2",
+            div {
+                class: "flex items-center justify-between gap-3",
+                h2 { class: "text-sm font-semibold text-ui-text", "Description" }
+                if draft().is_none() {
+                    button {
+                        r#type: "button",
+                        class: "text-sm font-medium text-ui-primary hover:underline",
+                        onclick: move |_| draft.set(Some(current.clone())),
+                        if description.is_some() { "Edit" } else { "Add" }
+                    }
+                }
+            }
+
+            if let Some(text) = draft() {
+                form {
+                    class: "space-y-3",
+                    onsubmit: move |ev| {
+                        ev.prevent_default();
+                        let Some(text) = draft() else { return };
+                        let base = api_base();
+                        let token = auth_token();
+                        busy.set(true);
+                        error.set(None);
+                        spawn(async move {
+                            let changes = UpdateAssetRequest {
+                                description: Some(text),
+                            };
+                            match api_client::update_asset(
+                                &base,
+                                tenant_id,
+                                asset_id,
+                                &changes,
+                                token.as_deref(),
+                            )
+                            .await
+                            {
+                                Ok(()) => {
+                                    draft.set(None);
+                                    on_saved.call(());
+                                }
+                                Err(e) => error.set(Some(e)),
+                            }
+                            busy.set(false);
+                        });
+                    },
+                    textarea {
+                        class: "w-full bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-sm text-ui-text placeholder:text-ui-text-dim focus:outline-none focus:ring-2 focus:ring-ui-secondary",
+                        rows: 4,
+                        aria_label: "Description",
+                        disabled: busy(),
+                        value: "{text}",
+                        oninput: move |e| draft.set(Some(e.value())),
+                    }
+                    div {
+                        class: "flex flex-wrap gap-3",
+                        button {
+                            r#type: "submit",
+                            class: "rounded-lg bg-ui-primary text-ui-bg px-4 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-50",
+                            disabled: busy(),
+                            if busy() { "Saving…" } else { "Save" }
+                        }
+                        button {
+                            r#type: "button",
+                            class: "rounded-lg border border-ui-bg-dim px-4 py-2 text-sm font-medium text-ui-text hover:bg-ui-bg-dim",
+                            disabled: busy(),
+                            onclick: move |_| {
+                                draft.set(None);
+                                error.set(None);
+                            },
+                            "Cancel"
+                        }
+                    }
+                }
+            } else if let Some(description) = &description {
+                p { class: "whitespace-pre-wrap break-words text-sm text-ui-text-muted", "{description}" }
+            } else {
+                p { class: "text-sm text-ui-text-muted", "No description yet." }
+            }
+
+            if let Some(e) = error() {
+                p { class: "text-sm text-ui-error", "{e}" }
+            }
+        }
+    }
+}
+
+#[component]
 #[allow(unused_variables)]
 pub fn AssetDetail(tenant_id: i64, id: i64) -> Element {
     let _ = use_route::<Route>();
@@ -396,6 +506,15 @@ pub fn AssetDetail(tenant_id: i64, id: i64) -> Element {
                                     dt { "Status" }
                                     dd { "Removed" }
                                 }
+                            }
+
+                            AssetDescriptionSection {
+                                tenant_id: route_tid,
+                                asset_id,
+                                description: asset.description.clone(),
+                                on_saved: move |_| {
+                                    refresh_gen.set(refresh_gen() + 1);
+                                },
                             }
 
                             AssetTagsSection {

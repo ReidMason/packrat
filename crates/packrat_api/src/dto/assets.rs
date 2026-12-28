@@ -8,19 +8,26 @@ use super::tags::TagDto;
 pub struct CreateAssetDto {
     pub name: String,
     #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
     pub parent_id: Option<i64>,
 }
 
-/// Omitting `parent_id` keeps the current parent; `null` moves the asset to the top level.
+/// Omitted fields are unchanged. A `null` `parent_id` moves the asset to the top level, and a
+/// `null` or blank `description` clears it.
 #[derive(serde::Deserialize)]
 pub struct UpdateAssetDto {
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default, deserialize_with = "present")]
+    pub description: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
     pub parent_id: Option<Option<i64>>,
 }
 
-fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Option<i64>>, D::Error> {
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<T>>, D::Error> {
     Option::deserialize(deserializer).map(Some)
 }
 
@@ -30,6 +37,8 @@ pub struct SearchAssetsDto {
     pub name: Option<String>,
     #[serde(default)]
     pub fuzzyname: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -37,6 +46,7 @@ pub struct AssetDto {
     pub id: i64,
     pub tenant_id: i64,
     pub name: String,
+    pub description: Option<String>,
     pub parent_id: Option<i64>,
     pub created: String,
     pub deleted: Option<String>,
@@ -50,6 +60,7 @@ impl AssetDto {
             id: i64::from(e.asset.id),
             tenant_id: i64::from(e.asset.tenant_id),
             name: e.asset.name.as_str().to_string(),
+            description: e.asset.description.map(String::from),
             parent_id: e.asset.parent.map(i64::from),
             created: e.asset.created.to_string(),
             deleted: e.asset.deleted.map(|d| d.to_string()),
