@@ -59,6 +59,7 @@ Motion shows where something went or came from. Everything settles on `ease-flow
 - From 768px, navigation is a floating sidebar. Below that, it floats along the bottom, within reach of a thumb.
 - Controls are 40px high: 32px when small, 48px when large.
 - An asset in a list is an `AssetList` row: its photo or a box, its name, then where it is.
+- What's inside an asset is an `AssetTree`: the same rows, nested and open, each closing with the chevron before it.
 - Drafts in the inbox are a list of separate rows, a small gap apart, because joined rows that tall read as one block.
 - An asset's page leads with its photo, beside its name and details. `PhotoFrame` always shows the whole photo, never cropped, with its controls on it, and opens it larger in a `Lightbox`. Drafts use it too.
 - Actions on a selection float above the page only while something is selected.

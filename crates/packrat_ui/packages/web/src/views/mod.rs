@@ -4,6 +4,7 @@ mod asset_browse;
 mod asset_detail;
 mod asset_photo;
 mod asset_row;
+mod asset_tree;
 mod choice;
 mod dashboard;
 mod debug;

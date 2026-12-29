@@ -38,18 +38,17 @@ impl AssetRow {
         assets.into_iter().map(row).collect()
     }
 
-    /// Leaves the location out, for a list of things that all share it.
-    pub fn held(assets: Vec<&AssetDto>) -> Vec<Self> {
-        let row = |asset: &AssetDto| Self {
-            asset: asset.clone(),
+    /// Leaves the location out, for places that already show it.
+    pub fn held(asset: AssetDto) -> Self {
+        Self {
+            asset,
             location: None,
-        };
-        assets.into_iter().map(row).collect()
+        }
     }
 }
 
 #[component]
-fn Row(row: AssetRow) -> Element {
+pub fn Row(row: AssetRow) -> Element {
     let AssetRow { asset, location } = row;
     let location = location.map(|name| format!("In {name}"));
     let detail: Vec<String> = location
