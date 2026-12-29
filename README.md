@@ -4,15 +4,73 @@ Packrat is a self-hosted inventory manager. It tracks what you own and where it 
 
 It has a Rust API (Axum and Postgres) and a web app (Dioxus). The desktop and mobile apps are placeholders.
 
-## Run it
+## Set it up
 
-With Docker:
+You need Docker with Compose, on an amd64 machine.
 
-```sh
-docker compose up --build
-```
+1. Make a folder for Packrat and save this in it as `compose.yml`:
 
-Open <http://localhost:3000> and create an account. Data is stored in `./data/postgres`.
+   ```yaml
+   services:
+     packrat:
+       image: ghcr.io/reidmason/packrat:edge
+       restart: unless-stopped
+       environment:
+         DATABASE_URL: postgres://packrat:${POSTGRES_PASSWORD}@postgres:5432/packrat?sslmode=disable
+         PACKRAT_SIGNUP_ENABLED: ${PACKRAT_SIGNUP_ENABLED:-true}
+         PACKRAT_MODEL_URL: ${PACKRAT_MODEL_URL:-}
+         PACKRAT_MODEL_NAME: ${PACKRAT_MODEL_NAME:-}
+         PACKRAT_MODEL_API_KEY: ${PACKRAT_MODEL_API_KEY:-}
+         PACKRAT_MODEL_TIMEOUT_SECONDS: ${PACKRAT_MODEL_TIMEOUT_SECONDS:-}
+       ports:
+         - "3000:3000"
+       depends_on:
+         postgres:
+           condition: service_healthy
+
+     postgres:
+       image: postgres:18
+       restart: unless-stopped
+       environment:
+         POSTGRES_USER: packrat
+         POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+         POSTGRES_DB: packrat
+       volumes:
+         - ./data/postgres:/var/lib/postgresql
+       healthcheck:
+         test: ["CMD-SHELL", "pg_isready -U packrat -d packrat"]
+         interval: 2s
+         timeout: 5s
+         retries: 10
+
+     # Optional, see "Suggestions from a model"
+     model:
+       image: ollama/ollama:0.40.26
+       restart: unless-stopped
+       profiles: ["model"]
+       volumes:
+         - ./data/ollama:/root/.ollama
+   ```
+
+2. Create a `.env` file next to it with a long database password. Use only letters and numbers, as it goes in a URL:
+
+   ```sh
+   POSTGRES_PASSWORD=changeme
+   ```
+
+3. Start it:
+
+   ```sh
+   docker compose up -d
+   ```
+
+4. Open <http://localhost:3000> and create your account.
+
+5. To stop anyone else signing up, add `PACKRAT_SIGNUP_ENABLED=false` to `.env` and run `docker compose up -d` again.
+
+Data is stored in `./data/postgres`. Packrat serves plain HTTP, so put it behind a reverse proxy with HTTPS before exposing it to the internet.
+
+To update, run `docker compose pull packrat && docker compose up -d`. Database migrations are applied when it starts.
 
 ## Suggestions from a model
 
@@ -20,7 +78,7 @@ Packrat can suggest an asset's name, description, tags and whether it is a conta
 
 Use the largest model your server can run well. We recommend `qwen3-vl:8b-instruct`; if that is too slow or too big, try `qwen3-vl:4b-instruct` or `qwen3-vl:2b-instruct`.
 
-Docker Compose has an optional Ollama service called `model`. To use it, put this in a `.env` file next to `compose.yml`:
+Docker Compose has an optional Ollama service called `model`. To use it, add this to the `.env` file next to `compose.yml`:
 
 ```sh
 COMPOSE_PROFILES=model
@@ -80,6 +138,8 @@ just dev
 ```
 
 This starts the API on port 3000 and the web app with live reload. The API applies database migrations when it starts.
+
+To build and run the whole thing in Docker instead, use `docker compose up --build`.
 
 | Command | What it does |
 |---|---|
