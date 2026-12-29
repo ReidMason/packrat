@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 use ui::{
-    button_class, Alert, Badge, Button, ButtonSize, ButtonVariant, Card, Dialog, EmptyState, Icon,
-    Page, PageHeader, Shape, Skeleton, Switch, Tone, CONTROL,
+    button_class, Alert, Badge, Button, ButtonSize, ButtonVariant, Card, Dialog, Icon, Page,
+    PageHeader, Shape, Skeleton, Switch, Tone, CONTROL,
 };
 
 use super::asset_photo::AssetPhoto;
@@ -46,8 +46,16 @@ pub fn AssetDetail(tenant_id: ReadSignal<i64>, id: ReadSignal<i64>) -> Element {
     let content = match &*loaded.read() {
         None => rsx! {
             Page {
-                Skeleton { class: "h-9 w-1/2" }
-                Skeleton { class: "h-72 w-full" }
+                Skeleton { class: "h-5 w-40" }
+                div {
+                    class: "grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-x-8",
+                    Skeleton { class: "aspect-4/3 max-h-[32rem] w-full" }
+                    div {
+                        class: "grid content-start gap-3",
+                        Skeleton { class: "h-9 w-3/4" }
+                        Skeleton { class: "h-4 w-1/2" }
+                    }
+                }
                 span { role: "status", class: "sr-only", "Loading asset" }
             }
         },
@@ -87,46 +95,54 @@ fn AssetPage(asset: AssetDto, inventory: Inventory, on_change: EventHandler<()>)
     let can_change = can_edit() && !deleted;
     let held = inventory.held_by(asset.id);
     let shows_held = asset.is_container || !held.is_empty();
-    let (rows, details_span) = if shows_held {
-        ("lg:grid-rows-[auto_1fr]", "lg:row-span-2")
+    let shows_photo = asset.has_photo || can_change;
+    let has_main = shows_photo || shows_held;
+    let columns = if has_main {
+        "lg:grid-cols-[minmax(0,1fr)_22rem]"
     } else {
-        ("", "")
+        ""
     };
 
     rsx! {
         Page {
-            div {
-                class: "grid gap-2",
-                Trail {
-                    tenant_id: asset.tenant_id,
-                    containers: inventory.trail(&asset).into_iter().cloned().collect::<Vec<_>>(),
-                }
-                PageHeader {
-                    title: asset.name.clone(),
-                    actions: rsx! {
-                        if asset.is_container && !can_change {
-                            Badge { "Container" }
-                        }
-                        if deleted {
-                            Badge { tone: Tone::Warning, "Deleted" }
-                        }
-                    },
-                }
+            Trail {
+                tenant_id: asset.tenant_id,
+                containers: inventory.trail(&asset).into_iter().cloned().collect::<Vec<_>>(),
             }
             div {
-                class: "grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] {rows}",
-                AssetPhoto {
-                    tenant_id: asset.tenant_id,
-                    asset_id: asset.id,
-                    name: asset.name.clone(),
-                    has_photo: asset.has_photo,
-                    deleted,
-                    on_saved: on_change,
+                class: "grid grid-cols-1 gap-6 lg:grid-rows-[auto_auto_1fr] lg:gap-x-8 {columns}",
+                if shows_photo {
+                    AssetPhoto {
+                        tenant_id: asset.tenant_id,
+                        asset_id: asset.id,
+                        name: asset.name.clone(),
+                        has_photo: asset.has_photo,
+                        deleted,
+                        on_saved: on_change,
+                    }
                 }
                 div {
-                    class: "grid content-start gap-6 lg:col-start-2 lg:row-start-1 {details_span}",
-                    Card {
+                    class: if has_main { "grid content-start gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1" } else { "grid gap-6" },
+                    div {
+                        class: "grid gap-3",
+                        h1 {
+                            class: "text-[1.75rem] leading-9 font-semibold tracking-[-0.035em] text-balance break-words",
+                            "{asset.name}"
+                        }
+                        if deleted || (asset.is_container && !can_change) {
+                            div {
+                                class: "flex flex-wrap gap-2",
+                                if asset.is_container && !can_change {
+                                    Badge { "Container" }
+                                }
+                                if deleted {
+                                    Badge { tone: Tone::Warning, "Deleted" }
+                                }
+                            }
+                        }
                         Description { asset: asset.clone(), can_change, on_saved: on_change }
+                    }
+                    Card {
                         Tags { asset: asset.clone(), can_change, on_saved: on_change }
                         Facts {
                             asset: asset.clone(),
@@ -144,21 +160,29 @@ fn AssetPage(asset: AssetDto, inventory: Inventory, on_change: EventHandler<()>)
                 if shows_held {
                     section {
                         class: "grid content-start gap-3 lg:col-start-1",
-                        h2 { class: "text-base font-semibold tracking-[-0.015em]", "Inside" }
+                        h2 {
+                            class: "text-base font-semibold tracking-[-0.015em]",
+                            "Inside"
+                            if !held.is_empty() {
+                                span { class: "ml-2 font-normal text-muted-foreground", "{held.len()}" }
+                            }
+                        }
                         if held.is_empty() {
-                            EmptyState {
-                                shape: Shape::Box,
-                                title: "Empty",
-                                description: "Assets with this as their location appear here.",
+                            p {
+                                class: "rounded-well bg-well px-5 py-6 text-sm text-muted-foreground",
+                                "Nothing in here yet"
                             }
                         } else {
                             AssetList { assets: AssetRow::held(held) }
                         }
                     }
                 }
-            }
-            if can_change {
-                ImproveAsset { asset: asset.clone(), on_change }
+                if can_change {
+                    div {
+                        class: "lg:col-start-1",
+                        ImproveAsset { asset: asset.clone(), on_change }
+                    }
+                }
             }
             if can_delete() && !deleted {
                 DeleteAsset { asset: asset.clone() }
@@ -230,22 +254,8 @@ fn Description(asset: AssetDto, can_change: bool, on_saved: EventHandler<()>) ->
 
     rsx! {
         section {
-            class: "grid gap-2",
-            div {
-                class: "flex min-h-8 items-center justify-between gap-3",
-                h2 { class: "font-medium", "Description" }
-                if can_change && draft.read().is_none() {
-                    div {
-                        class: "-mr-3",
-                        Button {
-                            variant: ButtonVariant::Ghost,
-                            size: ButtonSize::Small,
-                            onclick: move |_| draft.set(Some(current.clone())),
-                            if asset.description.is_some() { "Edit" } else { "Add" }
-                        }
-                    }
-                }
-            }
+            aria_label: "Description",
+            class: "grid gap-2 text-sm",
             if let Some(text) = draft() {
                 form {
                     class: "grid gap-3",
@@ -276,10 +286,21 @@ fn Description(asset: AssetDto, can_change: bool, on_saved: EventHandler<()>) ->
                         }
                     }
                 }
-            } else if let Some(text) = &asset.description {
-                p { class: "break-words whitespace-pre-wrap text-muted-foreground", "{text}" }
             } else {
-                p { class: "text-muted-foreground", "None yet" }
+                if let Some(text) = &asset.description {
+                    p { class: "text-base break-words whitespace-pre-wrap text-muted-foreground", "{text}" }
+                }
+                if can_change {
+                    div {
+                        class: "-ml-3",
+                        Button {
+                            variant: ButtonVariant::Ghost,
+                            size: ButtonSize::Small,
+                            onclick: move |_| draft.set(Some(current.clone())),
+                            if asset.description.is_some() { "Edit description" } else { "Add a description" }
+                        }
+                    }
+                }
             }
             if let Some(e) = error() {
                 Alert { title: "Could not save the description", "{e}" }

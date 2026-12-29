@@ -1,12 +1,16 @@
 use dioxus::prelude::*;
-use ui::{Alert, Button, ButtonVariant, Dialog, EmptyState, Shape};
+use ui::{Alert, Button, ButtonSize, ButtonVariant, Dialog, Icon, Lightbox, Shape};
 
 use super::photo_image::PhotoImage;
 use super::photo_picker::{PhotoButtons, PickedPhoto};
 use crate::permissions::CanEditAssets;
 use crate::{api_client, photo};
 
-const FRAME: &str = "w-full min-h-48 max-h-[60vh] rounded-card bg-card object-contain shadow-lift";
+// Its own shape up to a height, then cropped, so a photo always fills its frame.
+const FRAME: &str =
+    "block aspect-[auto_4/3] max-h-[32rem] min-h-48 w-full rounded-panel object-cover";
+const WHOLE: &str = "block max-h-[calc(100dvh-3rem)] max-w-[calc(100vw-2rem)] object-contain";
+const TOOLBAR: &str = "absolute right-3 bottom-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-end gap-1 rounded-card bg-popover p-1 text-sm shadow-overlay";
 
 /// Shows an asset's photo, and lets people who can edit assets add, replace or remove it.
 #[component]
@@ -23,6 +27,7 @@ pub fn AssetPhoto(
     let CanEditAssets(can_edit) = use_context();
 
     let mut picked = use_signal(|| Option::<PickedPhoto>::None);
+    let mut viewing = use_signal(|| false);
     let mut removing = use_signal(|| false);
     let mut version = use_signal(|| 0u32);
     let mut busy = use_signal(|| false);
@@ -79,10 +84,11 @@ pub fn AssetPhoto(
 
     let can_change = can_edit() && !deleted;
     let preview = picked().and_then(|photo| photo.preview);
-    let choose = move |label: &str| {
+    let choose = move |label: &str, ghost: bool| {
         rsx! {
             PhotoButtons {
                 label,
+                ghost,
                 disabled: busy(),
                 on_pick: move |files: Vec<_>| {
                     error.set(None);
@@ -98,48 +104,81 @@ pub fn AssetPhoto(
 
     rsx! {
         div {
-            class: "grid gap-3",
+            class: "grid content-start gap-3",
             if picked.read().is_some() {
-                if let Some(preview) = preview {
-                    img { class: FRAME, src: preview.as_str(), alt: "Chosen photo" }
-                }
                 div {
-                    class: "flex flex-wrap gap-2",
-                    Button { loading: busy(), onclick: save, "Save photo" }
-                    {choose("Choose another")}
-                    Button {
-                        variant: ButtonVariant::Ghost,
-                        disabled: busy(),
-                        onclick: move |_| {
-                            picked.set(None);
-                            error.set(None);
-                        },
-                        "Cancel"
+                    class: "relative",
+                    if let Some(preview) = preview {
+                        img { class: FRAME, src: preview.as_str(), alt: "Chosen photo" }
+                    } else {
+                        div { class: "{FRAME} bg-well" }
+                    }
+                    div {
+                        class: TOOLBAR,
+                        {choose("Choose another", true)}
+                        Button {
+                            variant: ButtonVariant::Ghost,
+                            size: ButtonSize::Small,
+                            disabled: busy(),
+                            onclick: move |_| {
+                                picked.set(None);
+                                error.set(None);
+                            },
+                            "Cancel"
+                        }
+                        Button { size: ButtonSize::Small, loading: busy(), onclick: save, "Save photo" }
                     }
                 }
             } else if has_photo {
-                PhotoImage {
-                    url: api_client::asset_photo_url(&api_base(), tenant_id, asset_id),
-                    alt: "Photo of {name}",
-                    class: FRAME,
-                    version,
+                div {
+                    class: "relative",
+                    button {
+                        r#type: "button",
+                        aria_label: "View the whole photo",
+                        class: "block w-full cursor-zoom-in rounded-panel focus-ring",
+                        onclick: move |_| viewing.set(true),
+                        PhotoImage {
+                            url: api_client::asset_photo_url(&api_base(), tenant_id, asset_id),
+                            alt: "Photo of {name}",
+                            class: FRAME,
+                            version,
+                        }
+                    }
+                    if can_change {
+                        div {
+                            class: TOOLBAR,
+                            {choose("Replace", true)}
+                            Button {
+                                variant: ButtonVariant::Ghost,
+                                size: ButtonSize::Small,
+                                onclick: move |_| removing.set(true),
+                                "Remove"
+                                span { class: "sr-only", "photo" }
+                            }
+                        }
+                    }
                 }
-                if can_change {
-                    div {
-                        class: "flex flex-wrap gap-2",
-                        {choose("Replace photo")}
-                        Button {
-                            variant: ButtonVariant::Ghost,
-                            onclick: move |_| removing.set(true),
-                            "Remove photo"
+                Lightbox {
+                    open: viewing,
+                    on_close: move |()| viewing.set(false),
+                    label: "Photo of {name}",
+                    if viewing() {
+                        PhotoImage {
+                            url: api_client::asset_photo_url(&api_base(), tenant_id, asset_id),
+                            alt: "Photo of {name}",
+                            class: WHOLE,
+                            version,
                         }
                     }
                 }
             } else {
-                EmptyState {
-                    shape: Shape::Box,
-                    title: "No photo yet",
-                    action: choose("Add photo"),
+                div {
+                    class: "flex min-h-64 flex-col items-center justify-center gap-5 rounded-panel bg-well p-6 lg:min-h-96",
+                    span {
+                        class: "flex size-20 items-center justify-center rounded-card bg-tint text-tint-foreground",
+                        Icon { shape: Shape::Box, class: "size-8" }
+                    }
+                    {choose("Add photo", false)}
                 }
             }
             if let Some(e) = error() {

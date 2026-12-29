@@ -4,18 +4,9 @@ use dioxus::prelude::*;
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
-/// A blocking decision. `on_close` runs when the person presses Escape; the caller then sets
-/// `open` to false.
-#[component]
-pub fn Dialog(
-    open: ReadSignal<bool>,
-    on_close: EventHandler<()>,
-    title: String,
-    actions: Element,
-    children: Element,
-) -> Element {
+/// The id for a `dialog` element that opens and closes with `open`.
+pub(crate) fn use_modal(open: ReadSignal<bool>) -> String {
     let id = use_hook(|| format!("dialog-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed)));
-    let title_id = format!("{id}-title");
 
     use_effect({
         let id = id.clone();
@@ -30,6 +21,21 @@ pub fn Dialog(
             ));
         }
     });
+    id
+}
+
+/// A blocking decision. `on_close` runs when the person presses Escape; the caller then sets
+/// `open` to false.
+#[component]
+pub fn Dialog(
+    open: ReadSignal<bool>,
+    on_close: EventHandler<()>,
+    title: String,
+    actions: Element,
+    children: Element,
+) -> Element {
+    let id = use_modal(open);
+    let title_id = format!("{id}-title");
 
     rsx! {
         dialog {

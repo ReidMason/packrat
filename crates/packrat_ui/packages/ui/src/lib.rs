@@ -26,6 +26,9 @@ pub use field::{Field, CONTROL};
 mod icon;
 pub use icon::{Icon, Shape};
 
+mod lightbox;
+pub use lightbox::Lightbox;
+
 mod list;
 pub use list::{List, ListItem, ROW_LINK};
 
