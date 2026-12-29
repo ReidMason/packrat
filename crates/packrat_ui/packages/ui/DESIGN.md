@@ -60,10 +60,11 @@ Motion shows where something went or came from. Everything settles on `ease-flow
 - Controls are 40px high: 32px when small, 48px when large.
 - An asset in a list is an `AssetList` row: its photo or a box, its name, then where it is.
 - Drafts in the inbox are a list of separate rows, a small gap apart, because joined rows that tall read as one block.
-- An asset's page leads with its photo, beside its name and details. The photo fills its frame, with its controls on it, and opens whole in a `Lightbox`.
+- An asset's page leads with its photo, beside its name and details. `PhotoFrame` always shows the whole photo, never cropped, with its controls on it, and opens it larger in a `Lightbox`. Drafts use it too.
 - Actions on a selection float above the page only while something is selected.
 - Lists filter as the person types. Settings that save by themselves are a `Switch`. In a form with its own save button, they are a checkbox.
-- Deleting anything asks first, in a `Dialog` that says what is lost.
+- Occasional tools, such as suggestions, are a small button that opens a `Dialog`, not a section of the page.
+- A button that deletes is `Destructive`. Deleting anything asks first, in a `Dialog` that says what is lost.
 
 ## Words
 

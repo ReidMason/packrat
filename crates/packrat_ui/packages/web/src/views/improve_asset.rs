@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use ui::{Alert, Button, ButtonVariant, Card};
+use ui::{Alert, Button, ButtonSize, ButtonVariant, Dialog};
 
 use super::location_picker::{LocationChoice, LocationPicker};
 use super::tag_picker::{contains, find, NewBadge};
@@ -25,11 +25,13 @@ pub fn ImproveAsset(asset: ReadSignal<AssetDto>, on_change: EventHandler<()>) ->
     let auth_token = use_context::<Signal<Option<String>>>();
 
     let mut open = use_signal(|| false);
+    // Stays set after closing, so the contents don't vanish while the dialog fades.
+    let mut opened = use_signal(|| false);
     let mut suggesting = use_signal(|| false);
     let mut suggested = use_signal(|| Option::<Result<AssetImprovementsDto, String>>::None);
     let mut accepted = use_signal(Accepted::default);
     let mut saving = use_signal(|| false);
-    let mut saved = use_signal(|| Option::<Result<(), String>>::None);
+    let mut save_error = use_signal(|| Option::<String>::None);
     let mut list_gen = use_signal(|| 0u32);
 
     let tenant_id = use_memo(move || asset.read().tenant_id);
@@ -80,9 +82,8 @@ pub fn ImproveAsset(asset: ReadSignal<AssetDto>, on_change: EventHandler<()>) ->
         tags
     });
 
-    let suggest = move |_| {
-        open.set(true);
-        saved.set(None);
+    let mut suggest = move || {
+        save_error.set(None);
         if has_model() != Some(true) {
             return;
         }
@@ -108,7 +109,7 @@ pub fn ImproveAsset(asset: ReadSignal<AssetDto>, on_change: EventHandler<()>) ->
     let save = move |_| {
         let Some(body) = changes() else { return };
         saving.set(true);
-        saved.set(None);
+        save_error.set(None);
         spawn(async move {
             let result = api_client::update_asset(
                 &api_base(),
@@ -118,185 +119,189 @@ pub fn ImproveAsset(asset: ReadSignal<AssetDto>, on_change: EventHandler<()>) ->
                 auth_token().as_deref(),
             )
             .await;
-            if result.is_ok() {
-                accepted.set(Accepted::default());
+            match result {
+                Ok(()) => {
+                    accepted.set(Accepted::default());
+                    open.set(false);
+                }
+                Err(e) => save_error.set(Some(e)),
             }
-            saved.set(Some(result));
             saving.set(false);
             list_gen += 1;
             on_change.call(());
         });
     };
 
-    let help = match (has_model(), asset.read().has_photo) {
-        (Some(true), true) => "Uses the photo to suggest a description and tags, and finds a location that fits. Nothing changes until you save.",
-        (Some(true), false) => "Uses the name and description to suggest a better description and tags, and finds a location that fits. Nothing changes until you save.",
-        _ => "Finds a location that fits this asset. Nothing changes until you save.",
+    let mut close = move || {
+        open.set(false);
+        accepted.set(Accepted::default());
+        save_error.set(None);
     };
     let current_description = asset.read().description.clone();
     let current_tags: Vec<String> = asset.read().tags.iter().map(|t| t.name.clone()).collect();
 
     rsx! {
-        Card {
+        Button {
+            variant: ButtonVariant::Ghost,
+            size: ButtonSize::Small,
+            disabled: has_model().is_none(),
+            onclick: move |_| {
+                open.set(true);
+                opened.set(true);
+                if !suggesting() && !matches!(&*suggested.peek(), Some(Ok(_))) {
+                    suggest();
+                }
+            },
+            if has_model() == Some(false) { "Suggest a location" } else { "Suggest details" }
+        }
+        Dialog {
+            open,
+            on_close: move |()| close(),
             title: "Suggestions",
-            description: help,
-            action: open().then(|| rsx! {
-                Button {
-                    variant: ButtonVariant::Ghost,
-                    disabled: saving(),
-                    onclick: move |_| {
-                        open.set(false);
-                        accepted.set(Accepted::default());
-                        saved.set(None);
-                    },
-                    "Close"
-                }
-            }),
-
-            if !open() || has_model() == Some(true) {
-                div {
-                    Button {
-                        variant: ButtonVariant::Outline,
-                        disabled: has_model().is_none() || saving(),
-                        loading: suggesting(),
-                        onclick: suggest,
-                        if suggested.read().is_some() { "Suggest again" } else { "Suggest" }
-                    }
-                }
-            }
-
-            if open() {
+            actions: rsx! {
                 if has_model() == Some(true) {
-                    div {
-                        role: "status",
-                        class: "text-muted-foreground",
-                        match &*suggested.read() {
-                            _ if suggesting() => rsx! { "This can take a while. You can pick a location in the meantime." },
-                            Some(Err(err)) => rsx! {
-                                Alert { title: "Could not make suggestions", "{err}" }
-                            },
-                            Some(Ok(_)) if *left.read() == AssetImprovementsDto::default() => rsx! {
-                                "No other description or tags to suggest."
-                            },
-                            _ => rsx! {},
-                        }
+                    Button {
+                        variant: ButtonVariant::Ghost,
+                        disabled: saving(),
+                        loading: suggesting(),
+                        onclick: move |_| suggest(),
+                        "Suggest again"
                     }
                 }
-
-                if let Some(text) = left.read().description.clone() {
-                    Comparison {
-                        title: "Description",
-                        current: rsx! {
-                            p { class: "whitespace-pre-wrap break-words",
-                                if let Some(current) = &current_description { "{current}" } else { "No description yet" }
+                Button {
+                    variant: ButtonVariant::Outline,
+                    disabled: saving(),
+                    onclick: move |_| close(),
+                    "Cancel"
+                }
+                Button {
+                    loading: saving(),
+                    disabled: changes.read().is_none(),
+                    onclick: save,
+                    "Save"
+                }
+            },
+            if opened() {
+                div {
+                    class: "grid gap-3 pt-2 text-foreground",
+                    if has_model() == Some(true) {
+                        div {
+                            role: "status",
+                            class: "text-muted-foreground",
+                            match &*suggested.read() {
+                                _ if suggesting() => rsx! { "This can take a while. You can pick a location in the meantime." },
+                                Some(Err(err)) => rsx! {
+                                    Alert { title: "Could not make suggestions", "{err}" }
+                                },
+                                Some(Ok(_)) if *left.read() == AssetImprovementsDto::default() => rsx! {
+                                    "No other description or tags to suggest."
+                                },
+                                _ => rsx! {},
                             }
-                        },
-                        label {
-                            class: "flex items-start gap-3",
-                            input {
-                                r#type: "checkbox",
-                                class: "mt-0.5 size-4 shrink-0 accent-primary focus-ring",
-                                aria_label: "Use the suggested description",
-                                checked: accepted.read().description,
-                                disabled: saving(),
-                                onchange: move |e| accepted.write().description = e.checked(),
-                            }
-                            span { class: "min-w-0 whitespace-pre-wrap break-words", "{text}" }
                         }
                     }
-                }
 
-                if !left.read().tags.is_empty() {
-                    Comparison {
-                        title: "Tags",
-                        current: rsx! {
-                            p { class: "break-words",
-                                if current_tags.is_empty() { "No tags yet" } else { {current_tags.join(", ")} }
+                    if let Some(text) = left.read().description.clone() {
+                        Comparison {
+                            title: "Description",
+                            current: rsx! {
+                                p { class: "whitespace-pre-wrap break-words",
+                                    if let Some(current) = &current_description { "{current}" } else { "No description yet" }
+                                }
+                            },
+                            label {
+                                class: "flex items-start gap-3",
+                                input {
+                                    r#type: "checkbox",
+                                    class: "mt-0.5 size-4 shrink-0 accent-primary focus-ring",
+                                    aria_label: "Use the suggested description",
+                                    checked: accepted.read().description,
+                                    disabled: saving(),
+                                    onchange: move |e| accepted.write().description = e.checked(),
+                                }
+                                span { class: "min-w-0 whitespace-pre-wrap break-words", "{text}" }
                             }
-                        },
-                        ul {
-                            class: "flex flex-col gap-2",
-                            for tag in left.read().tags.iter().cloned() {
-                                li {
-                                    key: "{tag}",
-                                    label {
-                                        class: "flex items-center gap-3",
-                                        input {
-                                            r#type: "checkbox",
-                                            class: "size-4 shrink-0 accent-primary focus-ring",
-                                            checked: contains(&accepted.read().tags, &tag),
-                                            disabled: saving(),
-                                            onchange: {
-                                                let tag = tag.clone();
-                                                move |e: FormEvent| {
-                                                    let mut accepted = accepted.write();
-                                                    accepted.tags.retain(|kept| *kept != tag);
-                                                    if e.checked() {
-                                                        accepted.tags.push(tag.clone());
+                        }
+                    }
+
+                    if !left.read().tags.is_empty() {
+                        Comparison {
+                            title: "Tags",
+                            current: rsx! {
+                                p { class: "break-words",
+                                    if current_tags.is_empty() { "No tags yet" } else { {current_tags.join(", ")} }
+                                }
+                            },
+                            ul {
+                                class: "flex flex-col gap-2",
+                                for tag in left.read().tags.iter().cloned() {
+                                    li {
+                                        key: "{tag}",
+                                        label {
+                                            class: "flex items-center gap-3",
+                                            input {
+                                                r#type: "checkbox",
+                                                class: "size-4 shrink-0 accent-primary focus-ring",
+                                                checked: contains(&accepted.read().tags, &tag),
+                                                disabled: saving(),
+                                                onchange: {
+                                                    let tag = tag.clone();
+                                                    move |e: FormEvent| {
+                                                        let mut accepted = accepted.write();
+                                                        accepted.tags.retain(|kept| *kept != tag);
+                                                        if e.checked() {
+                                                            accepted.tags.push(tag.clone());
+                                                        }
                                                     }
-                                                }
-                                            },
-                                        }
-                                        span { class: "min-w-0 break-words", "Add {tag}" }
-                                        if is_new(&tag) {
-                                            NewBadge {}
+                                                },
+                                            }
+                                            span { class: "min-w-0 break-words", "Add {tag}" }
+                                            if is_new(&tag) {
+                                                NewBadge {}
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                Comparison {
-                    title: "Location",
-                    current: rsx! {
-                        p { class: "break-words",
-                            {location_name().unwrap_or_else(|| "Loading…".to_string())}
-                        }
-                        if accepted.read().location.is_some() {
-                            button {
-                                r#type: "button",
-                                class: "mt-1 rounded-sm text-left font-medium text-foreground underline underline-offset-4 focus-ring disabled:opacity-60",
-                                disabled: saving(),
-                                onclick: move |_| accepted.write().location = None,
-                                "Keep this location"
+                    Comparison {
+                        title: "Location",
+                        current: rsx! {
+                            p { class: "break-words",
+                                {location_name().unwrap_or_else(|| "Loading…".to_string())}
                             }
-                        }
-                    },
-                    LocationPicker {
-                        tenant_id,
-                        asset_id: Some(asset_id()),
-                        name,
-                        description,
-                        tags,
-                        choice,
-                        on_change: move |choice: LocationChoice| {
-                            let picked = Some(choice.id()).filter(|picked| *picked != location());
-                            accepted.write().location = picked;
+                            if accepted.read().location.is_some() {
+                                button {
+                                    r#type: "button",
+                                    class: "mt-1 rounded-sm text-left font-medium text-foreground underline underline-offset-4 focus-ring disabled:opacity-60",
+                                    disabled: saving(),
+                                    onclick: move |_| accepted.write().location = None,
+                                    "Keep this location"
+                                }
+                            }
                         },
-                        preselect: false,
-                        refresh: list_gen,
-                        disabled: saving,
+                        LocationPicker {
+                            tenant_id,
+                            asset_id: Some(asset_id()),
+                            name,
+                            description,
+                            tags,
+                            choice,
+                            on_change: move |choice: LocationChoice| {
+                                let picked = Some(choice.id()).filter(|picked| *picked != location());
+                                accepted.write().location = picked;
+                            },
+                            preselect: false,
+                            refresh: list_gen,
+                            disabled: saving,
+                        }
                     }
-                }
 
-                div {
-                    Button {
-                        loading: saving(),
-                        disabled: changes.read().is_none(),
-                        onclick: save,
-                        "Save accepted suggestions"
+                    if let Some(e) = save_error() {
+                        Alert { title: "Could not save the suggestions", "{e}" }
                     }
-                }
-                match &*saved.read() {
-                    Some(Ok(())) => rsx! {
-                        p { role: "status", class: "text-muted-foreground", "Saved." }
-                    },
-                    Some(Err(err)) => rsx! {
-                        Alert { title: "Could not save the suggestions", "{err}" }
-                    },
-                    None => rsx! {},
                 }
             }
         }
@@ -311,7 +316,7 @@ fn Comparison(title: String, current: Element, children: Element) -> Element {
             class: "grid gap-3 rounded-well bg-well p-4",
             h3 { class: "font-medium", "{title}" }
             div {
-                class: "grid gap-4 sm:grid-cols-2",
+                class: "grid gap-3",
                 div {
                     class: "min-w-0 space-y-1 text-muted-foreground",
                     p { class: "text-xs", "Now" }

@@ -7,7 +7,7 @@ use ui::{
 use super::asset_detail::LINK;
 use super::discard_dialog::DiscardDialog;
 use super::location_picker::{LocationChoice, LocationPicker};
-use super::photo_image::PhotoImage;
+use super::photo_frame::PhotoFrame;
 use super::recent_store::{remember_recent, RecentBrief};
 use super::tag_picker::{unfinished_tag, TagPicker};
 use crate::api_client::{
@@ -144,21 +144,19 @@ fn DraftPhoto(draft: DraftDto) -> Element {
     rsx! {
         div {
             class: "grid gap-3 lg:sticky lg:top-6",
-            PhotoImage {
+            PhotoFrame {
                 url: api_client::draft_photo_url(&api_base(), tenant_id, id),
                 alt: "Photo added by {draft.added_by}",
-                class: "h-[45vh] w-full rounded-card bg-card object-contain shadow-lift lg:h-[70vh]",
                 version,
-            }
-            if !handled {
-                div {
+                controls: (!handled).then(|| rsx! {
                     Button {
-                        variant: ButtonVariant::Outline,
+                        variant: ButtonVariant::Ghost,
+                        size: ButtonSize::Small,
                         loading: busy(),
                         onclick: rotate,
                         "Rotate"
                     }
-                }
+                }),
             }
             if let Some(message) = error() {
                 Alert { title: "Could not rotate the photo", "{message}" }

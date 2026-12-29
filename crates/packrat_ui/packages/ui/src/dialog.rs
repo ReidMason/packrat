@@ -44,7 +44,7 @@ pub fn Dialog(
             class: "dialog fixed inset-x-0 top-auto bottom-0 m-0 max-h-[calc(100dvh-2rem)] w-full max-w-none overflow-y-auto rounded-t-panel bg-popover text-sm text-foreground shadow-overlay sm:inset-0 sm:m-auto sm:h-fit sm:max-w-md sm:rounded-panel",
             oncancel: move |_| on_close.call(()),
             div {
-                class: "grid gap-2 px-6 pt-6 pb-5",
+                class: "grid gap-2 px-6 pt-6 pb-3",
                 h2 {
                     id: "{title_id}",
                     class: "text-base font-semibold tracking-[-0.015em]",
@@ -53,7 +53,7 @@ pub fn Dialog(
                 div { class: "text-muted-foreground", {children} }
             }
             div {
-                class: "flex flex-col-reverse gap-2 px-6 pb-6 sm:flex-row sm:justify-end",
+                class: "sticky bottom-0 flex flex-col-reverse gap-2 bg-popover px-6 pt-2 pb-6 sm:flex-row sm:justify-end",
                 {actions}
             }
         }

@@ -1,16 +1,10 @@
 use dioxus::prelude::*;
-use ui::{Alert, Button, ButtonSize, ButtonVariant, Dialog, Icon, Lightbox, Shape};
+use ui::{Alert, Button, ButtonSize, ButtonVariant, Dialog, Icon, Shape};
 
-use super::photo_image::PhotoImage;
+use super::photo_frame::{PhotoFrame, FRAME, TOOLBAR};
 use super::photo_picker::{PhotoButtons, PickedPhoto};
 use crate::permissions::CanEditAssets;
 use crate::{api_client, photo};
-
-// Its own shape up to a height, then cropped, so a photo always fills its frame.
-const FRAME: &str =
-    "block aspect-[auto_4/3] max-h-[32rem] min-h-48 w-full rounded-panel object-cover";
-const WHOLE: &str = "block max-h-[calc(100dvh-3rem)] max-w-[calc(100vw-2rem)] object-contain";
-const TOOLBAR: &str = "absolute right-3 bottom-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-end gap-1 rounded-card bg-popover p-1 text-sm shadow-overlay";
 
 /// Shows an asset's photo, and lets people who can edit assets add, replace or remove it.
 #[component]
@@ -27,7 +21,6 @@ pub fn AssetPhoto(
     let CanEditAssets(can_edit) = use_context();
 
     let mut picked = use_signal(|| Option::<PickedPhoto>::None);
-    let mut viewing = use_signal(|| false);
     let mut removing = use_signal(|| false);
     let mut version = use_signal(|| 0u32);
     let mut busy = use_signal(|| false);
@@ -111,7 +104,7 @@ pub fn AssetPhoto(
                     if let Some(preview) = preview {
                         img { class: FRAME, src: preview.as_str(), alt: "Chosen photo" }
                     } else {
-                        div { class: "{FRAME} bg-well" }
+                        div { class: FRAME }
                     }
                     div {
                         class: TOOLBAR,
@@ -130,46 +123,20 @@ pub fn AssetPhoto(
                     }
                 }
             } else if has_photo {
-                div {
-                    class: "relative",
-                    button {
-                        r#type: "button",
-                        aria_label: "View the whole photo",
-                        class: "block w-full cursor-zoom-in rounded-panel focus-ring",
-                        onclick: move |_| viewing.set(true),
-                        PhotoImage {
-                            url: api_client::asset_photo_url(&api_base(), tenant_id, asset_id),
-                            alt: "Photo of {name}",
-                            class: FRAME,
-                            version,
+                PhotoFrame {
+                    url: api_client::asset_photo_url(&api_base(), tenant_id, asset_id),
+                    alt: "Photo of {name}",
+                    version,
+                    controls: can_change.then(|| rsx! {
+                        {choose("Replace", true)}
+                        Button {
+                            variant: ButtonVariant::Ghost,
+                            size: ButtonSize::Small,
+                            onclick: move |_| removing.set(true),
+                            "Remove"
+                            span { class: "sr-only", "photo" }
                         }
-                    }
-                    if can_change {
-                        div {
-                            class: TOOLBAR,
-                            {choose("Replace", true)}
-                            Button {
-                                variant: ButtonVariant::Ghost,
-                                size: ButtonSize::Small,
-                                onclick: move |_| removing.set(true),
-                                "Remove"
-                                span { class: "sr-only", "photo" }
-                            }
-                        }
-                    }
-                }
-                Lightbox {
-                    open: viewing,
-                    on_close: move |()| viewing.set(false),
-                    label: "Photo of {name}",
-                    if viewing() {
-                        PhotoImage {
-                            url: api_client::asset_photo_url(&api_base(), tenant_id, asset_id),
-                            alt: "Photo of {name}",
-                            class: WHOLE,
-                            version,
-                        }
-                    }
+                    }),
                 }
             } else {
                 div {

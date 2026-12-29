@@ -16,6 +16,7 @@ mod inbox;
 mod location_picker;
 mod login;
 mod new_asset;
+mod photo_frame;
 mod photo_image;
 mod photo_picker;
 pub mod recent_store;

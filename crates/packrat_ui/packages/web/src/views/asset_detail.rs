@@ -110,7 +110,7 @@ fn AssetPage(asset: AssetDto, inventory: Inventory, on_change: EventHandler<()>)
                 containers: inventory.trail(&asset).into_iter().cloned().collect::<Vec<_>>(),
             }
             div {
-                class: "grid grid-cols-1 gap-6 lg:grid-rows-[auto_auto_1fr] lg:gap-x-8 {columns}",
+                class: "grid grid-cols-1 gap-6 lg:grid-rows-[auto_1fr] lg:gap-x-8 {columns}",
                 if shows_photo {
                     AssetPhoto {
                         tenant_id: asset.tenant_id,
@@ -122,7 +122,7 @@ fn AssetPage(asset: AssetDto, inventory: Inventory, on_change: EventHandler<()>)
                     }
                 }
                 div {
-                    class: if has_main { "grid content-start gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1" } else { "grid gap-6" },
+                    class: if has_main { "grid content-start gap-6 lg:col-start-2 lg:row-span-2 lg:row-start-1" } else { "grid gap-6" },
                     div {
                         class: "grid gap-3",
                         h1 {
@@ -140,7 +140,12 @@ fn AssetPage(asset: AssetDto, inventory: Inventory, on_change: EventHandler<()>)
                                 }
                             }
                         }
-                        Description { asset: asset.clone(), can_change, on_saved: on_change }
+                        Description {
+                            asset: asset.clone(),
+                            can_change,
+                            on_saved: on_change,
+                            ImproveAsset { asset: asset.clone(), on_change }
+                        }
                     }
                     Card {
                         Tags { asset: asset.clone(), can_change, on_saved: on_change }
@@ -175,12 +180,6 @@ fn AssetPage(asset: AssetDto, inventory: Inventory, on_change: EventHandler<()>)
                         } else {
                             AssetList { assets: AssetRow::held(held) }
                         }
-                    }
-                }
-                if can_change {
-                    div {
-                        class: "lg:col-start-1",
-                        ImproveAsset { asset: asset.clone(), on_change }
                     }
                 }
             }
@@ -219,7 +218,12 @@ fn Trail(tenant_id: i64, containers: Vec<AssetDto>) -> Element {
 }
 
 #[component]
-fn Description(asset: AssetDto, can_change: bool, on_saved: EventHandler<()>) -> Element {
+fn Description(
+    asset: AssetDto,
+    can_change: bool,
+    on_saved: EventHandler<()>,
+    children: Element,
+) -> Element {
     let api_base = use_context::<Signal<String>>();
     let auth_token = use_context::<Signal<Option<String>>>();
     let mut draft = use_signal(|| Option::<String>::None);
@@ -292,13 +296,14 @@ fn Description(asset: AssetDto, can_change: bool, on_saved: EventHandler<()>) ->
                 }
                 if can_change {
                     div {
-                        class: "-ml-3",
+                        class: "-ml-3 flex flex-wrap",
                         Button {
                             variant: ButtonVariant::Ghost,
                             size: ButtonSize::Small,
                             onclick: move |_| draft.set(Some(current.clone())),
                             if asset.description.is_some() { "Edit description" } else { "Add a description" }
                         }
+                        {children}
                     }
                 }
             }
@@ -506,7 +511,7 @@ fn DeleteAsset(asset: AssetDto) -> Element {
     rsx! {
         div {
             Button {
-                variant: ButtonVariant::Outline,
+                variant: ButtonVariant::Destructive,
                 onclick: move |_| {
                     error.set(None);
                     asking.set(true);
