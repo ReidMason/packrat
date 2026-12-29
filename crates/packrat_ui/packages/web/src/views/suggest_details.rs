@@ -1,5 +1,6 @@
 use dioxus::core::Task;
 use dioxus::prelude::*;
+use ui::{Button, ButtonVariant};
 
 use crate::api_client::{self, SuggestDetailsRequest, SuggestedDetailsDto};
 use crate::features::use_has_model;
@@ -76,10 +77,10 @@ pub fn SuggestDetails(
     rsx! {
         div {
             class: "flex flex-wrap items-center gap-3 text-sm",
-            button {
-                r#type: "button",
-                class: "rounded-lg border border-ui-bg-dim px-4 py-2 font-medium text-ui-text hover:bg-ui-bg-dim disabled:opacity-50",
-                disabled: disabled || suggesting || typed.is_none(),
+            Button {
+                variant: ButtonVariant::Outline,
+                loading: suggesting,
+                disabled: disabled || typed.is_none(),
                 onclick: {
                     let typed = typed.clone();
                     move |_| {
@@ -88,18 +89,18 @@ pub fn SuggestDetails(
                         }
                     }
                 },
-                if suggesting { "Suggesting…" } else { "Suggest" }
+                "Suggest details"
             }
             div {
-                class: "min-w-0 flex-1 text-xs text-ui-text-muted",
+                class: "min-w-0 flex-1 text-muted-foreground",
                 role: "status",
                 match message().filter(|_| typed.is_some()) {
                     _ if suggesting => rsx! { "This can take a while. You can keep typing, or save without it." },
                     Some(Err(err)) => rsx! {
-                        span { class: "text-ui-error", "{err}" }
+                        span { class: "text-destructive", "{err}" }
                     },
                     Some(Ok(text)) => rsx! { "{text}" },
-                    None => rsx! { "Uses the name and description to fill in the rest." },
+                    None => rsx! { "From the name and description" },
                 }
             }
         }

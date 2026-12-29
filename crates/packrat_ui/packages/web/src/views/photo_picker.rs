@@ -5,7 +5,10 @@ use dioxus::prelude::*;
 
 use crate::photo::{empty_file_input, ObjectUrl};
 
-const BUTTON: &str = "items-center rounded-lg border border-ui-primary px-4 py-2.5 text-sm font-medium text-ui-primary cursor-pointer hover:bg-ui-primary/10 focus-within:ring-2 focus-within:ring-ui-secondary has-disabled:opacity-50 has-disabled:cursor-default";
+const BUTTON: &str = "cursor-pointer items-center rounded-full text-sm font-medium hover:bg-accent active:bg-foreground/15 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-primary has-disabled:cursor-not-allowed has-disabled:opacity-60 motion-safe:transition-[background-color,scale] motion-safe:duration-press motion-safe:ease-flow motion-safe:active:scale-[0.97]";
+
+const OUTLINE: &str = "h-10 border border-input px-4";
+const GHOST: &str = "h-8 px-3";
 
 /// A photo someone has picked but not uploaded yet.
 #[derive(Clone)]
@@ -26,6 +29,9 @@ impl From<FileData> for PickedPhoto {
 pub fn PhotoButtons(
     label: String,
     #[props(default)] multiple: bool,
+    /// Small and without an outline, to sit in a toolbar.
+    #[props(default)]
+    ghost: bool,
     #[props(default)] disabled: bool,
     on_pick: EventHandler<Vec<FileData>>,
 ) -> Element {
@@ -36,11 +42,17 @@ pub fn PhotoButtons(
         }
     };
 
+    let (style, gap) = if ghost {
+        (GHOST, "gap-1")
+    } else {
+        (OUTLINE, "gap-2")
+    };
+
     rsx! {
         div {
-            class: "flex flex-wrap gap-3",
+            class: "flex flex-wrap {gap}",
             label {
-                class: "hidden pointer-coarse:inline-flex {BUTTON}",
+                class: "hidden pointer-coarse:inline-flex {BUTTON} {style}",
                 "Take photo"
                 input {
                     class: "sr-only",
@@ -53,7 +65,7 @@ pub fn PhotoButtons(
                 }
             }
             label {
-                class: "inline-flex {BUTTON}",
+                class: "inline-flex {BUTTON} {style}",
                 "{label}"
                 input {
                     class: "sr-only",
@@ -80,7 +92,7 @@ pub fn PhotoPicker(
     rsx! {
         if let Some(preview) = preview {
             img {
-                class: "h-48 w-full rounded-lg bg-ui-bg-dim object-contain",
+                class: "h-48 w-full rounded-well bg-well object-contain",
                 src: preview.as_str(),
                 alt: "Chosen photo",
             }

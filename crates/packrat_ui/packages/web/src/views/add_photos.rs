@@ -1,6 +1,10 @@
 use dioxus::html::FileData;
 use dioxus::prelude::*;
+use ui::{
+    Alert, Button, ButtonSize, ButtonVariant, Field, Icon, Reveal, Shape, Spinner, Tone, CONTROL,
+};
 
+use super::asset_detail::LINK;
 use super::choice::Choice;
 use super::photo_picker::{PhotoButtons, PickedPhoto};
 use crate::api_client::AssetDto;
@@ -98,47 +102,50 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
 
     rsx! {
         div {
-            class: "space-y-5",
+            class: "grid gap-5",
             if can_split() {
                 fieldset {
-                    class: "space-y-2",
                     disabled: busy,
-                    legend { class: "mb-2 text-sm text-ui-text-muted", "What's in each photo?" }
+                    legend { class: "mb-1.5 font-medium", "What's in each photo?" }
                     div {
                         class: "grid gap-3 sm:grid-cols-2",
                         Choice {
                             group: "things",
                             label: "One thing",
-                            hint: "Each photo becomes one draft.",
+                            hint: "Each photo becomes one draft",
                             checked: !several(),
                             on_pick: move |_| several.set(false),
                         }
                         Choice {
                             group: "things",
                             label: "Several things",
-                            hint: "Each thing gets its own draft.",
+                            hint: "Each thing gets its own draft",
                             checked: several(),
                             on_pick: move |_| several.set(true),
                         }
                     }
-                    p {
+                    div {
                         role: "status",
-                        class: "text-sm text-ui-text-muted",
-                        if several() { "Lay things out the right way up, with a gap between them" }
+                        Reveal {
+                            show: several(),
+                            p { class: "pt-1.5 text-muted-foreground",
+                                "Lay things out the right way up, with a gap between them"
+                            }
+                        }
                     }
                 }
             }
             match containers() {
                 Some(Ok(list)) if !list.is_empty() => rsx! {
-                    label {
-                        class: "flex flex-col gap-2 text-sm text-ui-text-muted",
-                        span { "These are all in… (optional)" }
+                    Field {
+                        label: "Where they are (optional)",
+                        error: None,
                         select {
-                            class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-ui-text focus:outline-none focus:ring-2 focus:ring-ui-secondary disabled:opacity-50",
+                            class: CONTROL,
                             value: "{location_sel}",
                             disabled: busy,
                             onchange: move |e| location_sel.set(e.value()),
-                            option { value: "", "— Not chosen —" }
+                            option { value: "", "Not chosen" }
                             for container in list {
                                 option {
                                     key: "{container.id}",
@@ -150,64 +157,70 @@ pub fn AddPhotos(tenant_id: ReadSignal<i64>) -> Element {
                     }
                 },
                 Some(Err(e)) => rsx! {
-                    p { class: "text-sm text-ui-error", "Could not load containers. {e}" }
+                    Alert { title: "Could not load containers", "{e}" }
                 },
                 _ => rsx! {},
             }
-            PhotoButtons {
-                label: if count == 0 { "Choose photos" } else { "Add more photos" },
-                multiple: true,
-                disabled: busy,
-                on_pick: on_choose,
-            }
-            p {
-                role: "status",
-                class: "text-sm text-ui-text",
-                if count > 0 { "{count_photos(count)} selected" }
-            }
-            if count > 0 {
-                ul {
-                    class: "grid grid-cols-3 gap-3 sm:grid-cols-4",
-                    for Selected { id, photo } in selected() {
-                        li {
-                            key: "{id}",
-                            class: "min-w-0 space-y-1 text-xs",
-                            if let Some(preview) = &photo.preview {
-                                img {
-                                    class: "aspect-square w-full rounded-lg bg-ui-bg-dim object-cover",
-                                    src: preview.as_str(),
-                                    alt: photo.file.name(),
+            div {
+                class: "grid justify-items-center gap-4 rounded-well bg-well p-4",
+                if count == 0 {
+                    p { class: "pt-4 text-center text-muted-foreground", "Drafts wait in the inbox until someone approves them" }
+                } else {
+                    ul {
+                        class: "grid w-full grid-cols-3 gap-3 sm:grid-cols-4",
+                        for Selected { id, photo } in selected() {
+                            li {
+                                key: "{id}",
+                                class: "relative flex aspect-square items-center justify-center overflow-hidden rounded-control bg-tint text-tint-foreground",
+                                if let Some(preview) = &photo.preview {
+                                    img {
+                                        class: "size-full object-cover",
+                                        src: preview.as_str(),
+                                        alt: photo.file.name(),
+                                    }
+                                } else {
+                                    Icon { shape: Shape::Box }
                                 }
-                            }
-                            button {
-                                r#type: "button",
-                                class: "w-full rounded-lg py-1.5 font-medium text-ui-text-muted hover:text-ui-error",
-                                aria_label: "Remove {photo.file.name()}",
-                                onclick: move |_| selected.write().retain(|other| other.id != id),
-                                "Remove"
+                                button {
+                                    r#type: "button",
+                                    class: "absolute top-1 right-1 flex size-8 items-center justify-center rounded-full bg-popover text-foreground shadow-lift focus-ring hover:bg-well motion-safe:transition-colors motion-safe:duration-press motion-safe:ease-flow",
+                                    aria_label: "Remove {photo.file.name()}",
+                                    onclick: move |_| selected.write().retain(|other| other.id != id),
+                                    Icon { shape: Shape::Close, class: "size-4" }
+                                }
                             }
                         }
                     }
                 }
-                button {
-                    r#type: "button",
-                    class: "rounded-lg bg-ui-primary text-ui-bg px-4 py-2.5 text-sm font-medium hover:opacity-90 disabled:opacity-50",
-                    disabled: busy,
-                    onclick: upload,
-                    "Upload {count_photos(count)}"
+                div {
+                    class: if count == 0 { "pb-4" },
+                    PhotoButtons {
+                        label: if count == 0 { "Choose photos" } else { "Add more photos" },
+                        multiple: true,
+                        disabled: busy,
+                        on_pick: on_choose,
+                    }
+                }
+            }
+            p {
+                role: "status",
+                class: "sr-only",
+                if count > 0 { "{count_photos(count)} selected" }
+            }
+            if count > 0 {
+                div {
+                    Button { disabled: busy, onclick: upload, "Upload {count_photos(count)}" }
                 }
             }
             UploadStatus { tenant_id }
             div {
                 role: "status",
+                class: "empty:hidden",
                 if !busy && count == 0 && added > 0 {
-                    p { class: "text-sm text-ui-text-muted",
-                        "{count_photos(added)} added to the inbox. "
-                        Link {
-                            class: "font-medium text-ui-primary hover:underline",
-                            to: Route::Inbox { tenant_id: tenant_id() },
-                            "Go to inbox"
-                        }
+                    Alert {
+                        tone: Tone::Success,
+                        title: "{count_photos(added)} added to the inbox",
+                        Link { class: "{LINK} justify-self-start", to: Route::Inbox { tenant_id: tenant_id() }, "Go to inbox" }
                     }
                 }
             }
@@ -245,52 +258,56 @@ pub fn UploadStatus(tenant_id: ReadSignal<i64>) -> Element {
 
     rsx! {
         div {
-            class: "space-y-4",
+            class: "grid gap-4 text-sm",
             if let Some(progress) = progress {
                 label {
-                    class: "flex flex-col gap-2 text-sm text-ui-text-muted",
+                    class: "grid gap-2 rounded-well bg-well p-4 font-medium",
                     if progress.total == 1 {
-                        span { "Uploading photo…" }
+                        span {
+                            class: "flex items-center gap-3",
+                            Spinner {}
+                            "Uploading photo"
+                        }
                     } else {
-                        span { "Uploaded {progress.done} of {progress.total} photos. Keep this tab open until they finish." }
+                        span { "Uploaded {progress.done} of {progress.total} photos" }
                         progress {
-                            class: "h-2 w-full appearance-none overflow-hidden rounded-full bg-ui-bg-dim [&::-webkit-progress-bar]:bg-ui-bg-dim [&::-webkit-progress-value]:bg-ui-primary [&::-moz-progress-bar]:bg-ui-primary",
+                            class: "h-2 w-full appearance-none overflow-hidden rounded-full bg-input/40 [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-primary [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-primary",
                             max: "{progress.total}",
                             value: "{progress.done}",
                         }
+                        span { class: "font-normal text-muted-foreground", "Keep this tab open until they finish" }
                     }
                 }
             }
             if !failed.is_empty() {
-                div {
-                    role: "alert",
-                    class: "space-y-2 text-sm",
-                    p { class: "text-ui-error",
-                        if failed.len() == 1 { "1 photo was not uploaded." } else { "{failed.len()} photos were not uploaded." }
-                    }
+                Alert {
+                    title: if failed.len() == 1 { "1 photo was not uploaded".to_string() } else { format!("{} photos were not uploaded", failed.len()) },
                     ul {
-                        class: "space-y-1 text-ui-text-muted",
+                        class: "grid gap-1",
                         for (index, failed) in failed.iter().enumerate() {
                             li { key: "{index}", class: "break-words", "{failed.photo.file.name()}: {failed.message}" }
                         }
                     }
                     if failed.iter().any(|failed| failed.photo.tenant_id == tenant_id()) {
-                        label {
-                            class: "flex flex-col gap-2 text-ui-text-muted",
-                            span { "Location when trying again" }
-                            select {
-                                class: "bg-ui-bg-dim border border-ui-bg-dim rounded-lg px-3 py-2.5 text-ui-text focus:outline-none focus:ring-2 focus:ring-ui-secondary disabled:opacity-50",
-                                disabled: busy,
-                                onchange: move |e| retry_sel.set(e.value()),
-                                option { value: "", selected: retry_sel().is_empty(), "As chosen before" }
-                                option { value: NO_LOCATION, selected: retry_sel() == NO_LOCATION, "No location" }
-                                if let Some(Ok(list)) = &*containers.read() {
-                                    for container in list {
-                                        option {
-                                            key: "{container.id}",
-                                            value: "{container.id}",
-                                            selected: retry_sel() == container.id.to_string(),
-                                            "{container.name}"
+                        div {
+                            class: "pt-2",
+                            Field {
+                                label: "Location when trying again",
+                                error: None,
+                                select {
+                                    class: CONTROL,
+                                    disabled: busy,
+                                    onchange: move |e| retry_sel.set(e.value()),
+                                    option { value: "", selected: retry_sel().is_empty(), "As chosen before" }
+                                    option { value: NO_LOCATION, selected: retry_sel() == NO_LOCATION, "No location" }
+                                    if let Some(Ok(list)) = &*containers.read() {
+                                        for container in list {
+                                            option {
+                                                key: "{container.id}",
+                                                value: "{container.id}",
+                                                selected: retry_sel() == container.id.to_string(),
+                                                "{container.name}"
+                                            }
                                         }
                                     }
                                 }
@@ -298,17 +315,17 @@ pub fn UploadStatus(tenant_id: ReadSignal<i64>) -> Element {
                         }
                     }
                     div {
-                        class: "flex gap-4",
-                        button {
-                            r#type: "button",
-                            class: "font-medium text-ui-primary hover:underline disabled:opacity-50",
+                        class: "flex flex-wrap gap-2 pt-2",
+                        Button {
+                            variant: ButtonVariant::Outline,
+                            size: ButtonSize::Small,
                             disabled: busy,
                             onclick: retry,
                             "Try again"
                         }
-                        button {
-                            r#type: "button",
-                            class: "font-medium text-ui-text-muted hover:underline disabled:opacity-50",
+                        Button {
+                            variant: ButtonVariant::Ghost,
+                            size: ButtonSize::Small,
                             disabled: busy,
                             onclick: move |_| uploads.failed.set(vec![]),
                             "Dismiss"

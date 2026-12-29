@@ -1,33 +1,347 @@
 @import "tailwindcss";
 
-@theme {
-  --color-ui-bg: #1e1e2e; /* Main page background */
-  --color-ui-bg-dim: #181825; /* Sidebars, footers (Mantle) */
-  --color-ui-bg-accent: #313244; /* Cards, hovered items (Surface0) */
-
-  /* Text colors */
-  --color-ui-text: #cdd6f4; /* Primary text */
-  --color-ui-text-muted: #a6adc8; /* Secondary/Subtext */
-  --color-ui-text-dim: #6c7086; /* Disabled/Placeholder (Overlay0) */
-
-  /* Brand / Action colors */
-  --color-ui-primary: #cba6f7; /* Primary buttons, links (Mauve) */
-  --color-ui-secondary: #b4befe; /* Selection, focus (Lavender) */
-
-  /* Functional colors */
-  --color-ui-error: #f38ba8;
-  --color-ui-success: #a6e3a1;
-  --color-ui-warning: #f9e2af; /* Added Catppuccin Yellow */
-  --color-ui-info: #89b4fa;
-}
-
-@layer base {
-  html {
-    background-color: var(--color-ui-bg);
-  }
-}
-
 @source "./src/**/*.{rs,html,css}";
 @source "../desktop/src/**/*.rs";
 @source "../mobile/src/**/*.rs";
 @source "../web/src/**/*.rs";
+
+:root {
+  color-scheme: light dark;
+}
+
+/* Shared by every palette. Set on each [data-palette] too, so a preview can wear a palette the page doesn't. */
+:root,
+[data-palette] {
+  --foreground: light-dark(oklch(0.2 calc(var(--theme-chroma) * 0.24) var(--theme-hue)), oklch(0.95 calc(var(--theme-chroma) * 0.08) var(--theme-hue)));
+  --muted-foreground: light-dark(oklch(0.47 calc(var(--theme-chroma) * 0.28) var(--theme-hue)), oklch(0.73 calc(var(--theme-chroma) * 0.24) var(--theme-hue)));
+  --primary-foreground: light-dark(oklch(0.985 0 0), oklch(0.16 calc(var(--theme-chroma) * 0.3) var(--theme-hue)));
+  --tint-foreground: oklch(0.2 0.02 var(--theme-hue));
+  --border: light-dark(oklch(0.9 calc(var(--theme-chroma) * 0.14) var(--theme-hue)), oklch(1 0 0 / 9%));
+  --input: light-dark(oklch(0.6 calc(var(--theme-chroma) * 0.24) var(--theme-hue)), oklch(1 0 0 / 35%));
+
+  --destructive: light-dark(oklch(0.48 0.185 27), oklch(0.7 0.18 25));
+  --destructive-foreground: light-dark(oklch(0.985 0 0), oklch(0 0 0));
+  --success: light-dark(oklch(0.52 0.119 150), oklch(0.7 0.136 150));
+  --warning: light-dark(oklch(0.8 0.141 80), oklch(0.82 0.132 80));
+  --info: light-dark(oklch(0.5 0.111 230), oklch(0.72 0.102 230));
+
+  --lift: 0 1px 1px light-dark(oklch(0.2 0.02 var(--theme-hue) / 5%), transparent), 0 10px 24px -18px light-dark(oklch(0.2 0.02 var(--theme-hue) / 22%), transparent);
+}
+
+:root,
+[data-palette="crate"] {
+  --theme-hue: 262;
+  --theme-chroma: 0.19;
+  --background: light-dark(oklch(0.955 0.008 262), oklch(0.16 0.014 262));
+  --card: light-dark(oklch(1 0 0), oklch(0.212 0.018 262));
+  --popover: light-dark(oklch(1 0 0), oklch(0.285 0.022 262));
+  --well: light-dark(oklch(0.93 0.012 262), oklch(0.262 0.022 262));
+  --field: light-dark(oklch(1 0 0), oklch(0.16 0.014 262));
+  --primary: light-dark(oklch(0.46 0.19 262), oklch(0.78 0.11 262));
+  --accent: light-dark(oklch(0.925 0.02 262), oklch(0.33 0.035 262));
+  --tint: light-dark(oklch(0.89 0.13 95), oklch(0.85 0.13 95));
+}
+
+[data-palette="pine"] {
+  --theme-hue: 160;
+  --theme-chroma: 0.08;
+  --background: light-dark(oklch(0.96 0.01 150), oklch(0.165 0.012 165));
+  --card: light-dark(oklch(1 0 0), oklch(0.215 0.016 165));
+  --popover: light-dark(oklch(1 0 0), oklch(0.285 0.02 165));
+  --well: light-dark(oklch(0.935 0.014 150), oklch(0.262 0.02 165));
+  --field: light-dark(oklch(1 0 0), oklch(0.165 0.012 165));
+  --primary: light-dark(oklch(0.4 0.085 160), oklch(0.82 0.11 158));
+  --accent: light-dark(oklch(0.925 0.022 155), oklch(0.33 0.03 165));
+  --tint: light-dark(oklch(0.87 0.085 65), oklch(0.82 0.085 65));
+}
+
+[data-palette="label"] {
+  --theme-hue: 285;
+  --theme-chroma: 0.02;
+  --background: light-dark(oklch(0.955 0.002 285), oklch(0.155 0.003 285));
+  --card: light-dark(oklch(1 0 0), oklch(0.208 0.004 285));
+  --popover: light-dark(oklch(1 0 0), oklch(0.285 0.005 285));
+  --well: light-dark(oklch(0.928 0.003 285), oklch(0.258 0.005 285));
+  --field: light-dark(oklch(1 0 0), oklch(0.155 0.003 285));
+  --primary: light-dark(oklch(0.24 0.012 285), oklch(0.83 0.15 78));
+  --accent: light-dark(oklch(0.918 0.004 285), oklch(0.325 0.006 285));
+  --tint: light-dark(oklch(0.83 0.15 78), oklch(0.83 0.15 78));
+}
+
+[data-palette="blanket"] {
+  --theme-hue: 215;
+  --theme-chroma: 0.08;
+  --background: light-dark(oklch(0.905 0.035 215), oklch(0.215 0.035 225));
+  --card: light-dark(oklch(0.995 0.003 215), oklch(0.275 0.04 225));
+  --popover: light-dark(oklch(0.995 0.003 215), oklch(0.34 0.045 225));
+  --well: light-dark(oklch(0.94 0.02 215), oklch(0.325 0.043 225));
+  --field: light-dark(oklch(1 0 0), oklch(0.215 0.035 225));
+  --primary: light-dark(oklch(0.37 0.075 225), oklch(0.85 0.085 25));
+  --accent: light-dark(oklch(0.925 0.03 215), oklch(0.38 0.047 225));
+  --tint: light-dark(oklch(0.85 0.085 25), oklch(0.85 0.085 25));
+  --primary-foreground: light-dark(oklch(0.985 0 0), oklch(0.22 0.04 25));
+  --muted-foreground: light-dark(oklch(0.44 0.035 220), oklch(0.78 0.03 215));
+  --input: light-dark(oklch(0.56 0.035 220), oklch(1 0 0 / 38%));
+}
+
+[data-palette="cardboard"] {
+  --theme-hue: 65;
+  --theme-chroma: 0.08;
+  --background: light-dark(oklch(0.955 0.01 65), oklch(0.155 0.008 65));
+  --card: light-dark(oklch(1 0 0), oklch(0.205 0.011 65));
+  --popover: light-dark(oklch(1 0 0), oklch(0.28 0.014 65));
+  --well: light-dark(oklch(0.93 0.013 65), oklch(0.255 0.014 65));
+  --field: light-dark(oklch(1 0 0), oklch(0.155 0.008 65));
+  --primary: light-dark(oklch(0.38 0.08 65), oklch(0.82 0.076 65));
+  --accent: light-dark(oklch(0.92 0.019 65), oklch(0.325 0.022 65));
+  --tint: light-dark(oklch(0.86 0.056 65), oklch(0.82 0.06 65));
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+/* Always dark. After the light and dark rules so that these win. */
+:root[data-palette="catppuccin-mocha"],
+[data-palette="catppuccin-mocha"] {
+  color-scheme: dark;
+  --theme-hue: 284;
+  --background: #11111b;
+  --foreground: #cdd6f4;
+  --card: #1e1e2e;
+  --popover: #313244;
+  --well: #292a3c;
+  --field: #11111b;
+  --muted-foreground: #a6adc8;
+  --primary: #cba6f7;
+  --primary-foreground: #11111b;
+  --accent: #45475a;
+  --tint: #fab387;
+  --tint-foreground: #11111b;
+  --input: #7f849c;
+  --destructive: #f38ba8;
+  --destructive-foreground: #11111b;
+  --success: #a6e3a1;
+  --warning: #f9e2af;
+  --info: #74c7ec;
+}
+
+:root[data-palette="dracula"],
+[data-palette="dracula"] {
+  color-scheme: dark;
+  --theme-hue: 277;
+  --background: #191a21;
+  --foreground: #f8f8f2;
+  --card: #282a36;
+  --popover: #424450;
+  --well: #343746;
+  --field: #191a21;
+  --muted-foreground: #b6bbd6;
+  --primary: #ff79c6;
+  --primary-foreground: #191a21;
+  --accent: #4d5066;
+  --tint: #bd93f9;
+  --tint-foreground: #191a21;
+  --input: #8b93b8;
+  --destructive: #ff5555;
+  --destructive-foreground: #191a21;
+  --success: #50fa7b;
+  --warning: #f1fa8c;
+  --info: #8be9fd;
+}
+
+@theme {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+
+  --radius-control: 0.875rem;
+  --radius-well: 1.25rem;
+  --radius-card: 1.5rem;
+  --radius-panel: 1.75rem;
+}
+
+@theme static {
+  --ease-flow: cubic-bezier(0.3, 0.85, 0.25, 1);
+  --transition-duration-press: 150ms;
+  --transition-duration-stretch-lead: 200ms;
+  --transition-duration-stretch-trail: 380ms;
+  --transition-duration-overlay-in: 240ms;
+  --transition-duration-overlay-out: 150ms;
+  --transition-duration-reveal: 300ms;
+  --transition-duration-theme-change: 620ms;
+  --transition-duration-shuffle: 1.8s;
+  --transition-duration-shimmer: 1.6s;
+}
+
+@theme inline {
+  --shadow-lift: var(--lift);
+  --shadow-overlay: 0 10px 30px -8px color-mix(in oklab, black 35%, transparent);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-popover: var(--popover);
+  --color-well: var(--well);
+  --color-field: var(--field);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-tint: var(--tint);
+  --color-tint-foreground: var(--tint-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
+}
+
+@layer base {
+  html {
+    background-color: var(--background);
+    color: var(--foreground);
+  }
+
+  button:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+}
+
+@utility focus-ring {
+  outline: none;
+
+  &:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  /* Two overlapping blocks, each with one quick edge, so the pair stretches whichever way it moves. */
+  .slider > span {
+    position: absolute;
+    border-radius: inherit;
+    background-color: var(--primary);
+    inset: 0 calc((var(--count) - 1 - var(--index)) * 100% / var(--count)) 0 calc(var(--index) * 100% / var(--count));
+  }
+
+  .slider {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: 9999px;
+  }
+
+  .slider[data-empty="true"] {
+    opacity: 0;
+  }
+
+  @media (min-width: 48rem) {
+    .slider-nav > span {
+      inset: calc(var(--index) * 2.75rem) 0 calc(100% - var(--index) * 2.75rem - 2.5rem);
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .slider {
+      transition: opacity var(--transition-duration-reveal) var(--ease-flow);
+    }
+
+    .slider > span {
+      transition-property: top, left, bottom, right;
+      transition-timing-function: var(--ease-flow);
+    }
+
+    .slider > :first-child {
+      transition-duration: var(--transition-duration-stretch-lead), var(--transition-duration-stretch-lead), var(--transition-duration-stretch-trail), var(--transition-duration-stretch-trail);
+    }
+
+    .slider > :last-child {
+      transition-duration: var(--transition-duration-stretch-trail), var(--transition-duration-stretch-trail), var(--transition-duration-stretch-lead), var(--transition-duration-stretch-lead);
+    }
+  }
+
+  .dialog::backdrop {
+    background-color: color-mix(in oklab, black 55%, transparent);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .dialog,
+    .dialog::backdrop {
+      opacity: 0;
+      transition-property: opacity, scale, translate, display, overlay;
+      transition-behavior: allow-discrete;
+      transition-duration: var(--transition-duration-overlay-out);
+      transition-timing-function: ease-in;
+    }
+
+    .dialog {
+      scale: 0.97;
+      translate: 0 6px;
+    }
+
+    .dialog[open],
+    .dialog[open]::backdrop {
+      opacity: 1;
+      scale: 1;
+      translate: 0 0;
+      transition-duration: var(--transition-duration-overlay-in);
+      transition-timing-function: var(--ease-flow);
+    }
+
+    @starting-style {
+      .dialog[open],
+      .dialog[open]::backdrop {
+        opacity: 0;
+      }
+
+      .dialog[open] {
+        scale: 0.97;
+        translate: 0 6px;
+      }
+    }
+  }
+}
+
+[data-theme-change]::view-transition {
+  pointer-events: none;
+}
+
+[data-theme-change]::view-transition-old(root) {
+  animation: none;
+}
+
+[data-theme-change]::view-transition-new(root) {
+  animation: theme-change var(--transition-duration-theme-change) cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+@keyframes theme-change {
+  from { clip-path: circle(0 at var(--theme-change-x) var(--theme-change-y)); }
+  to { clip-path: circle(150vmax at var(--theme-change-x) var(--theme-change-y)); }
+}
+
+@keyframes arrive {
+  from { opacity: 0; translate: 0 6px; }
+}
+
+@keyframes shimmer {
+  from { translate: -100% 0; }
+  to { translate: 100% 0; }
+}
+
+@keyframes shuffle {
+  0%, 15% { translate: 0 0; }
+  25%, 40% { translate: 125% 0; }
+  50%, 65% { translate: 125% 125%; }
+  75%, 90% { translate: 0 125%; }
+  100% { translate: 0 0; }
+}
+
+@keyframes breathe {
+  to { opacity: 0.4; }
+}
