@@ -4,9 +4,11 @@ use ui::{
     PageHeader, Shape, Skeleton, Switch, Tone, CONTROL,
 };
 
+use super::asset_name::AssetName;
 use super::asset_photo::AssetPhoto;
 use super::asset_tree::AssetTree;
 use super::improve_asset::ImproveAsset;
+use super::move_asset::MoveAsset;
 use super::recent_store::{self, RecentBrief};
 use super::tag_picker::{find, TagPicker};
 use crate::api_client::{self, AssetDto, TagDto, UpdateAssetRequest};
@@ -126,10 +128,7 @@ fn AssetPage(asset: AssetDto, inventory: Inventory, on_change: EventHandler<()>)
                     class: if has_main { "grid content-start gap-6 lg:col-start-2 lg:row-span-2 lg:row-start-1" } else { "grid gap-6" },
                     div {
                         class: "grid gap-3",
-                        h1 {
-                            class: "text-[1.75rem] leading-9 font-semibold tracking-[-0.035em] text-balance break-words",
-                            "{asset.name}"
-                        }
+                        AssetName { asset: asset.clone(), can_change, on_saved: on_change }
                         if deleted || (asset.is_container && !can_change) {
                             div {
                                 class: "flex flex-wrap gap-2",
@@ -153,6 +152,8 @@ fn AssetPage(asset: AssetDto, inventory: Inventory, on_change: EventHandler<()>)
                         Facts {
                             asset: asset.clone(),
                             location: inventory.location(&asset).cloned(),
+                            can_change,
+                            on_change,
                         }
                         if can_change {
                             ContainerSwitch {
@@ -407,21 +408,32 @@ fn Tags(asset: AssetDto, can_change: bool, on_saved: EventHandler<()>) -> Elemen
 }
 
 #[component]
-fn Facts(asset: AssetDto, location: Option<AssetDto>) -> Element {
+fn Facts(
+    asset: AssetDto,
+    location: Option<AssetDto>,
+    can_change: bool,
+    on_change: EventHandler<()>,
+) -> Element {
     rsx! {
         dl {
-            class: "grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 border-t border-border pt-4",
+            class: "grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-6 gap-y-2 border-t border-border pt-4",
             dt { class: "text-muted-foreground", "Location" }
             dd {
-                class: "truncate text-right",
+                class: "flex min-w-0 items-center justify-end gap-1",
                 if let Some(location) = location {
                     Link {
-                        class: LINK,
+                        class: "{LINK} truncate",
                         to: Route::AssetDetail { tenant_id: location.tenant_id, id: location.id },
                         "{location.name}"
                     }
                 } else {
                     "None"
+                }
+                if can_change {
+                    div {
+                        class: "-mr-3",
+                        MoveAsset { asset: asset.clone(), on_change }
+                    }
                 }
             }
             dt { class: "text-muted-foreground", "Added" }

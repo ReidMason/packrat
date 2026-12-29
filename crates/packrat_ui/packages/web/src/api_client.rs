@@ -245,6 +245,8 @@ pub struct AssetImprovementsDto {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct UpdateAssetRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<Option<i64>>,

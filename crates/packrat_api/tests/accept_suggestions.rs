@@ -105,7 +105,7 @@ async fn nothing_is_saved_when_one_suggestion_cannot_be() {
             tray,
             "New",
             StatusCode::CONFLICT,
-            "an asset can't be moved under itself or its descendants",
+            "an asset can't go inside itself or anything it holds",
         ),
         (
             999,

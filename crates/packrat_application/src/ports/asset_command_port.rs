@@ -28,7 +28,7 @@ impl std::fmt::Display for AssetCommandError {
             Self::ParentNotFound => write!(f, "parent asset not found"),
             Self::ParentInAnotherTenant => write!(f, "parent asset belongs to another tenant"),
             Self::ParentInsideAsset => {
-                write!(f, "an asset can't be moved under itself or its descendants")
+                write!(f, "an asset can't go inside itself or anything it holds")
             }
             Self::ParentNotAContainer => write!(f, "only a container can hold other assets"),
             Self::ContainerNotEmpty => {
