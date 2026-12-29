@@ -5,13 +5,13 @@ use ui::{
 };
 
 use super::asset_photo::AssetPhoto;
-use super::asset_row::{AssetList, AssetRow};
+use super::asset_tree::AssetTree;
 use super::improve_asset::ImproveAsset;
 use super::recent_store::{self, RecentBrief};
 use super::tag_picker::{find, TagPicker};
 use crate::api_client::{self, AssetDto, TagDto, UpdateAssetRequest};
 use crate::dates::local_date;
-use crate::inventory::Inventory;
+use crate::inventory::{Branch, Inventory};
 use crate::permissions::{CanDeleteAssets, CanEditAssets};
 use crate::Route;
 
@@ -93,7 +93,7 @@ fn AssetPage(asset: AssetDto, inventory: Inventory, on_change: EventHandler<()>)
     let CanDeleteAssets(can_delete) = use_context();
     let deleted = asset.deleted.is_some();
     let can_change = can_edit() && !deleted;
-    let held = inventory.held_by(asset.id);
+    let held = inventory.tree(asset.id);
     let shows_held = asset.is_container || !held.is_empty();
     let shows_photo = asset.has_photo || can_change;
     let has_main = shows_photo || shows_held;
@@ -108,6 +108,7 @@ fn AssetPage(asset: AssetDto, inventory: Inventory, on_change: EventHandler<()>)
             Trail {
                 tenant_id: asset.tenant_id,
                 containers: inventory.trail(&asset).into_iter().cloned().collect::<Vec<_>>(),
+                name: asset.name.clone(),
             }
             div {
                 class: "grid grid-cols-1 gap-6 lg:grid-rows-[auto_1fr] lg:gap-x-8 {columns}",
@@ -169,7 +170,7 @@ fn AssetPage(asset: AssetDto, inventory: Inventory, on_change: EventHandler<()>)
                             class: "text-base font-semibold tracking-[-0.015em]",
                             "Inside"
                             if !held.is_empty() {
-                                span { class: "ml-2 font-normal text-muted-foreground", "{held.len()}" }
+                                span { class: "ml-2 font-normal text-muted-foreground", {Branch::count(&held).to_string()} }
                             }
                         }
                         if held.is_empty() {
@@ -178,7 +179,7 @@ fn AssetPage(asset: AssetDto, inventory: Inventory, on_change: EventHandler<()>)
                                 "Nothing in here yet"
                             }
                         } else {
-                            AssetList { assets: AssetRow::held(held) }
+                            AssetTree { branches: held }
                         }
                     }
                 }
@@ -191,7 +192,7 @@ fn AssetPage(asset: AssetDto, inventory: Inventory, on_change: EventHandler<()>)
 }
 
 #[component]
-fn Trail(tenant_id: i64, containers: Vec<AssetDto>) -> Element {
+fn Trail(tenant_id: i64, containers: Vec<AssetDto>, name: String) -> Element {
     rsx! {
         nav {
             aria_label: "Location",
@@ -211,6 +212,11 @@ fn Trail(tenant_id: i64, containers: Vec<AssetDto>) -> Element {
                             "{container.name}"
                         }
                     }
+                }
+                li {
+                    class: "flex min-w-0 items-center gap-1.5",
+                    Icon { shape: Shape::ChevronRight, class: "size-3.5" }
+                    span { class: "truncate text-foreground", aria_current: "page", "{name}" }
                 }
             }
         }
