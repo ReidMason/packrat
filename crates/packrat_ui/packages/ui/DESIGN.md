@@ -59,6 +59,8 @@ Motion shows where something went or came from. Everything settles on `ease-flow
 - From 768px, navigation is a floating sidebar. Below that, it floats along the bottom, within reach of a thumb.
 - Controls are 40px high: 32px when small, 48px when large.
 - An asset in a list is an `AssetList` row: its photo or a box, its name, then where it is.
+- Drafts in the inbox are cards led by their photo, because the photo is what's being reviewed. Their actions line up along the bottom.
+- Actions on a selection float above the page only while something is selected.
 - Lists filter as the person types. Settings that save by themselves are a `Switch`. In a form with its own save button, they are a checkbox.
 - Deleting anything asks first, in a `Dialog` that says what is lost.
 

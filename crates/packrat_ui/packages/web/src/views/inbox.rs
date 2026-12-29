@@ -2,15 +2,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use dioxus::prelude::*;
 use ui::{
-    button_class, Alert, Badge, Button, ButtonSize, ButtonVariant, EmptyState, Icon, List,
-    ListItem, Page, PageHeader, Shape, Skeleton, Tone,
+    button_class, Alert, Badge, Button, ButtonSize, ButtonVariant, EmptyState, Icon, Page,
+    PageHeader, Shape, Skeleton, Tone,
 };
 
 use super::add_photos::UploadStatus;
 use super::discard_dialog::DiscardDialog;
 use super::photo_image::PhotoImage;
 use super::recent_store::{remember_recent, RecentBrief};
-use super::tag_picker::{find, NewBadge};
+use super::tag_picker::find;
 use crate::api_client::{
     self, DraftApproval, DraftDto, DraftError, DraftLocationDto, DraftState, GroupPhotoDto,
     LocatedDraftDto, ModelProblem, SearchTagsRequest, TagDto,
@@ -152,6 +152,13 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                         })
                         .collect();
                     let InboxContents { rows, group_photos } = inbox;
+                    let show_who = rows
+                        .iter()
+                        .map(|row| &row.draft.added_by)
+                        .chain(group_photos.iter().map(|photo| &photo.added_by))
+                        .collect::<BTreeSet<_>>()
+                        .len()
+                        > 1;
                     rsx! {
                         // Not a grid, where the bulk actions could not stay in view.
                         section {
@@ -207,10 +214,12 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                                     on_refused: move |_| polled.restart(),
                                 }
                             }
-                            List {
+                            ul {
+                                class: CARDS,
                                 for InboxRow { draft , handled } in rows {
-                                    ListItem { key: "draft-{draft.id}",
-                                        DraftRow {
+                                    li { key: "draft-{draft.id}",
+                                        DraftCard {
+                                            show_who,
                                             location: location_of(draft.id),
                                             known_tags,
                                             done: done.read().get(&draft.id).copied(),
@@ -234,8 +243,9 @@ pub fn Inbox(tenant_id: ReadSignal<i64>) -> Element {
                                 }
                                 // Last, where its drafts will appear, so no draft moves when it goes.
                                 for photo in group_photos {
-                                    ListItem { key: "group-photo-{photo.id}",
-                                        GroupPhotoRow {
+                                    li { key: "group-photo-{photo.id}",
+                                        GroupPhotoCard {
+                                            show_who,
                                             on_discarded: move |_| {
                                                 discarded_group_photos.write().insert(photo.id);
                                                 polled.restart();
@@ -269,17 +279,19 @@ fn AddPhotosLink(tenant_id: i64, variant: ButtonVariant) -> Element {
 #[component]
 fn InboxSkeleton() -> Element {
     rsx! {
-        List {
+        ul {
+            class: CARDS,
             for width in ["w-2/5", "w-3/5", "w-1/3"] {
-                ListItem {
+                li {
                     key: "{width}",
+                    class: CARD,
                     div {
-                        class: "flex items-center gap-4 p-4",
-                        Skeleton { class: "size-20 shrink-0" }
+                        class: CARD_MAIN,
+                        div { class: "{PHOTO} overflow-hidden", Skeleton { class: "size-full" } }
                         div {
-                            class: "grid flex-1 gap-2",
+                            class: "grid flex-1 content-start gap-2 sm:px-4 sm:pb-4",
                             Skeleton { class: "h-4 {width}" }
-                            Skeleton { class: "h-3 w-1/4" }
+                            Skeleton { class: "h-3 w-4/5" }
                         }
                     }
                 }
@@ -375,6 +387,15 @@ struct BulkDraft {
 }
 
 const CHECKBOX: &str = "size-5 rounded-sm accent-primary focus-ring";
+const CARDS: &str = "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 sm:gap-4";
+const CARD: &str =
+    "relative flex h-full flex-col overflow-hidden rounded-card bg-card text-sm shadow-lift";
+const CARD_MAIN: &str = "flex min-w-0 flex-1 gap-4 p-3 sm:flex-col sm:gap-3 sm:p-0";
+const CARD_TEXT: &str = "grid min-w-0 flex-1 grid-cols-1 content-start gap-1 sm:px-4";
+const CARD_FOOTER: &str =
+    "flex min-h-14 items-center justify-between gap-2 px-4 pb-3 sm:min-h-16 sm:pt-3";
+const PHOTO: &str =
+    "size-24 shrink-0 rounded-control object-cover sm:aspect-4/3 sm:h-auto sm:w-full sm:rounded-none";
 
 fn count_drafts(count: usize) -> String {
     match count {
@@ -465,13 +486,18 @@ fn BulkActions(
         });
     };
 
+    let surface = if chosen.is_empty() {
+        ""
+    } else {
+        "bg-popover shadow-overlay"
+    };
     rsx! {
         div {
-            class: "sticky top-3 z-10 grid gap-2 rounded-card bg-popover p-3 text-sm shadow-overlay",
+            class: "sticky top-3 z-10 -mx-3 grid gap-2 rounded-card p-3 text-sm motion-safe:transition-[background-color,box-shadow] motion-safe:duration-press motion-safe:ease-flow {surface}",
             div {
                 class: "flex min-h-10 flex-wrap items-center gap-2",
                 label {
-                    class: "mr-auto flex min-h-10 cursor-pointer items-center gap-3 pr-2 pl-1 font-medium",
+                    class: "mr-auto flex min-h-10 cursor-pointer items-center gap-3 pr-2 font-medium",
                     input {
                         r#type: "checkbox",
                         class: CHECKBOX,
@@ -500,7 +526,7 @@ fn BulkActions(
                 }
             }
             if not_ready > 0 && !busy() {
-                p { class: "px-1 pb-1 text-muted-foreground",
+                p { class: "pb-1 text-muted-foreground",
                     "{count_drafts(not_ready)} can't be approved yet. Approving needs suggested details, a name and a usable location."
                 }
             }
@@ -520,7 +546,8 @@ fn BulkActions(
 /// the next draft does not move under a second tap. A draft that becomes ready keeps its height for
 /// the same reason.
 #[component]
-fn DraftRow(
+fn DraftCard(
+    show_who: bool,
     draft: DraftDto,
     handled: bool,
     done: Option<Done>,
@@ -594,35 +621,29 @@ fn DraftRow(
         _ => Route::DraftDetail { tenant_id, id },
     };
 
+    let over = done.is_some() || handled;
+    let photo_class = if over && !approving {
+        format!("{PHOTO} opacity-60")
+    } else {
+        PHOTO.to_string()
+    };
+
     rsx! {
         div {
-            class: "relative flex flex-col gap-3 p-4 pl-14 has-[input:checked]:bg-accent/60 sm:flex-row sm:items-center motion-safe:transition-colors motion-safe:duration-press motion-safe:ease-flow",
-            if done.is_none() && !handled {
-                label {
-                    class: "absolute inset-y-0 left-0 flex w-14 cursor-pointer items-center justify-center",
-                    input {
-                        r#type: "checkbox",
-                        class: CHECKBOX,
-                        aria_label: format!("Select {}", draft.name.as_deref().unwrap_or("draft without a name")),
-                        checked: ticked,
-                        disabled: bulk_busy || approving,
-                        onchange: move |e| on_tick.call(e.checked()),
-                    }
-                }
-            }
+            class: "{CARD} has-[input:checked]:ring-2 has-[input:checked]:ring-primary motion-safe:transition-shadow motion-safe:duration-press motion-safe:ease-flow",
             Link {
-                class: "group flex min-w-0 flex-1 items-center gap-4 rounded-control focus-ring",
+                class: "group {CARD_MAIN} rounded-card focus-ring focus-visible:-outline-offset-2",
                 to,
                 PhotoImage {
                     url: api_client::draft_photo_url(&api_base(), tenant_id, id),
                     alt: "Photo added by {draft.added_by}",
-                    class: PHOTO,
+                    class: photo_class,
                 }
                 div {
-                    class: "grid min-w-0 flex-1 grid-cols-1 gap-1",
+                    class: CARD_TEXT,
                     div {
                         class: "flex min-h-6 items-center gap-2",
-                        p { class: "truncate font-medium underline-offset-4 group-hover:underline",
+                        p { class: "truncate text-base font-semibold tracking-[-0.015em] underline-offset-4 group-hover:underline",
                             if let Some(name) = &draft.name { "{name}" } else { "No name yet" }
                         }
                         if draft.is_container {
@@ -630,17 +651,20 @@ fn DraftRow(
                         }
                     }
                     div {
-                        class: "min-h-10",
+                        class: "min-h-5",
                         match &location {
                             Some(DraftLocationDto::Chosen { name, .. }) => rsx! {
                                 p { class: "truncate", title: "{name}", "In {name}" }
                             },
-                            Some(DraftLocationDto::Suggested(best)) => rsx! {
-                                p { class: "truncate", title: "{best.name}", "In {best.name}" }
-                                p { class: "truncate text-muted-foreground",
-                                    {format!("Suggested · {}", best.reasons.join(" · "))}
+                            Some(DraftLocationDto::Suggested(best)) => {
+                                let why = best.reasons.join(" · ");
+                                rsx! {
+                                    p { class: "truncate", title: "In {best.name} · Suggested · {why}",
+                                        "In {best.name}"
+                                        span { class: "text-muted-foreground", " · Suggested" }
+                                    }
                                 }
-                            },
+                            }
                             Some(DraftLocationDto::Unavailable) => rsx! {
                                 p { class: "font-medium text-destructive", "Its location is gone. Open it to choose another." }
                             },
@@ -651,11 +675,24 @@ fn DraftRow(
                         }
                     }
                     DraftTags { tags: draft.tags.clone(), known: known_tags, room_for_tags }
-                    AddedBy { who: draft.added_by.clone(), created: draft.created.clone() }
+                }
+            }
+            if !over {
+                label {
+                    class: "absolute top-3 left-3 flex size-10 cursor-pointer items-center justify-center rounded-control bg-popover shadow-lift",
+                    input {
+                        r#type: "checkbox",
+                        class: CHECKBOX,
+                        aria_label: format!("Select {}", draft.name.as_deref().unwrap_or("draft without a name")),
+                        checked: ticked,
+                        disabled: bulk_busy || approving,
+                        onchange: move |e| on_tick.call(e.checked()),
+                    }
                 }
             }
             div {
-                class: "flex h-10 shrink-0 items-center sm:w-32 sm:justify-end",
+                class: CARD_FOOTER,
+                Added { who: show_who.then(|| draft.added_by.clone()), created: draft.created.clone() }
                 if let Some(approval) = one_tap {
                     Button {
                         variant: ButtonVariant::Outline,
@@ -677,41 +714,43 @@ fn DraftRow(
                     }
                 }
             }
-        }
         match state {
-            SaveState::Failed(DraftError::AlreadyHandled(e)) => rsx! { RowError { "{e}" } },
+            SaveState::Failed(DraftError::AlreadyHandled(e)) => rsx! { CardError { "{e}" } },
             SaveState::Failed(DraftError::Other(_)) => rsx! {
-                RowError { "Some edits are not saved. Open the draft to try again." }
+                CardError { "Some edits are not saved. Open the draft to try again." }
             },
             _ => rsx! {},
         }
         if let Some(message) = error().or(bulk_error) {
-            RowError { "{message}" }
+            CardError { "{message}" }
+        }
         }
     }
 }
 
-const PHOTO: &str = "size-20 shrink-0 rounded-control object-cover";
-
 #[component]
-fn RowError(children: Element) -> Element {
+fn CardError(children: Element) -> Element {
     rsx! {
         p { role: "alert", class: "px-4 pb-4 font-medium text-destructive", {children} }
     }
 }
 
+/// When something was added, and who by if more than one person has things in the inbox.
 #[component]
-fn AddedBy(who: String, created: String) -> Element {
+fn Added(who: Option<String>, created: String) -> Element {
     rsx! {
-        p { class: "truncate text-xs text-muted-foreground",
-            "{who} · "
+        p { class: "min-w-0 truncate text-xs text-muted-foreground",
             time { datetime: "{created}", {local_date(&created)} }
+            if let Some(who) = who {
+                " · {who}"
+            }
         }
     }
 }
 
 #[component]
-fn GroupPhotoRow(
+fn GroupPhotoCard(
+    show_who: bool,
     photo: GroupPhotoDto,
     on_discarded: EventHandler<()>,
     on_changed: EventHandler<()>,
@@ -754,17 +793,25 @@ fn GroupPhotoRow(
 
     rsx! {
         div {
-            class: "flex flex-col gap-3 p-4 sm:flex-row sm:items-center",
+            class: CARD,
             div {
-                class: "flex min-w-0 flex-1 items-center gap-4",
+                class: CARD_MAIN,
                 PhotoImage {
                     url: api_client::group_photo_url(&api_base(), tenant_id, id),
                     alt: "Group photo added by {photo.added_by}",
                     class: PHOTO,
                 }
                 div {
-                    class: "grid min-w-0 flex-1 grid-cols-1 gap-1",
-                    p { class: "truncate font-medium", "Group photo" }
+                    class: CARD_TEXT,
+                    div {
+                        class: "flex min-h-6 items-center justify-between gap-2",
+                        p { class: "truncate text-base font-semibold tracking-[-0.015em]", "Group photo" }
+                        StateBadge {
+                            state: photo.state,
+                            retrying: photo.retrying,
+                            model_problem: photo.model_problem,
+                        }
+                    }
                     p { class: "text-muted-foreground",
                         if photo.state == DraftState::Failed {
                             "The things in it could not be found"
@@ -772,41 +819,39 @@ fn GroupPhotoRow(
                             "Each thing in it will become a draft"
                         }
                     }
-                    AddedBy { who: photo.added_by.clone(), created: photo.created.clone() }
                 }
             }
             div {
-                class: "flex shrink-0 flex-wrap items-center gap-2 sm:justify-end",
-                StateBadge {
-                    state: photo.state,
-                    retrying: photo.retrying,
-                    model_problem: photo.model_problem,
-                }
-                if photo.state == DraftState::Failed {
+                class: CARD_FOOTER,
+                Added { who: show_who.then(|| photo.added_by.clone()), created: photo.created.clone() }
+                div {
+                    class: "flex shrink-0 items-center gap-1",
+                    if photo.state == DraftState::Failed {
+                        Button {
+                            variant: ButtonVariant::Outline,
+                            size: ButtonSize::Small,
+                            loading: busy() && !confirming(),
+                            onclick: retry,
+                            "Retry"
+                            span { class: "sr-only", "group photo" }
+                        }
+                    }
                     Button {
-                        variant: ButtonVariant::Outline,
+                        variant: ButtonVariant::Ghost,
                         size: ButtonSize::Small,
-                        loading: busy() && !confirming(),
-                        onclick: retry,
-                        "Retry"
+                        disabled: busy(),
+                        onclick: move |_| {
+                            error.set(None);
+                            confirming.set(true);
+                        },
+                        "Discard"
                         span { class: "sr-only", "group photo" }
                     }
                 }
-                Button {
-                    variant: ButtonVariant::Ghost,
-                    size: ButtonSize::Small,
-                    disabled: busy(),
-                    onclick: move |_| {
-                        error.set(None);
-                        confirming.set(true);
-                    },
-                    "Discard"
-                    span { class: "sr-only", "group photo" }
-                }
             }
-        }
-        if let Some(message) = error().filter(|_| !confirming()) {
-            RowError { "{message}" }
+            if let Some(message) = error().filter(|_| !confirming()) {
+                CardError { "{message}" }
+            }
         }
         DiscardDialog {
             open: confirming,
@@ -843,7 +888,7 @@ fn DraftTags(
                     class: "inline-flex h-6 max-w-full items-center gap-1 rounded-full border border-border bg-well px-2.5 text-xs font-medium",
                     span { class: "truncate", "{name}" }
                     if is_new(&name) {
-                        NewBadge {}
+                        span { class: "shrink-0 text-muted-foreground", "· new" }
                     }
                 }
             }
