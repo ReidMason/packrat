@@ -8,6 +8,7 @@ pub mod locations;
 pub mod permissions;
 pub mod ready;
 pub mod suggestions;
+pub mod tag_reviews;
 pub mod tags;
 pub mod tenants;
 pub mod users;

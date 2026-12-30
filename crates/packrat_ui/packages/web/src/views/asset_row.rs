@@ -90,7 +90,7 @@ pub fn Row(row: AssetRow) -> Element {
 }
 
 #[component]
-fn Thumbnail(asset: AssetDto) -> Element {
+pub fn Thumbnail(asset: AssetDto) -> Element {
     // Photos are full size, so only rows that have been on screen load theirs.
     let mut seen = use_signal(|| false);
     let shape = if asset.is_container {

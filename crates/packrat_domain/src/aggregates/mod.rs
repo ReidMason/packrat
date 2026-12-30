@@ -4,6 +4,7 @@ pub mod group_photo;
 pub mod partial_asset;
 pub mod photo;
 pub mod tag;
+pub mod tag_review;
 pub mod tenant;
 pub mod user;
 pub mod user_session;

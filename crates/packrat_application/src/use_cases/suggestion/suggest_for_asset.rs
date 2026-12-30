@@ -1,4 +1,5 @@
 use packrat_domain::asset::{AssetDescription, AssetId};
+use packrat_domain::draft::ModelProblem;
 use packrat_domain::tag::TagName;
 use packrat_domain::tenant::TenantId;
 
@@ -22,6 +23,16 @@ pub enum SuggestForAssetError {
     Photo(PhotoQueryError),
     Text(TypedDetailsError),
     Details(SuggestDetailsError),
+}
+
+impl SuggestForAssetError {
+    /// Why the model can't be used for any asset, or `None` if only this one failed.
+    pub fn model_problem(&self) -> Option<ModelProblem> {
+        let Self::Details(SuggestDetailsError::Model(err)) = self else {
+            return None;
+        };
+        err.model_problem()
+    }
 }
 
 impl std::fmt::Display for SuggestForAssetError {

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM tag_reviews WHERE id = $1 AND state = 'ready'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3613e461860486297a3198a19b4de7af1431b3667c0520ef20e8f8f4965f40ff"
+}

@@ -28,6 +28,10 @@ _Avoid_: Category, label
 Proposed details for an **Asset**, such as its name, **Tags** or **Location**, which a person can accept or override.
 _Avoid_: Prediction, recommendation
 
+**Tag review**:
+The **Tags** suggested for an existing **Asset**, waiting for a person to accept or dismiss them.
+_Avoid_: Bulk tagging, tag job
+
 **Draft**:
 A possible **Asset** started from a photo and awaiting review. It becomes an **Asset** only when a person approves it.
 _Avoid_: Pending asset, upload

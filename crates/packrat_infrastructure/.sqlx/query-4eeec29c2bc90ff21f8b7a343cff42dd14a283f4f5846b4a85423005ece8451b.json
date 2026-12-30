@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tag_reviews\n                 SET state = $1, attempts = attempts - $2,\n                     next_attempt = COALESCE(NOW() + make_interval(secs => $3), next_attempt),\n                     model_problem = $4, tags = $5\n                 WHERE id = $6",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4",
+        "Float8",
+        "Text",
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4eeec29c2bc90ff21f8b7a343cff42dd14a283f4f5846b4a85423005ece8451b"
+}

@@ -6,6 +6,7 @@ mod inbox_photo_error;
 pub mod queue;
 pub mod suggestion;
 pub mod tag;
+pub mod tag_review;
 pub mod tenant;
 pub mod user;
 
@@ -30,6 +31,10 @@ pub use suggestion::{
     suggest_for_asset,
 };
 pub use tag::{ensure_tag, list_tags, set_asset_tags};
+pub use tag_review::{
+    ListTagReviewsError, ReadyTagReview, ReviewedTag, StartTagReviewsError, TagReviews,
+    accept_tag_review, dismiss_tag_review, list_tag_reviews, start_tag_reviews, stop_tag_reviews,
+};
 pub use tenant::{create_tenant, list_permissions, list_tenants_for_user};
 pub use user::{
     CreateUserError, CreateUserUseCase, LoginError, LoginResponse, LoginUseCase, logout,

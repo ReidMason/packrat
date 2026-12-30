@@ -340,6 +340,70 @@
       ]
     },
     {
+      "name": "Tag reviews",
+      "item": [
+        {
+          "name": "List tag reviews",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/tag-reviews",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). `ready` holds the assets with suggested tags to review, `waiting` how many the model still has to check, and `failed` how many it gave up on."
+          },
+          "response": []
+        },
+        {
+          "name": "Suggest tags for every asset",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/tag-reviews",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Queues every asset for the model, behind the inbox. Assets with tags still to review are left alone, and failed ones are tried again. **204** on success, **404** when the server has no model."
+          },
+          "response": []
+        },
+        {
+          "name": "Stop suggesting tags",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/tag-reviews",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Drops everything unfinished and keeps what is ready. **204** on success."
+          },
+          "response": []
+        },
+        {
+          "name": "Accept suggested tags",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tags\": [\"Tool\"]\n}"
+            },
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/tag-reviews/1/accept",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Adds the named tags to the asset and drops the others. **204** on success, **400** without tags, **404** when someone has already handled it."
+          },
+          "response": []
+        },
+        {
+          "name": "Dismiss suggested tags",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{base_url}}/api/tenants/{{tenant_id}}/tag-reviews/1",
+            "description": "Requires `Authorization: Bearer <token>` and `assets.write` for this tenant (**403** otherwise). Leaves the asset as it is. **204** on success, **404** when someone has already handled it."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
       "name": "Drafts",
       "item": [
         {

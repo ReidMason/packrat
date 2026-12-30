@@ -4,8 +4,9 @@ use packrat_application::{
     AssetCommandPort, AssetQueryPort, AuthorizationQueryPort, DetailSuggestionPort,
     DraftCommandPort, DraftQueryPort, GroupPhotoCommandPort, GroupPhotoQueryPort,
     PasswordHasherPort, PhotoEditorPort, PhotoQueryPort, QueuePort, ReadinessPort, TagCommandPort,
-    TagQueryPort, TenantCommandPort, TenantMembershipQueryPort, UserCommandPort, UserQueryPort,
-    UserSessionCommandPort, UserSessionQueryPort,
+    TagQueryPort, TagReviewCommandPort, TagReviewQueryPort, TenantCommandPort,
+    TenantMembershipQueryPort, UserCommandPort, UserQueryPort, UserSessionCommandPort,
+    UserSessionQueryPort,
 };
 
 #[derive(Clone)]
@@ -26,6 +27,8 @@ pub struct AppState {
     pub draft_query: Arc<dyn DraftQueryPort>,
     pub group_photo_command: Arc<dyn GroupPhotoCommandPort>,
     pub group_photo_query: Arc<dyn GroupPhotoQueryPort>,
+    pub tag_review_command: Arc<dyn TagReviewCommandPort>,
+    pub tag_review_query: Arc<dyn TagReviewQueryPort>,
     pub queue: Arc<dyn QueuePort>,
     pub photo_query: Arc<dyn PhotoQueryPort>,
     pub photo_editor: Arc<dyn PhotoEditorPort>,

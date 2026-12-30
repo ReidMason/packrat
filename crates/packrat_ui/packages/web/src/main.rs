@@ -3,6 +3,7 @@ use ui::{Button, ButtonVariant, Dialog, Spinner, TailwindConfig};
 use views::recent_store;
 use views::{
     Account, AssetBrowse, AssetDetail, DebugPage, DraftDetail, Home, Inbox, Login, NewAsset,
+    TagReviews,
 };
 
 mod api_base;
@@ -35,6 +36,8 @@ enum Route {
     NewAsset { tenant_id: i64 },
     #[route("/tenants/:tenant_id/assets/browse")]
     AssetBrowse { tenant_id: i64 },
+    #[route("/tenants/:tenant_id/assets/tags")]
+    TagReviews { tenant_id: i64 },
     #[route("/tenants/:tenant_id/assets/:id")]
     AssetDetail { tenant_id: i64, id: i64 },
     #[route("/tenants/:tenant_id/inbox")]
@@ -50,6 +53,7 @@ impl Route {
         match self {
             Self::NewAsset { tenant_id }
             | Self::AssetBrowse { tenant_id }
+            | Self::TagReviews { tenant_id }
             | Self::AssetDetail { tenant_id, .. }
             | Self::Inbox { tenant_id }
             | Self::DraftDetail { tenant_id, .. } => Some(*tenant_id),
@@ -219,6 +223,7 @@ mod tests {
             ("/tenants/2/assets/7", Some(2)),
             ("/tenants/3/inbox/7", Some(3)),
             ("/tenants/4/assets/new", Some(4)),
+            ("/tenants/5/assets/tags", Some(5)),
             ("/", None),
             ("/account", None),
         ] {

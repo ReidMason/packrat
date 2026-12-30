@@ -118,6 +118,14 @@ This needs a model that gives boxes as left, top, right, bottom on a scale of 0 
 
 These photos share the queue with drafts. They wait for the model and are tried again in the same way, and people can retry one that failed.
 
+### Tags for existing assets
+
+"Suggest tags" on the Browse page has the model look at every asset in the workspace, including those that already have tags. This happens in the background, one asset at a time, after anything waiting in the inbox. Each asset needs one request, so a large workspace can take a while. Stopping keeps the suggestions that are ready.
+
+Assets only get the tags people accept. Tags the workspace doesn't have yet are marked as new and are not selected to begin with. Dismissed tags may be suggested again the next time every asset is checked.
+
+Assets wait for the model and are tried again in the same way as drafts. Checking every asset again retries any that failed.
+
 ### What is sent
 
 Each request to the model server contains only:

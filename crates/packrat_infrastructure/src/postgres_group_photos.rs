@@ -185,9 +185,9 @@ impl PostgresInbox {
         group_photo: &GroupPhoto,
         outcome: QueueOutcome,
     ) -> Result<(), InboxCommandError> {
-        if let QueueOutcome::DraftReady(_) = outcome {
+        if let QueueOutcome::DraftReady(_) | QueueOutcome::TagsSuggested(_) = outcome {
             return Err(InboxCommandError::Persist(
-                "a group photo can't be reviewed".into(),
+                "a group photo can only end with drafts".into(),
             ));
         }
         let mut tx = self.pool.begin().await.map_err(persist_error)?;

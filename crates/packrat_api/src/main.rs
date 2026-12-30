@@ -114,6 +114,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         draft_query: inbox.clone(),
         group_photo_command: inbox.clone(),
         group_photo_query: inbox.clone(),
+        tag_review_command: inbox.clone(),
+        tag_review_query: inbox.clone(),
         queue: inbox.clone(),
         photo_query: inbox,
         photo_editor: Arc::new(BlockingPhotoEditor),
