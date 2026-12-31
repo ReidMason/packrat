@@ -14,6 +14,7 @@ mod queue_port;
 mod readiness_port;
 mod tag_command_port;
 mod tag_query_port;
+mod tag_review_port;
 mod tenant_command_port;
 mod tenant_membership_query_port;
 mod user_command_port;
@@ -42,6 +43,7 @@ pub use queue_port::{
 pub use readiness_port::ReadinessPort;
 pub use tag_command_port::{TagCommandError, TagCommandPort};
 pub use tag_query_port::{TagQueryError, TagQueryPort};
+pub use tag_review_port::{TagReviewCommandPort, TagReviewQueryPort};
 pub use tenant_command_port::{TenantCommandError, TenantCommandPort};
 pub use tenant_membership_query_port::TenantMembershipQueryPort;
 pub use user_command_port::{UserCommandError, UserCommandPort};

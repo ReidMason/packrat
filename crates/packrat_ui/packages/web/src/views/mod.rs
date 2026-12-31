@@ -26,6 +26,7 @@ pub mod recent_store;
 mod setup;
 mod suggest_details;
 mod tag_picker;
+mod tag_reviews;
 
 pub use account::Account;
 pub use asset_browse::AssetBrowse;
@@ -36,3 +37,4 @@ pub use home::Home;
 pub use inbox::Inbox;
 pub use login::Login;
 pub use new_asset::NewAsset;
+pub use tag_reviews::TagReviews;

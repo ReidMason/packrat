@@ -240,6 +240,32 @@ pub struct AssetImprovementsDto {
     pub tags: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ReviewedTagDto {
+    pub name: String,
+    /// The workspace does not have this tag yet.
+    pub is_new: bool,
+}
+
+/// Tags suggested for an existing asset, all missing from it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TagReviewDto {
+    pub id: i64,
+    pub asset: AssetDto,
+    pub tags: Vec<ReviewedTagDto>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct TagReviewsDto {
+    /// Assets the model still has to look at, including those being retried.
+    pub waiting: usize,
+    pub retrying: usize,
+    pub failed: usize,
+    #[serde(default)]
+    pub model_problem: Option<ModelProblem>,
+    pub ready: Vec<TagReviewDto>,
+}
+
 /// `None` fields are left unchanged. A blank description clears it. `add_tags` keeps the tags the
 /// asset has.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -315,6 +341,10 @@ pub fn asset_photo_url(base: &str, tenant_id: i64, id: i64) -> String {
 
 pub fn draft_photo_url(base: &str, tenant_id: i64, id: i64) -> String {
     format!("{}/photo", draft_url(base, tenant_id, id))
+}
+
+fn tag_reviews_url(base: &str, tenant_id: i64) -> String {
+    format!("{}/api/tenants/{tenant_id}/tag-reviews", http_base(base))
 }
 
 fn tenant_tags_search_url(base: &str, tenant_id: i64) -> String {
@@ -1021,4 +1051,61 @@ pub async fn suggest_for_asset(
     let resp = send(reqwest::Client::new().post(url), token).await?;
     let body: SuccessBody<AssetImprovementsDto> = resp.json().await.map_err(|e| e.to_string())?;
     Ok(body.data)
+}
+
+pub async fn list_tag_reviews(
+    base: &str,
+    tenant_id: i64,
+    token: Option<&str>,
+) -> Result<TagReviewsDto, String> {
+    let req = reqwest::Client::new().get(tag_reviews_url(base, tenant_id));
+    let resp = send(req, token).await?;
+    let body: SuccessBody<TagReviewsDto> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
+}
+
+/// Asks the host's model for tags for every asset in the workspace, in the background.
+pub async fn start_tag_reviews(
+    base: &str,
+    tenant_id: i64,
+    token: Option<&str>,
+) -> Result<(), String> {
+    let req = reqwest::Client::new().post(tag_reviews_url(base, tenant_id));
+    send(req, token).await.map(|_| ())
+}
+
+/// Keeps the suggestions that are ready.
+pub async fn stop_tag_reviews(
+    base: &str,
+    tenant_id: i64,
+    token: Option<&str>,
+) -> Result<(), String> {
+    let req = reqwest::Client::new().delete(tag_reviews_url(base, tenant_id));
+    send(req, token).await.map(|_| ())
+}
+
+pub async fn accept_tag_review(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    tags: &[String],
+    token: Option<&str>,
+) -> Result<(), String> {
+    let url = format!("{}/{id}/accept", tag_reviews_url(base, tenant_id));
+    let body = serde_json::json!({ "tags": tags });
+    send(reqwest::Client::new().post(url).json(&body), token)
+        .await
+        .map(|_| ())
+}
+
+pub async fn dismiss_tag_review(
+    base: &str,
+    tenant_id: i64,
+    id: i64,
+    token: Option<&str>,
+) -> Result<(), String> {
+    let url = format!("{}/{id}", tag_reviews_url(base, tenant_id));
+    send(reqwest::Client::new().delete(url), token)
+        .await
+        .map(|_| ())
 }

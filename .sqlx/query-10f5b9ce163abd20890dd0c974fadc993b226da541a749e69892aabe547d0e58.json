@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH draft AS (\n                   SELECT id, next_attempt FROM drafts\n                   WHERE state = 'waiting' AND next_attempt <= NOW()\n                     AND NOT EXISTS (SELECT 1 FROM queue_claim)\n                   ORDER BY next_attempt, id\n                   LIMIT 1\n                   FOR UPDATE SKIP LOCKED\n               ), group_photo AS (\n                   SELECT id, next_attempt FROM group_photos\n                   WHERE state = 'waiting' AND next_attempt <= NOW()\n                     AND NOT EXISTS (SELECT 1 FROM queue_claim)\n                   ORDER BY next_attempt, id\n                   LIMIT 1\n                   FOR UPDATE SKIP LOCKED\n               ), tag_review AS (\n                   SELECT id, next_attempt FROM tag_reviews\n                   WHERE state = 'waiting' AND next_attempt <= NOW()\n                     AND NOT EXISTS (SELECT 1 FROM queue_claim)\n                   ORDER BY next_attempt, id\n                   LIMIT 1\n                   FOR UPDATE SKIP LOCKED\n               )\n               SELECT kind AS \"kind!\", id AS \"id!\" FROM (\n                   SELECT 'draft' AS kind, id, next_attempt FROM draft\n                   UNION ALL\n                   SELECT 'group_photo', id, next_attempt FROM group_photo\n                   UNION ALL\n                   SELECT 'tag_review', id, next_attempt FROM tag_review\n               ) due\n               ORDER BY kind = 'tag_review', next_attempt, kind\n               LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "id!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "10f5b9ce163abd20890dd0c974fadc993b226da541a749e69892aabe547d0e58"
+}

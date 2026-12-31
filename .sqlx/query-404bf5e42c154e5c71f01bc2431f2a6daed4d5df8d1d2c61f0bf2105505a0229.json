@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tag_reviews SET state = 'processing', attempts = attempts + 1 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "404bf5e42c154e5c71f01bc2431f2a6daed4d5df8d1d2c61f0bf2105505a0229"
+}

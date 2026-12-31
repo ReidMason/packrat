@@ -4,6 +4,8 @@ use async_trait::async_trait;
 use packrat_domain::draft::{Draft, DraftState, ModelProblem};
 use packrat_domain::group_photo::{GroupPhoto, GroupPhotoState};
 use packrat_domain::photo::Photo;
+use packrat_domain::tag::TagName;
+use packrat_domain::tag_review::{TagReview, TagReviewState};
 use packrat_domain::tenant::TenantId;
 
 use crate::ports::{InboxCommandError, SuggestedDetails};
@@ -15,6 +17,8 @@ pub enum QueueOutcome {
     DraftReady(Option<SuggestedDetails>),
     /// Drafts take the place of the group photo.
     GroupPhotoSplit(SplitPhoto),
+    /// The tag review is ready, or is dropped if there are no tags.
+    TagsSuggested(Vec<TagName>),
     Failed(FailedAttempt),
     /// The model could not be used at all, so the entry keeps its place in the queue. It does not
     /// count as an attempt.
@@ -77,6 +81,14 @@ impl QueueOutcome {
         }
     }
 
+    pub fn tag_review_state(&self) -> TagReviewState {
+        match self {
+            Self::TagsSuggested(_) => TagReviewState::Ready,
+            _ if self.gave_up() => TagReviewState::Failed,
+            _ => TagReviewState::Waiting,
+        }
+    }
+
     fn gave_up(&self) -> bool {
         matches!(self, Self::Failed(failure) if failure.retry_after.is_none())
     }
@@ -97,7 +109,10 @@ impl QueueOutcome {
         match self {
             Self::Postponed(problem) => Some(*problem),
             Self::Interrupted => before,
-            Self::DraftReady(_) | Self::GroupPhotoSplit(_) | Self::Failed(_) => None,
+            Self::DraftReady(_)
+            | Self::GroupPhotoSplit(_)
+            | Self::TagsSuggested(_)
+            | Self::Failed(_) => None,
         }
     }
 }
@@ -106,6 +121,7 @@ impl QueueOutcome {
 pub enum EntryKind {
     Draft,
     GroupPhoto,
+    TagReview,
 }
 
 impl EntryKind {
@@ -113,11 +129,12 @@ impl EntryKind {
         match self {
             Self::Draft => "draft",
             Self::GroupPhoto => "group_photo",
+            Self::TagReview => "tag_review",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        [Self::Draft, Self::GroupPhoto]
+        [Self::Draft, Self::GroupPhoto, Self::TagReview]
             .into_iter()
             .find(|kind| kind.as_str() == value)
     }
@@ -128,6 +145,7 @@ impl EntryKind {
 pub enum QueueEntry {
     Draft(Draft),
     GroupPhoto(GroupPhoto),
+    TagReview(TagReview),
 }
 
 impl QueueEntry {
@@ -135,6 +153,7 @@ impl QueueEntry {
         match self {
             Self::Draft(_) => EntryKind::Draft,
             Self::GroupPhoto(_) => EntryKind::GroupPhoto,
+            Self::TagReview(_) => EntryKind::TagReview,
         }
     }
 
@@ -143,6 +162,7 @@ impl QueueEntry {
         match self {
             Self::Draft(draft) => draft.id.into(),
             Self::GroupPhoto(photo) => photo.id.into(),
+            Self::TagReview(review) => review.id.into(),
         }
     }
 
@@ -151,6 +171,7 @@ impl QueueEntry {
         match self {
             Self::Draft(draft) => draft.attempts,
             Self::GroupPhoto(photo) => photo.attempts,
+            Self::TagReview(review) => review.attempts,
         }
     }
 }
@@ -167,7 +188,7 @@ pub struct QueueClaim {
 #[async_trait]
 pub trait QueuePort: Send + Sync {
     /// Marks the waiting entry that has been due longest as processing, counts the attempt and
-    /// returns it. There is none to claim until the last claim is finished or taken over.
+    /// returns it. Tag reviews go last, as there can be one for every asset. There is none to claim until the last claim is finished or taken over.
     async fn claim_next(&self) -> Result<Option<QueueClaim>, InboxCommandError>;
 
     /// Shows that the claim's server is still alive. Returns false if the claim was lost.
@@ -188,6 +209,6 @@ pub trait QueuePort: Send + Sync {
         outcome: QueueOutcome,
     ) -> Result<(), InboxCommandError>;
 
-    /// Puts every failed entry in the workspace back in the queue with all its attempts.
+    /// Puts every failed draft and group photo in the workspace back in the queue with all its attempts.
     async fn retry_failed(&self, tenant_id: TenantId) -> Result<(), InboxCommandError>;
 }

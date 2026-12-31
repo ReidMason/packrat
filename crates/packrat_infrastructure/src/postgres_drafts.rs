@@ -273,8 +273,10 @@ impl PostgresInbox {
         draft: &Draft,
         outcome: QueueOutcome,
     ) -> Result<(), InboxCommandError> {
-        if let QueueOutcome::GroupPhotoSplit(_) = outcome {
-            return Err(InboxCommandError::Persist("a draft can't be split".into()));
+        if let QueueOutcome::GroupPhotoSplit(_) | QueueOutcome::TagsSuggested(_) = outcome {
+            return Err(InboxCommandError::Persist(
+                "a draft can only end with details".into(),
+            ));
         }
         let mut tx = self.pool.begin().await.map_err(persist_error)?;
         let found = match lock_draft(&mut tx, draft.tenant_id, draft.id).await {

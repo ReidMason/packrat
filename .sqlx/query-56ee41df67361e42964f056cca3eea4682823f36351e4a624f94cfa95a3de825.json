@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.id FROM assets a\n             INNER JOIN tag_reviews r ON r.asset_id = a.id\n             WHERE r.id = $1 AND r.tenant_id = $2 AND a.deleted IS NULL\n             FOR NO KEY UPDATE OF a",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "56ee41df67361e42964f056cca3eea4682823f36351e4a624f94cfa95a3de825"
+}

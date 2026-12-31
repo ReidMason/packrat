@@ -52,7 +52,8 @@ pub(crate) async fn delete_unused_photo(
     .map_err(persist_error)
 }
 
-/// Drafts, group photos, the photos they were started from, and the queue that processes them.
+/// Drafts, group photos, the photos they were started from, tag reviews, and the queue that
+/// processes them.
 pub struct PostgresInbox {
     pub(crate) pool: PgPool,
 }

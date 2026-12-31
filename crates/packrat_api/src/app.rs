@@ -29,6 +29,10 @@ use crate::handlers::locations::suggest_locations_handler;
 use crate::handlers::permissions::list_permissions_handler;
 use crate::handlers::ready::ready_handler;
 use crate::handlers::suggestions::{suggest_details_handler, suggest_for_asset_handler};
+use crate::handlers::tag_reviews::{
+    accept_tag_review_handler, dismiss_tag_review_handler, list_tag_reviews_handler,
+    start_tag_reviews_handler, stop_tag_reviews_handler,
+};
 use crate::handlers::tags::{ensure_tag_handler, search_tags_handler, set_asset_tags_handler};
 use crate::handlers::tenants::{create_tenant_handler, list_my_tenants_handler};
 use crate::handlers::users::create_user_handler;
@@ -147,6 +151,20 @@ fn api_router(state: AppState) -> Router {
         .route(
             "/tenants/{tenant_id}/group-photos/{id}/photo",
             get(get_group_photo_picture_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/tag-reviews",
+            get(list_tag_reviews_handler)
+                .post(start_tag_reviews_handler)
+                .delete(stop_tag_reviews_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/tag-reviews/{id}",
+            delete(dismiss_tag_review_handler),
+        )
+        .route(
+            "/tenants/{tenant_id}/tag-reviews/{id}/accept",
+            post(accept_tag_review_handler),
         )
         .route("/features", get(features_handler))
         .route(

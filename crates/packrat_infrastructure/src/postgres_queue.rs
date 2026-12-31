@@ -10,6 +10,7 @@ use sqlx::PgConnection;
 use crate::postgres_drafts::{find_draft, start_draft};
 use crate::postgres_group_photos::{find_group_photo, start_group_photo};
 use crate::postgres_inbox::{PostgresInbox, persist_error};
+use crate::postgres_tag_reviews::{find_tag_review, start_tag_review};
 
 fn parse_kind(kind: &str) -> Result<EntryKind, InboxCommandError> {
     EntryKind::parse(kind)
@@ -55,6 +56,9 @@ async fn find_entry(
         EntryKind::GroupPhoto => find_group_photo(conn, id.into())
             .await?
             .map(QueueEntry::GroupPhoto),
+        EntryKind::TagReview => find_tag_review(conn, id.into())
+            .await?
+            .map(QueueEntry::TagReview),
     })
 }
 
@@ -77,13 +81,22 @@ impl QueuePort for PostgresInbox {
                    ORDER BY next_attempt, id
                    LIMIT 1
                    FOR UPDATE SKIP LOCKED
+               ), tag_review AS (
+                   SELECT id, next_attempt FROM tag_reviews
+                   WHERE state = 'waiting' AND next_attempt <= NOW()
+                     AND NOT EXISTS (SELECT 1 FROM queue_claim)
+                   ORDER BY next_attempt, id
+                   LIMIT 1
+                   FOR UPDATE SKIP LOCKED
                )
                SELECT kind AS "kind!", id AS "id!" FROM (
                    SELECT 'draft' AS kind, id, next_attempt FROM draft
                    UNION ALL
                    SELECT 'group_photo', id, next_attempt FROM group_photo
+                   UNION ALL
+                   SELECT 'tag_review', id, next_attempt FROM tag_review
                ) due
-               ORDER BY next_attempt, kind
+               ORDER BY kind = 'tag_review', next_attempt, kind
                LIMIT 1"#
         )
         .fetch_optional(&mut *tx)
@@ -100,6 +113,7 @@ impl QueuePort for PostgresInbox {
         match kind {
             EntryKind::Draft => start_draft(&mut tx, next.id.into()).await?,
             EntryKind::GroupPhoto => start_group_photo(&mut tx, next.id.into()).await?,
+            EntryKind::TagReview => start_tag_review(&mut tx, next.id.into()).await?,
         }
         let entry = find_entry(&mut tx, kind, next.id)
             .await?
@@ -156,6 +170,9 @@ impl QueuePort for PostgresInbox {
             QueueEntry::Draft(draft) => self.finish_draft(claim.token, draft, outcome).await,
             QueueEntry::GroupPhoto(photo) => {
                 self.finish_group_photo(claim.token, photo, outcome).await
+            }
+            QueueEntry::TagReview(review) => {
+                self.finish_tag_review(claim.token, review, outcome).await
             }
         }
     }
@@ -256,6 +273,7 @@ mod tests {
             let outcome = match claim.entry.kind() {
                 EntryKind::Draft => toolbox(),
                 EntryKind::GroupPhoto => things(&["fork", "knife"]),
+                EntryKind::TagReview => panic!("no tag reviews were started"),
             };
             let (
                 finished,
@@ -560,10 +578,11 @@ mod tests {
         use EntryKind::{Draft, GroupPhoto};
         let home = Home::new(pool).await;
         for kind in [Draft, GroupPhoto, GroupPhoto, Draft] {
-            match kind {
-                Draft => home.waiting().await.id.into(),
-                GroupPhoto => i64::from(home.group_photo().await.id),
-            };
+            if kind == Draft {
+                home.waiting().await;
+            } else {
+                home.group_photo().await;
+            }
         }
 
         let claim = home.claim().await.unwrap();

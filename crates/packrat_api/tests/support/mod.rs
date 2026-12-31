@@ -21,6 +21,7 @@ use packrat_domain::draft::{Draft, DraftDetails, DraftEdits, DraftId, DraftRevis
 use packrat_domain::group_photo::{GroupPhoto, GroupPhotoId, GroupPhotoState};
 use packrat_domain::photo::{Photo, PhotoId};
 use packrat_domain::tag::{Tag, TagId, TagName};
+use packrat_domain::tag_review::{TagReview, TagReviewId, TagReviewState};
 use packrat_domain::tenant::{Tenant, TenantId, TenantName};
 use packrat_domain::user::{Email, PasswordHash, User, UserId};
 use packrat_infrastructure::{BlockingPasswordHasher, BlockingPhotoEditor};
@@ -39,6 +40,10 @@ fn group_photo_key(id: GroupPhotoId) -> EntryKey {
     (EntryKind::GroupPhoto.as_str(), id.into())
 }
 
+fn tag_review_key(id: TagReviewId) -> EntryKey {
+    (EntryKind::TagReview.as_str(), id.into())
+}
+
 struct StoredClaim {
     entry: EntryKey,
     token: i64,
@@ -53,6 +58,7 @@ pub struct InMemory {
     tags: Mutex<Vec<Tag>>,
     drafts: Mutex<Vec<Draft>>,
     group_photos: Mutex<Vec<GroupPhoto>>,
+    tag_reviews: Mutex<Vec<TagReview>>,
     claim: Mutex<Option<StoredClaim>>,
     /// When each queue entry may next be claimed.
     due: Mutex<HashMap<EntryKey, Instant>>,
@@ -188,7 +194,34 @@ impl InMemory {
                 let split_photo = group_photos.remove(index);
                 self.replace_with_drafts(&split_photo, split);
             }
-            QueueOutcome::DraftReady(_) => panic!("a group photo can't be reviewed"),
+            QueueOutcome::DraftReady(_) | QueueOutcome::TagsSuggested(_) => {
+                panic!("a group photo can only end with drafts")
+            }
+            QueueOutcome::Failed(_) | QueueOutcome::Postponed(_) | QueueOutcome::Interrupted => {}
+        }
+    }
+
+    fn finish_tag_review(&self, review: &TagReview, outcome: QueueOutcome) {
+        let mut reviews = self.tag_reviews.lock().unwrap();
+        let Some(index) = reviews.iter().position(|r| r.id == review.id) else {
+            return;
+        };
+        let stored = &mut reviews[index];
+        stored.state = outcome.tag_review_state();
+        stored.model_problem = outcome.model_problem(stored.model_problem);
+        stored.attempts -= u32::from(!outcome.counts_as_attempt());
+        if let Some(delay) = outcome.retry_after() {
+            let mut due = self.due.lock().unwrap();
+            due.insert(tag_review_key(review.id), Instant::now() + delay);
+        }
+        match outcome {
+            QueueOutcome::TagsSuggested(tags) if tags.is_empty() => {
+                reviews.remove(index);
+            }
+            QueueOutcome::TagsSuggested(tags) => stored.tags = tags,
+            QueueOutcome::DraftReady(_) | QueueOutcome::GroupPhotoSplit(_) => {
+                panic!("a tag review can only end with tags")
+            }
             QueueOutcome::Failed(_) | QueueOutcome::Postponed(_) | QueueOutcome::Interrupted => {}
         }
     }
@@ -429,6 +462,8 @@ impl TestApp {
             draft_query: store.clone(),
             group_photo_command: store.clone(),
             group_photo_query: store.clone(),
+            tag_review_command: store.clone(),
+            tag_review_query: store.clone(),
             queue: store.clone(),
             photo_query: store.clone(),
             photo_editor: Arc::new(BlockingPhotoEditor),
@@ -1069,6 +1104,7 @@ impl QueuePort for InMemory {
         }
         let mut drafts = self.drafts.lock().unwrap();
         let mut group_photos = self.group_photos.lock().unwrap();
+        let mut tag_reviews = self.tag_reviews.lock().unwrap();
         let due = self.due.lock().unwrap();
         let waiting_drafts = drafts
             .iter()
@@ -1078,10 +1114,16 @@ impl QueuePort for InMemory {
             .iter()
             .filter(|g| g.state == GroupPhotoState::Waiting)
             .map(|g| group_photo_key(g.id));
+        let waiting_tag_reviews = tag_reviews
+            .iter()
+            .filter(|r| r.state == TagReviewState::Waiting)
+            .map(|r| tag_review_key(r.id));
+        let is_tag_review = |key: &EntryKey| key.0 == EntryKind::TagReview.as_str();
         let next = waiting_drafts
             .chain(waiting_group_photos)
+            .chain(waiting_tag_reviews)
             .filter(|key| due[key] <= Instant::now())
-            .min_by_key(|key| (due[key], *key));
+            .min_by_key(|key| (is_tag_review(key), due[key], *key));
         let Some(next) = next else {
             return Ok(None);
         };
@@ -1089,6 +1131,13 @@ impl QueuePort for InMemory {
             draft.attempts += 1;
             draft.state = DraftState::Processing;
             QueueEntry::Draft(draft.clone())
+        } else if let Some(review) = tag_reviews
+            .iter_mut()
+            .find(|r| tag_review_key(r.id) == next)
+        {
+            review.attempts += 1;
+            review.state = TagReviewState::Processing;
+            QueueEntry::TagReview(review.clone())
         } else {
             let mut found = group_photos.iter_mut();
             let group_photo = found.find(|g| group_photo_key(g.id) == next).unwrap();
@@ -1127,10 +1176,15 @@ impl QueuePort for InMemory {
         let group_photo = group_photos
             .iter()
             .find(|g| group_photo_key(g.id) == held.entry);
+        let tag_reviews = self.tag_reviews.lock().unwrap();
+        let tag_review = tag_reviews
+            .iter()
+            .find(|r| tag_review_key(r.id) == held.entry);
         let entry = draft
             .cloned()
             .map(QueueEntry::Draft)
-            .or_else(|| group_photo.cloned().map(QueueEntry::GroupPhoto));
+            .or_else(|| group_photo.cloned().map(QueueEntry::GroupPhoto))
+            .or_else(|| tag_review.cloned().map(QueueEntry::TagReview));
         let Some(entry) = entry else {
             *stored = None;
             return Ok(None);
@@ -1165,6 +1219,10 @@ impl QueuePort for InMemory {
                 self.finish_group_photo(group_photo, outcome);
                 return Ok(());
             }
+            QueueEntry::TagReview(review) => {
+                self.finish_tag_review(review, outcome);
+                return Ok(());
+            }
         };
         let mut drafts = self.drafts.lock().unwrap();
         if let Some(stored) = drafts.iter_mut().find(|d| d.id == draft.id) {
@@ -1183,7 +1241,9 @@ impl QueuePort for InMemory {
                         stored.revision = stored.revision.next();
                     }
                 }
-                QueueOutcome::GroupPhotoSplit(_) => panic!("a draft can't be split"),
+                QueueOutcome::GroupPhotoSplit(_) | QueueOutcome::TagsSuggested(_) => {
+                    panic!("a draft can only end with details")
+                }
                 QueueOutcome::DraftReady(None)
                 | QueueOutcome::Failed(_)
                 | QueueOutcome::Postponed(_)
@@ -1247,5 +1307,101 @@ impl PhotoQueryPort for InMemory {
         let photos = self.photos.lock().unwrap();
         let found = photos.iter().find(|p| p.0 == id && p.1 == tenant_id);
         Ok(found.map(|p| p.2.clone()))
+    }
+}
+
+#[async_trait]
+impl TagReviewCommandPort for InMemory {
+    async fn start_tag_reviews(&self, tenant_id: TenantId) -> Result<(), InboxCommandError> {
+        self.check(InboxCommandError::Persist)?;
+        let mut reviews = self.tag_reviews.lock().unwrap();
+        for AssetWithTags { asset, .. } in self.active_assets(tenant_id) {
+            let index = reviews.iter().position(|r| r.asset_id == asset.id);
+            if index.is_some_and(|i| reviews[i].state != TagReviewState::Failed) {
+                continue;
+            }
+            let id = index.map_or_else(|| TagReviewId::from(self.next_id()), |i| reviews[i].id);
+            let review = TagReview {
+                id,
+                tenant_id,
+                asset_id: asset.id,
+                state: TagReviewState::Waiting,
+                attempts: 0,
+                model_problem: None,
+                tags: Vec::new(),
+            };
+            let mut due = self.due.lock().unwrap();
+            due.insert(tag_review_key(id), Instant::now());
+            match index {
+                Some(index) => reviews[index] = review,
+                None => reviews.push(review),
+            }
+        }
+        Ok(())
+    }
+
+    async fn stop_tag_reviews(&self, tenant_id: TenantId) -> Result<(), InboxCommandError> {
+        self.check(InboxCommandError::Persist)?;
+        let mut reviews = self.tag_reviews.lock().unwrap();
+        reviews.retain(|r| r.tenant_id != tenant_id || r.state == TagReviewState::Ready);
+        Ok(())
+    }
+
+    async fn accept_tag_review(
+        &self,
+        tenant_id: TenantId,
+        id: TagReviewId,
+        names: Vec<TagName>,
+    ) -> Result<(), InboxCommandError> {
+        self.check(InboxCommandError::Persist)?;
+        let mut reviews = self.tag_reviews.lock().unwrap();
+        let index = reviews
+            .iter()
+            .position(|r| {
+                r.id == id && r.tenant_id == tenant_id && r.state == TagReviewState::Ready
+            })
+            .ok_or(InboxCommandError::NotFound)?;
+        let mut assets = self.assets.lock().unwrap();
+        let found = assets
+            .iter_mut()
+            .find(|a| a.asset.id == reviews[index].asset_id && !a.asset.is_deleted())
+            .ok_or(InboxCommandError::NotFound)?;
+        for name in &names {
+            let tag = self.find_or_create_tag(tenant_id, name);
+            if !found.tags.contains(&tag) {
+                found.tags.push(tag);
+            }
+        }
+        found.tags.sort_by_key(|tag| tag.name.normalized());
+        reviews.remove(index);
+        Ok(())
+    }
+
+    async fn dismiss_tag_review(
+        &self,
+        tenant_id: TenantId,
+        id: TagReviewId,
+    ) -> Result<(), InboxCommandError> {
+        self.check(InboxCommandError::Persist)?;
+        let mut reviews = self.tag_reviews.lock().unwrap();
+        let index = reviews
+            .iter()
+            .position(|r| r.id == id && r.tenant_id == tenant_id)
+            .ok_or(InboxCommandError::NotFound)?;
+        reviews.remove(index);
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl TagReviewQueryPort for InMemory {
+    async fn list_tag_reviews(
+        &self,
+        tenant_id: TenantId,
+    ) -> Result<Vec<TagReview>, InboxQueryError> {
+        self.check(InboxQueryError::Infrastructure)?;
+        let reviews = self.tag_reviews.lock().unwrap();
+        let found = reviews.iter().filter(|r| r.tenant_id == tenant_id);
+        Ok(found.cloned().collect())
     }
 }

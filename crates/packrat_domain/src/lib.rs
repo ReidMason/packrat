@@ -7,6 +7,7 @@ pub use aggregates::group_photo;
 pub use aggregates::partial_asset;
 pub use aggregates::photo;
 pub use aggregates::tag;
+pub use aggregates::tag_review;
 pub use aggregates::tenant;
 pub use aggregates::user;
 pub use aggregates::user_session;

@@ -123,6 +123,7 @@ impl Home {
         for table in [
             "drafts SET next_attempt = next_attempt",
             "group_photos SET next_attempt = next_attempt",
+            "tag_reviews SET next_attempt = next_attempt",
             "queue_claim SET renewed = renewed",
         ] {
             sqlx::query(&format!("UPDATE {table} - make_interval(secs => $1)"))
@@ -213,7 +214,7 @@ pub const MINUTE: Duration = Duration::from_secs(60);
 pub fn claimed_draft(claim: &QueueClaim) -> &Draft {
     match &claim.entry {
         QueueEntry::Draft(draft) => draft,
-        QueueEntry::GroupPhoto(photo) => panic!("claimed {photo:?}"),
+        entry => panic!("claimed {entry:?}"),
     }
 }
 

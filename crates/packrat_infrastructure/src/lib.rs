@@ -11,6 +11,7 @@ mod postgres_inbox;
 #[cfg(test)]
 mod postgres_inbox_testing;
 mod postgres_queue;
+mod postgres_tag_reviews;
 mod postgres_tags;
 mod postgres_tenant;
 mod postgres_user;

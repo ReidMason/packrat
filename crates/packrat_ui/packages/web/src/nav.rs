@@ -16,7 +16,9 @@ impl Section {
     fn holding(route: &Route) -> Option<Self> {
         match route {
             Route::Home {} => Some(Self::Dashboard),
-            Route::AssetBrowse { .. } | Route::AssetDetail { .. } => Some(Self::Browse),
+            Route::AssetBrowse { .. } | Route::AssetDetail { .. } | Route::TagReviews { .. } => {
+                Some(Self::Browse)
+            }
             Route::NewAsset { .. } => Some(Self::NewAsset),
             Route::Inbox { .. } | Route::DraftDetail { .. } => Some(Self::Inbox),
             Route::Account {} | Route::DebugPage {} => Some(Self::Account),
@@ -131,6 +133,7 @@ mod tests {
     fn pages_opened_from_a_section_stay_in_it() {
         for (path, expected) in [
             ("/tenants/2/assets/7", Some(Section::Browse)),
+            ("/tenants/2/assets/tags", Some(Section::Browse)),
             ("/tenants/2/assets/new", Some(Section::NewAsset)),
             ("/tenants/2/inbox/7", Some(Section::Inbox)),
             ("/debug", Some(Section::Account)),

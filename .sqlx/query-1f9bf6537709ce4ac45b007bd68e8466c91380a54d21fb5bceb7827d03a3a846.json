@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM tag_reviews\n             WHERE id IN (\n                 SELECT id FROM tag_reviews\n                 WHERE tenant_id = $1 AND state <> 'ready'\n                 ORDER BY asset_id\n                 FOR UPDATE\n             )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1f9bf6537709ce4ac45b007bd68e8466c91380a54d21fb5bceb7827d03a3a846"
+}

@@ -2,12 +2,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use packrat_application::{
-    DetailSuggestionPort, DraftQueryPort, FailedAttempt, InboxCommandError, PhotoEditorPort,
-    PhotoQueryPort, QueueClaim, QueueEntry, QueueOutcome, QueuePort, SplitGroupPhotoError,
-    SplitPhoto, TagQueryPort, split_group_photo, suggest_for_draft,
+    AssetQueryPort, DetailSuggestionPort, DraftQueryPort, FailedAttempt, InboxCommandError,
+    PhotoEditorPort, PhotoQueryPort, QueueClaim, QueueEntry, QueueOutcome, QueuePort,
+    SplitGroupPhotoError, SplitPhoto, SuggestForAssetError, TagQueryPort, split_group_photo,
+    suggest_for_asset, suggest_for_draft,
 };
 use packrat_domain::draft::{Draft, DraftState};
 use packrat_domain::group_photo::GroupPhoto;
+use packrat_domain::tag_review::TagReview;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
@@ -34,6 +36,7 @@ pub enum Progress {
 #[derive(Clone)]
 pub struct QueueWorker {
     queue: Arc<dyn QueuePort>,
+    assets: Arc<dyn AssetQueryPort>,
     drafts: Arc<dyn DraftQueryPort>,
     photos: Arc<dyn PhotoQueryPort>,
     photo_editor: Arc<dyn PhotoEditorPort>,
@@ -45,6 +48,7 @@ impl QueueWorker {
     pub fn new(state: &AppState) -> Self {
         Self {
             queue: state.queue.clone(),
+            assets: state.query.clone(),
             drafts: state.draft_query.clone(),
             photos: state.photo_query.clone(),
             photo_editor: state.photo_editor.clone(),
@@ -151,6 +155,7 @@ impl QueueWorker {
         match entry {
             QueueEntry::Draft(draft) => self.suggest(draft).await,
             QueueEntry::GroupPhoto(photo) => self.split(photo).await,
+            QueueEntry::TagReview(review) => self.suggest_tags(review).await,
         }
     }
 
@@ -246,6 +251,44 @@ impl QueueWorker {
                     error = %err,
                     next = ?outcome,
                     "could not split a group photo"
+                );
+                outcome
+            }
+        }
+    }
+
+    async fn suggest_tags(&self, review: &TagReview) -> QueueOutcome {
+        let Some(model) = &self.model else {
+            return QueueOutcome::TagsSuggested(Vec::new());
+        };
+        let suggested = suggest_for_asset(
+            model.as_ref(),
+            self.assets.as_ref(),
+            self.photos.as_ref(),
+            self.tags.as_ref(),
+            self.drafts.as_ref(),
+            review.tenant_id,
+            review.asset_id,
+        )
+        .await;
+        match suggested {
+            Ok(improvements) => QueueOutcome::TagsSuggested(improvements.new_tags),
+            Err(SuggestForAssetError::NotFound) => QueueOutcome::TagsSuggested(Vec::new()),
+            Err(err) => {
+                let outcome = match (&err, err.model_problem()) {
+                    (_, Some(problem)) => QueueOutcome::Postponed(problem),
+                    // Another attempt would end the same way.
+                    (SuggestForAssetError::Text(_), _) => {
+                        QueueOutcome::Failed(FailedAttempt { retry_after: None })
+                    }
+                    _ => QueueOutcome::Failed(FailedAttempt::after(review.attempts)),
+                };
+                tracing::warn!(
+                    asset = i64::from(review.asset_id),
+                    attempt = review.attempts,
+                    error = %err,
+                    next = ?outcome,
+                    "could not suggest tags for an asset"
                 );
                 outcome
             }

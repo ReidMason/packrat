@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO tag_reviews (tenant_id, asset_id)\n             SELECT tenant_id, id FROM assets\n             WHERE tenant_id = $1 AND deleted IS NULL\n             ORDER BY id\n             ON CONFLICT (asset_id) DO UPDATE\n             SET state = 'waiting', attempts = 0, next_attempt = NOW(), model_problem = NULL\n             WHERE tag_reviews.state = 'failed'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e4599018128569dde31dc69d8c8b2770d92344883dbbad48b2588f0fbde93fdb"
+}

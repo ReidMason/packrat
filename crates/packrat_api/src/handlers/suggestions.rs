@@ -45,7 +45,7 @@ fn text_error(err: TypedDetailsError) -> ApiError {
     api_error(StatusCode::BAD_REQUEST, err.to_string())
 }
 
-fn configured_model(state: &AppState) -> Result<&dyn DetailSuggestionPort, ApiError> {
+pub(super) fn configured_model(state: &AppState) -> Result<&dyn DetailSuggestionPort, ApiError> {
     state.model.as_deref().ok_or_else(|| {
         api_error(
             StatusCode::NOT_FOUND,
