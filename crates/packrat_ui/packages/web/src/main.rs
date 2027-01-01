@@ -17,6 +17,7 @@ mod permissions;
 mod photo;
 mod polling;
 mod review;
+mod session;
 mod theme;
 mod timer;
 mod uploads;
@@ -91,10 +92,17 @@ fn App() -> Element {
     use_context_provider(|| recent);
     use_context_provider(|| auth_token);
     use_context_provider(|| active_tenant);
-    use_context_provider(uploads::Uploads::new);
+    let uploads = use_context_provider(uploads::Uploads::new);
     use_context_provider(review::InboxVersion::new);
     let edits = use_context_provider(draft_edits::DraftEdits::new);
     use_hook(move || draft_edits::warn_before_losing(edits));
+    let session = use_context_provider(|| session::Session {
+        auth_token,
+        active_tenant,
+        uploads,
+    });
+    let expired = session::use_expiry(session, edits);
+    use_context_provider(|| expired);
 
     rsx! {
         document::Title { "Packrat" }
@@ -108,8 +116,9 @@ fn App() -> Element {
 #[component]
 fn AppShell() -> Element {
     let api_base = use_context::<Signal<String>>();
-    let mut auth_token = use_context::<Signal<Option<String>>>();
-    let mut active_tenant = use_context::<Signal<Option<i64>>>();
+    let auth_token = use_context::<Signal<Option<String>>>();
+    let active_tenant = use_context::<Signal<Option<i64>>>();
+    let session = use_context::<session::Session>();
     let nav = use_navigator();
 
     let uploads = use_context::<uploads::Uploads>();
@@ -137,7 +146,7 @@ fn AppShell() -> Element {
         leaving.set(false);
         if let Some(token) = auth_token() {
             let base = api_base();
-            // Outlives this component, which unmounts on the redirect below.
+            // Outlives this component, which unmounts once the session ends.
             dioxus::core::spawn_forever(async move {
                 edits.settled().await;
                 edits.forget(&token);
@@ -146,12 +155,7 @@ fn AppShell() -> Element {
                 }
             });
         }
-        crate::api_base::clear_auth_token();
-        crate::api_base::clear_tenant_id();
-        *auth_token.write() = None;
-        *active_tenant.write() = None;
-        uploads.forget();
-        nav.push(Route::Login {});
+        session.end();
     };
     use_context_provider(|| SignOut(Callback::new(move |()| leaving.set(true))));
     use_effect(move || {
@@ -160,11 +164,9 @@ fn AppShell() -> Element {
         }
     });
 
-    use_hook(move || {
+    use_effect(move || {
         if auth_token().is_none() {
-            spawn(async move {
-                nav.replace(Route::Login {});
-            });
+            nav.replace(Route::Login {});
         }
     });
 
