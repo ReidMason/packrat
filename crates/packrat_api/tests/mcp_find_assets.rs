@@ -1,83 +1,16 @@
 mod support;
 
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use packrat_domain::PermissionSlug;
 use packrat_domain::tenant::TenantId;
 use packrat_domain::user::UserId;
 use serde_json::{Value, json};
-use support::{DATABASE_ERROR, TestApp};
-
-/// Ann's workspace, "Home", with an assistant connected to it.
-struct Home {
-    app: TestApp,
-    id: TenantId,
-    session: String,
-    assistant: String,
-}
-
-impl Home {
-    async fn new() -> Self {
-        let app = TestApp::new();
-        let ann = UserId::from(1);
-        let id = app.store.add_workspace("Home");
-        app.store.set_member(id, ann, &PermissionSlug::ALL);
-        let session = app.sign_in_as(ann);
-        let assistant = app.connect_assistant(ann, "view").await;
-        Self {
-            app,
-            id,
-            session,
-            assistant,
-        }
-    }
-
-    async fn add(&self, asset: Value) -> i64 {
-        let path = format!("/api/tenants/{}/assets", i64::from(self.id));
-        let (status, body) = self
-            .app
-            .send(Method::POST, &path, Some(&self.session), asset)
-            .await;
-        assert_eq!(status, StatusCode::CREATED, "{body}");
-        body["data"]["id"].as_i64().unwrap()
-    }
-
-    async fn add_container(&self, name: &str, location: Option<i64>) -> i64 {
-        self.add(json!({ "name": name, "is_container": true, "parent_id": location }))
-            .await
-    }
-
-    async fn search(&self, text: &str) -> Value {
-        let arguments = json!({ "workspace_id": i64::from(self.id), "text": text });
-        self.app
-            .call_tool(&self.assistant, "search_assets", arguments)
-            .await
-    }
-
-    async fn get(&self, asset: i64) -> Value {
-        let arguments = json!({ "workspace_id": i64::from(self.id), "asset_id": asset });
-        self.app
-            .call_tool(&self.assistant, "get_asset", arguments)
-            .await
-    }
-
-    async fn delete(&self, asset: i64) {
-        let path = format!("/api/tenants/{}/assets/{asset}", i64::from(self.id));
-        let (status, _) = self
-            .app
-            .send(Method::DELETE, &path, Some(&self.session), Value::Null)
-            .await;
-        assert_eq!(status, StatusCode::NO_CONTENT);
-    }
-}
+use support::DATABASE_ERROR;
+use support::home::{Home, refusal};
 
 fn names(assets: &Value) -> Vec<&str> {
     let assets = assets.as_array().unwrap().iter();
     assets.map(|a| a["name"].as_str().unwrap()).collect()
-}
-
-fn refusal(result: &Value) -> &str {
-    assert_eq!(result["isError"], true, "{result}");
-    result["content"][0]["text"].as_str().unwrap()
 }
 
 fn not_found(asset: i64) -> String {
@@ -88,7 +21,7 @@ fn not_found(asset: i64) -> String {
 
 #[tokio::test]
 async fn search_returns_every_match_with_details_that_tell_them_apart() {
-    let home = Home::new().await;
+    let home = Home::new("view").await;
     let shed = home.add_container("Shed", None).await;
     let red = home.add_container("Red toolbox", Some(shed)).await;
     let car = home.add_container("Car", None).await;
@@ -152,7 +85,7 @@ async fn search_returns_every_match_with_details_that_tell_them_apart() {
 
 #[tokio::test]
 async fn getting_an_asset_shows_only_what_it_directly_holds() {
-    let home = Home::new().await;
+    let home = Home::new("view").await;
     let shed = home.add_container("Shed", None).await;
     let toolbox = home.add_container("Red toolbox", Some(shed)).await;
     let tray = home.add_container("Tray", Some(toolbox)).await;
@@ -185,7 +118,7 @@ async fn getting_an_asset_shows_only_what_it_directly_holds() {
 
 #[tokio::test]
 async fn deleted_assets_are_not_found() {
-    let home = Home::new().await;
+    let home = Home::new("view").await;
     let toolbox = home.add_container("Toolbox", None).await;
     let old = home
         .add(json!({ "name": "Old drill", "parent_id": toolbox }))
@@ -205,7 +138,7 @@ async fn deleted_assets_are_not_found() {
 
 #[tokio::test]
 async fn an_asset_in_another_workspace_looks_like_a_missing_one() {
-    let home = Home::new().await;
+    let home = Home::new("view").await;
     let drill = home.add(json!({ "name": "Drill" })).await;
     let garage = home.app.store.add_workspace("Garage");
     let ann = UserId::from(1);
@@ -221,7 +154,7 @@ async fn an_asset_in_another_workspace_looks_like_a_missing_one() {
 
 #[tokio::test]
 async fn a_blank_search_is_refused() {
-    let home = Home::new().await;
+    let home = Home::new("view").await;
     home.add(json!({ "name": "Drill" })).await;
 
     for blank in ["", "  "] {
@@ -234,7 +167,7 @@ async fn a_blank_search_is_refused() {
 
 #[tokio::test]
 async fn another_persons_workspace_looks_like_a_missing_one() {
-    let home = Home::new().await;
+    let home = Home::new("view").await;
     let drill = home.add(json!({ "name": "Drill" })).await;
     let bob = UserId::from(2);
     let bobs = home.app.store.add_workspace("Bob's place");
@@ -261,7 +194,7 @@ async fn another_persons_workspace_looks_like_a_missing_one() {
 
 #[tokio::test]
 async fn losing_permission_to_view_takes_effect_on_the_next_call() {
-    let home = Home::new().await;
+    let home = Home::new("view").await;
     let drill = home.add(json!({ "name": "Drill" })).await;
     let ann = UserId::from(1);
     for permissions in [&[][..], &[PermissionSlug::AssetsWrite]] {
@@ -281,7 +214,7 @@ async fn losing_permission_to_view_takes_effect_on_the_next_call() {
 
 #[tokio::test]
 async fn a_revoked_access_token_finds_nothing() {
-    let home = Home::new().await;
+    let home = Home::new("view").await;
     home.app.store.revoke_access_tokens(UserId::from(1));
 
     for tool in ["search_assets", "get_asset"] {
@@ -296,7 +229,7 @@ async fn a_revoked_access_token_finds_nothing() {
 
 #[tokio::test]
 async fn database_details_are_not_shown_when_finding_assets() {
-    let home = Home::new().await;
+    let home = Home::new("view").await;
     home.app.store.take_database_down();
 
     for result in [home.search("drill").await, home.get(1).await] {
@@ -307,7 +240,7 @@ async fn database_details_are_not_shown_when_finding_assets() {
 
 #[tokio::test]
 async fn finding_assets_is_marked_as_read_only() {
-    let home = Home::new().await;
+    let home = Home::new("view").await;
 
     let (_, reply) = home
         .app

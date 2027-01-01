@@ -65,6 +65,14 @@ async fn clients_can_connect_with_either_protocol_lifecycle() {
     let (status, reply) = app.send_mcp(Some(&token), "initialize", initialize).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(reply["result"]["serverInfo"]["name"], "packrat");
+    let instructions = &reply["result"]["instructions"];
+    for rule in [
+        "without asking for confirmation",
+        "ask which one they mean",
+        "report what changed",
+    ] {
+        assert!(instructions.as_str().unwrap().contains(rule), "{rule}");
+    }
 
     let meta = json!({
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -89,6 +97,9 @@ async fn clients_can_connect_with_either_protocol_lifecycle() {
             .await;
         assert_eq!(status, StatusCode::OK, "{method}: {reply}");
         assert!(reply["result"].is_object(), "{method}: {reply}");
+        if method == "server/discover" {
+            assert_eq!(reply["result"]["instructions"], *instructions);
+        }
         if method == "tools/list" {
             assert_eq!(reply["result"]["cacheScope"], "private");
         }

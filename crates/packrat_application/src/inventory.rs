@@ -40,4 +40,15 @@ impl Inventory {
         names.reverse();
         names
     }
+
+    /// The path an asset with this name has in a location, or at the top level.
+    pub fn path_in<'a>(
+        &'a self,
+        location: Option<AssetId>,
+        name: &'a AssetName,
+    ) -> Vec<&'a AssetName> {
+        let mut names = location.map(|id| self.path(id)).unwrap_or_default();
+        names.push(name);
+        names
+    }
 }

@@ -32,6 +32,8 @@ use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 use tower::ServiceExt;
 
+pub mod home;
+
 type EntryKey = (&'static str, i64);
 
 fn draft_key(id: DraftId) -> EntryKey {

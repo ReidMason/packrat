@@ -7,8 +7,21 @@ use rmcp::model::{
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 
+use super::caller::Caller;
 use super::tools;
 use crate::state::AppState;
+
+const INSTRUCTIONS: &str = "\
+Packrat tracks what people own and where it lives. An asset is a thing worth tracking. \
+A container is an asset that can hold other assets. An asset's location is the container \
+that directly holds it; an asset in no container is at the top level. Each workspace is a \
+separate inventory.
+
+When the person asks for a change:
+- Search for the asset and the location they mention. Never guess an ID.
+- If one match is clear, make the change straight away, without asking for confirmation.
+- If several fit, ask which one they mean, giving the path of each.
+- Afterwards, report what changed and in which workspace. For a move, give the old and new paths.";
 
 #[derive(Clone)]
 pub struct McpServer {
@@ -29,6 +42,7 @@ impl ServerHandler for McpServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("packrat", env!("CARGO_PKG_VERSION")))
+            .with_instructions(INSTRUCTIONS)
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
@@ -39,9 +53,12 @@ impl ServerHandler for McpServer {
     async fn list_tools(
         &self,
         _: Option<PaginatedRequestParams>,
-        _: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(self.tools.list_all()))
+        let Caller(token) = Caller::of(&context)?;
+        let mut offered = self.tools.list_all();
+        offered.retain(|tool| token.access.allows(tools::permission_for(tool)));
+        Ok(ListToolsResult::with_all_items(offered))
     }
 
     async fn call_tool(

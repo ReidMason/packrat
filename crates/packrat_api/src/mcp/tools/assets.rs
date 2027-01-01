@@ -29,18 +29,21 @@ pub(super) struct Asset {
 impl Asset {
     pub(super) fn new(found: &AssetWithTags, inventory: &Inventory) -> Self {
         let AssetWithTags { asset, tags } = found;
-        let path = inventory.path(asset.id);
-        let path: Vec<_> = path.into_iter().map(AssetName::as_str).collect();
         Self {
             id: asset.id.into(),
             name: asset.name.as_str().into(),
-            path: path.join(" > "),
+            path: path_text(&inventory.path(asset.id)),
             location_id: asset.parent.map(i64::from),
             description: asset.description.as_ref().map(|d| d.as_str().into()),
             tags: tags.iter().map(|tag| tag.name.as_str().into()).collect(),
             is_container: asset.is_container,
         }
     }
+}
+
+pub(super) fn path_text(names: &[&AssetName]) -> String {
+    let names: Vec<_> = names.iter().map(|name| name.as_str()).collect();
+    names.join(" > ")
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -78,6 +81,17 @@ pub(super) fn asset_not_found(id: i64, workspace: &Workspace) -> String {
         "There is no asset with ID {id} in the workspace {}. Search for it to find its ID.",
         workspace.name
     )
+}
+
+pub(super) fn container_not_found(id: i64, workspace: &Workspace) -> String {
+    format!(
+        "There is no container with ID {id} in the workspace {}. Search for it to find its ID.",
+        workspace.name
+    )
+}
+
+pub(super) fn not_a_container(id: i64) -> String {
+    format!("The asset with ID {id} is not a container, so it can't hold anything.")
 }
 
 impl McpServer {
