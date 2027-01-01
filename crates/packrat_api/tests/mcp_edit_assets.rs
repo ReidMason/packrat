@@ -265,3 +265,21 @@ async fn database_details_are_not_shown_when_editing_assets() {
 
     assert!(!refusal(&result).contains(DATABASE_ERROR));
 }
+
+#[tokio::test]
+async fn an_edit_that_can_not_be_read_back_is_reported_as_saved() {
+    let home = Home::new("view_and_edit").await;
+    let drill = add_drill(&home).await;
+    home.app.store.take_database_down_after_next_edit();
+
+    let result = edit(&home, drill, json!({ "name": "Saw" })).await;
+
+    assert_eq!(
+        refusal(&result),
+        format!(
+            "The edit to the asset with ID {drill} was saved, but the asset couldn't be read back. Don't make the edit again. Get the asset later to see how it is now."
+        )
+    );
+    home.app.store.bring_database_back();
+    assert_eq!(stored(&home, drill).await["name"], "Saw");
+}

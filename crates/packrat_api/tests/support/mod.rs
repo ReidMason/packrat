@@ -79,6 +79,7 @@ pub struct InMemory {
     last_group_photo_id: AtomicI64,
     hide_users_from_queries: AtomicBool,
     database_down: AtomicBool,
+    database_down_after_edit: AtomicBool,
     refuse_results: AtomicBool,
     denied: Mutex<Vec<PermissionSlug>>,
 }
@@ -89,6 +90,11 @@ impl InMemory {
     /// Fails every user, workspace, asset, tag, draft, group photo and photo operation. Sessions and permissions keep working.
     pub fn take_database_down(&self) {
         self.database_down.store(true, Ordering::Relaxed);
+    }
+
+    /// Saves the next edit to an asset, then fails as `take_database_down` does.
+    pub fn take_database_down_after_next_edit(&self) {
+        self.database_down_after_edit.store(true, Ordering::Relaxed);
     }
 
     pub fn bring_database_back(&self) {
@@ -930,6 +936,9 @@ impl AssetCommandPort for InMemory {
         }
         tags.sort_by_key(|tag| tag.name.normalized());
         asset.apply_partial(changes);
+        if self.database_down_after_edit.swap(false, Ordering::Relaxed) {
+            self.take_database_down();
+        }
         Ok(())
     }
 

@@ -51,6 +51,12 @@ fn edit_refused(err: AssetCommandError, asset_id: i64, workspace: &Workspace) ->
     }
 }
 
+fn saved_but_unread(asset_id: i64) -> String {
+    format!(
+        "The edit to the asset with ID {asset_id} was saved, but the asset couldn't be read back. Don't make the edit again. Get the asset later to see how it is now."
+    )
+}
+
 fn check_no_tag_in_both(added: &[TagName], removed: &[TagName]) -> Result<(), String> {
     let is_removed = |tag: &&TagName| removed.iter().any(|r| r.normalized() == tag.normalized());
     match added.iter().find(is_removed) {
@@ -102,10 +108,9 @@ impl McpServer {
         update_asset(self.state.command.as_ref(), tenant_id, id, changes)
             .await
             .map_err(|err| edit_refused(err, asset_id, &workspace))?;
-        let inventory = self.inventory(&workspace).await?;
-        let edited = inventory
-            .get(id)
-            .ok_or_else(|| asset_not_found(asset_id, &workspace))?;
+        let unread = || saved_but_unread(asset_id);
+        let inventory = self.inventory(&workspace).await.map_err(|_| unread())?;
+        let edited = inventory.get(id).ok_or_else(unread)?;
         Ok(Json(EditedAsset {
             asset: Asset::new(edited, &inventory),
             workspace,
