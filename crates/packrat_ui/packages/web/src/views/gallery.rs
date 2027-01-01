@@ -1,9 +1,9 @@
 //! Every shared component in one place, shown on the debug page of development builds.
 use dioxus::prelude::*;
 use ui::{
-    Alert, Badge, Button, ButtonSize, ButtonVariant, Card, Dialog, EmptyState, Field, Icon, List,
-    ListItem, SearchField, SegmentedControl, Shape, Skeleton, Spinner, Switch, Tone, CONTROL,
-    ROW_LINK,
+    Alert, Badge, Button, ButtonSize, ButtonVariant, Card, CopyField, Dialog, EmptyState, Field,
+    Icon, List, ListItem, SearchField, SegmentedControl, Shape, Skeleton, Spinner, Switch, Tone,
+    CONTROL, ROW_LINK,
 };
 
 #[component]
@@ -56,6 +56,7 @@ pub fn Gallery() -> Element {
                     }
                     div { Button { submit: true, "Save" } }
                 }
+                CopyField { label: "Command", value: "docker compose up -d" }
             }
             Card {
                 title: "Status",

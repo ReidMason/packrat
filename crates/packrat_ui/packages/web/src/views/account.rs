@@ -4,6 +4,7 @@ use ui::{
     SegmentedControl, Skeleton,
 };
 
+use super::access_tokens::AccessTokens;
 use crate::theme::{self, Palette, Theme};
 use crate::{api_client, Route, SignOut};
 
@@ -45,6 +46,7 @@ pub fn Account() -> Element {
                 }
                 PalettePicker {}
             }
+            AccessTokens {}
             div {
                 class: "flex flex-wrap items-center justify-between gap-2",
                 Button {

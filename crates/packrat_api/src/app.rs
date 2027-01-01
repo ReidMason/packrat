@@ -8,7 +8,9 @@ use std::path::PathBuf;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
-use crate::handlers::access_tokens::create_access_token_handler;
+use crate::handlers::access_tokens::{
+    create_access_token_handler, list_access_tokens_handler, revoke_access_token_handler,
+};
 use crate::handlers::assets::{
     create_asset_handler, delete_asset_handler, get_asset_handler, get_asset_photo_handler,
     list_assets_handler, list_child_assets_handler, remove_asset_photo_handler,
@@ -56,7 +58,14 @@ fn api_router(state: AppState) -> Router {
         .route("/logout", post(logout_handler))
         .route("/tenants", post(create_tenant_handler))
         .route("/me/tenants", get(list_my_tenants_handler))
-        .route("/me/access-tokens", post(create_access_token_handler))
+        .route(
+            "/me/access-tokens",
+            get(list_access_tokens_handler).post(create_access_token_handler),
+        )
+        .route(
+            "/me/access-tokens/{id}",
+            delete(revoke_access_token_handler),
+        )
         .route(
             "/tenants/{tenant_id}/permissions",
             get(list_permissions_handler),

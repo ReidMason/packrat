@@ -14,6 +14,9 @@ pub use button::{button_class, Button, ButtonSize, ButtonVariant};
 mod card;
 pub use card::Card;
 
+mod copy_field;
+pub use copy_field::CopyField;
+
 mod dialog;
 pub use dialog::Dialog;
 
