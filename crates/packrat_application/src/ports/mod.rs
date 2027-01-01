@@ -1,3 +1,5 @@
+mod access_token_command_port;
+mod access_token_query_port;
 mod asset_command_port;
 mod asset_query_port;
 mod asset_search_query;
@@ -22,6 +24,8 @@ mod user_query_port;
 mod user_session_command_port;
 mod user_session_query_port;
 
+pub use access_token_command_port::{AccessTokenCommandError, AccessTokenCommandPort};
+pub use access_token_query_port::{AccessTokenQueryError, AccessTokenQueryPort};
 pub use asset_command_port::{AssetCommandError, AssetCommandPort};
 pub use asset_query_port::{AssetQueryError, AssetQueryPort};
 pub use asset_search_query::AssetSearchQuery;

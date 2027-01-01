@@ -43,3 +43,7 @@ _Avoid_: Batch, collage
 **Inbox**:
 The **Drafts** and **Group photos** in a **Workspace** that are still being processed or need a person's attention.
 _Avoid_: Queue, review list
+
+**Access token**:
+A named, revocable credential that lets an AI assistant act for a person, within both its own permissions and theirs.
+_Avoid_: API key, session

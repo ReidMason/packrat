@@ -172,7 +172,7 @@ To build and run the whole thing in Docker instead, use `docker compose up --bui
 | `PACKRAT_MODEL_NAME` | Unset | Model to use, such as `qwen3-vl:8b-instruct` |
 | `PACKRAT_MODEL_API_KEY` | Unset | Sent to the model server as a bearer token |
 | `PACKRAT_MODEL_TIMEOUT_SECONDS` | `120` | How long to wait for a suggestion |
-| `RUST_LOG` | `info,tower_http=debug` | Log filter |
+| `RUST_LOG` | `info,tower_http=debug,rmcp=warn` | Log filter |
 
 ## Layout
 
@@ -181,5 +181,5 @@ To build and run the whole thing in Docker instead, use `docker compose up --bui
 | `crates/packrat_domain` | Domain model, with no IO |
 | `crates/packrat_application` | Use cases, and the ports they depend on |
 | `crates/packrat_infrastructure` | Postgres and model adapters, and migrations |
-| `crates/packrat_api` | HTTP API |
+| `crates/packrat_api` | HTTP API and MCP server |
 | `crates/packrat_ui` | Separate Cargo workspace for the web, desktop and mobile apps |

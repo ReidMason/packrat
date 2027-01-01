@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
+use crate::handlers::access_tokens::create_access_token_handler;
 use crate::handlers::assets::{
     create_asset_handler, delete_asset_handler, get_asset_handler, get_asset_photo_handler,
     list_assets_handler, list_child_assets_handler, remove_asset_photo_handler,
@@ -36,6 +37,7 @@ use crate::handlers::tag_reviews::{
 use crate::handlers::tags::{ensure_tag_handler, search_tags_handler, set_asset_tags_handler};
 use crate::handlers::tenants::{create_tenant_handler, list_my_tenants_handler};
 use crate::handlers::users::create_user_handler;
+use crate::mcp;
 use crate::middleware::require_session;
 use crate::state::AppState;
 use crate::static_ui;
@@ -54,6 +56,7 @@ fn api_router(state: AppState) -> Router {
         .route("/logout", post(logout_handler))
         .route("/tenants", post(create_tenant_handler))
         .route("/me/tenants", get(list_my_tenants_handler))
+        .route("/me/access-tokens", post(create_access_token_handler))
         .route(
             "/tenants/{tenant_id}/permissions",
             get(list_permissions_handler),
@@ -196,7 +199,9 @@ pub fn build_app(
     static_ui: Option<PathBuf>,
     cors_origins: Vec<HeaderValue>,
 ) -> Router {
-    let api = Router::new().nest("/api", api_router(state));
+    let api = Router::new()
+        .nest("/api", api_router(state.clone()))
+        .merge(mcp::router(state));
 
     let mut router = match static_ui {
         Some(root) => static_ui::apply(api, root),

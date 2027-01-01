@@ -4,6 +4,7 @@ mod chat_api_model;
 mod password_hasher;
 mod photo_editor;
 mod postgres;
+mod postgres_access_tokens;
 mod postgres_authorization;
 mod postgres_drafts;
 mod postgres_group_photos;
@@ -25,6 +26,7 @@ pub use photo_editor::BlockingPhotoEditor;
 pub use postgres::{
     PostgresAssetCommand, PostgresAssetQuery, connect_pool, ping_database, run_migrations,
 };
+pub use postgres_access_tokens::PostgresAccessTokens;
 pub use postgres_authorization::PostgresAuthorizationQuery;
 pub use postgres_inbox::PostgresInbox;
 pub use postgres_tags::PostgresTags;

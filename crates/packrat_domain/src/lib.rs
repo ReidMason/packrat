@@ -1,6 +1,7 @@
 pub mod aggregates;
 pub mod permission_slug;
 
+pub use aggregates::access_token;
 pub use aggregates::asset;
 pub use aggregates::draft;
 pub use aggregates::group_photo;

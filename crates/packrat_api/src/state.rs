@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
 use packrat_application::{
-    AssetCommandPort, AssetQueryPort, AuthorizationQueryPort, DetailSuggestionPort,
-    DraftCommandPort, DraftQueryPort, GroupPhotoCommandPort, GroupPhotoQueryPort,
-    PasswordHasherPort, PhotoEditorPort, PhotoQueryPort, QueuePort, ReadinessPort, TagCommandPort,
-    TagQueryPort, TagReviewCommandPort, TagReviewQueryPort, TenantCommandPort,
-    TenantMembershipQueryPort, UserCommandPort, UserQueryPort, UserSessionCommandPort,
-    UserSessionQueryPort,
+    AccessTokenCommandPort, AccessTokenQueryPort, AssetCommandPort, AssetQueryPort,
+    AuthorizationQueryPort, DetailSuggestionPort, DraftCommandPort, DraftQueryPort,
+    GroupPhotoCommandPort, GroupPhotoQueryPort, PasswordHasherPort, PhotoEditorPort,
+    PhotoQueryPort, QueuePort, ReadinessPort, TagCommandPort, TagQueryPort, TagReviewCommandPort,
+    TagReviewQueryPort, TenantCommandPort, TenantMembershipQueryPort, UserCommandPort,
+    UserQueryPort, UserSessionCommandPort, UserSessionQueryPort,
 };
 
 #[derive(Clone)]
@@ -18,6 +18,8 @@ pub struct AppState {
     pub user_query: Arc<dyn UserQueryPort>,
     pub user_session_command: Arc<dyn UserSessionCommandPort>,
     pub user_session_query: Arc<dyn UserSessionQueryPort>,
+    pub access_token_command: Arc<dyn AccessTokenCommandPort>,
+    pub access_token_query: Arc<dyn AccessTokenQueryPort>,
     pub tenant_command: Arc<dyn TenantCommandPort>,
     pub tenant_query: Arc<dyn TenantMembershipQueryPort>,
     pub authorization: Arc<dyn AuthorizationQueryPort>,
