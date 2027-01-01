@@ -894,6 +894,11 @@ impl AssetCommandPort for InMemory {
         if changes.is_container == Some(false) && holds_assets {
             return Err(AssetCommandError::ContainerNotEmpty);
         }
+        let removed = |tag: &Tag| {
+            let mut names = changes.remove_tags.iter();
+            names.any(|name| name.normalized() == tag.name.normalized())
+        };
+        tags.retain(|tag| !removed(tag));
         for name in &changes.add_tags {
             let tag = self.find_or_create_tag(tenant_id, name);
             if !tags.contains(&tag) {

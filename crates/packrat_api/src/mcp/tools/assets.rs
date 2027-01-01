@@ -1,6 +1,7 @@
 use packrat_application::{AssetSearchQuery, AssetWithTags, Inventory, list_assets, search_assets};
 use packrat_domain::PermissionSlug;
 use packrat_domain::asset::{AssetId, AssetName};
+use packrat_domain::tag::TagName;
 use packrat_domain::tenant::TenantId;
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::{tool, tool_router};
@@ -32,7 +33,7 @@ impl Asset {
         Self {
             id: asset.id.into(),
             name: asset.name.as_str().into(),
-            path: path_text(&inventory.path(asset.id)),
+            path: path_text(&inventory.path_in(asset.parent, &asset.name)),
             location_id: asset.parent.map(i64::from),
             description: asset.description.as_ref().map(|d| d.as_str().into()),
             tags: tags.iter().map(|tag| tag.name.as_str().into()).collect(),
@@ -92,6 +93,15 @@ pub(super) fn container_not_found(id: i64, workspace: &Workspace) -> String {
 
 pub(super) fn not_a_container(id: i64) -> String {
     format!("The asset with ID {id} is not a container, so it can't hold anything.")
+}
+
+pub(super) fn parse_name(text: &str) -> Result<AssetName, String> {
+    AssetName::parse(text).ok_or_else(|| "An asset's name can't be blank.".into())
+}
+
+pub(super) fn parse_tags(names: &[String]) -> Result<Vec<TagName>, String> {
+    let parse = |name: &String| TagName::parse(name).map_err(|_| "A tag can't be blank.".into());
+    names.iter().map(parse).collect()
 }
 
 impl McpServer {

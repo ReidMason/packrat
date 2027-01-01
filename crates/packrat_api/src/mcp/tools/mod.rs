@@ -1,4 +1,6 @@
 mod assets;
+mod create_asset;
+mod edit_asset;
 mod move_asset;
 mod workspaces;
 
@@ -11,7 +13,11 @@ use super::server::McpServer;
 
 /// Every tool. Each module adds its own router here.
 pub fn all() -> ToolRouter<McpServer> {
-    McpServer::workspace_tools() + McpServer::find_asset_tools() + McpServer::move_asset_tools()
+    McpServer::workspace_tools()
+        + McpServer::find_asset_tools()
+        + McpServer::create_asset_tools()
+        + McpServer::edit_asset_tools()
+        + McpServer::move_asset_tools()
 }
 
 /// What a token must allow for the tool to be offered. Unmarked tools count as writes.

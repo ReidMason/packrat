@@ -10,6 +10,8 @@ pub struct PartialAsset {
     pub is_container: Option<bool>,
     /// Tags to add to the ones the asset has. Some may not exist yet.
     pub add_tags: Vec<TagName>,
+    /// Tags to take off the asset, if it has them. One that is also added stays.
+    pub remove_tags: Vec<TagName>,
     pub expected: ExpectedAsset,
 }
 

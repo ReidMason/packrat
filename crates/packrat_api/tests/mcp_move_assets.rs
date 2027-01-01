@@ -22,15 +22,6 @@ async fn path(home: &Home, asset: i64) -> String {
     path.as_str().unwrap().into()
 }
 
-async fn tool(home: &Home, name: &str) -> Option<Value> {
-    let (_, reply) = home
-        .app
-        .send_mcp(Some(&home.assistant), "tools/list", json!({}))
-        .await;
-    let tools = reply["result"]["tools"].as_array().unwrap();
-    tools.iter().find(|tool| tool["name"] == name).cloned()
-}
-
 #[tokio::test]
 async fn moving_a_container_takes_its_contents_and_reports_both_paths() {
     let home = Home::new("view_and_edit").await;
@@ -110,7 +101,7 @@ async fn leaving_out_a_location_is_refused_and_not_read_as_the_top_level() {
 async fn the_published_schema_requires_both_locations_and_allows_null() {
     let home = Home::new("view_and_edit").await;
 
-    let tool = tool(&home, "move_asset").await.unwrap();
+    let tool = home.tool("move_asset").await.unwrap();
 
     let schema = &tool["inputSchema"];
     let required = schema["required"].as_array().unwrap();
@@ -280,14 +271,16 @@ async fn write_tools_are_offered_only_to_tokens_that_can_edit() {
     let viewing = Home::new("view").await;
     let editing = Home::new("view_and_edit").await;
 
-    assert!(tool(&viewing, "move_asset").await.is_none());
     for name in ["list_workspaces", "search_assets", "get_asset"] {
-        assert!(tool(&viewing, name).await.is_some(), "{name}");
-        assert!(tool(&editing, name).await.is_some(), "{name}");
+        assert!(viewing.tool(name).await.is_some(), "{name}");
+        assert!(editing.tool(name).await.is_some(), "{name}");
     }
-    let annotations = &tool(&editing, "move_asset").await.unwrap()["annotations"];
-    assert_eq!(annotations["readOnlyHint"], false);
-    assert_eq!(annotations["destructiveHint"], false);
+    for name in ["create_asset", "edit_asset", "move_asset"] {
+        assert!(viewing.tool(name).await.is_none(), "{name}");
+        let annotations = &editing.tool(name).await.unwrap()["annotations"];
+        assert_eq!(annotations["readOnlyHint"], false, "{name}");
+        assert_eq!(annotations["destructiveHint"], false, "{name}");
+    }
 }
 
 #[tokio::test]

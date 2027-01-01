@@ -70,6 +70,9 @@ async fn clients_can_connect_with_either_protocol_lifecycle() {
         "without asking for confirmation",
         "ask which one they mean",
         "report what changed",
+        "Ask before creating a container that does not exist",
+        "turning an asset into a container",
+        "unless they already told you to",
     ] {
         assert!(instructions.as_str().unwrap().contains(rule), "{rule}");
     }

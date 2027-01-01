@@ -71,6 +71,32 @@ pub(crate) async fn add_asset_tags(
     Ok(tags)
 }
 
+/// Takes tags off an asset, ignoring any it does not have.
+pub(crate) async fn remove_asset_tags(
+    conn: &mut PgConnection,
+    tenant_id: TenantId,
+    asset_id: i64,
+    names: &[TagName],
+) -> Result<(), sqlx::Error> {
+    if names.is_empty() {
+        return Ok(());
+    }
+    let normalized: Vec<String> = names.iter().map(TagName::normalized).collect();
+    sqlx::query!(
+        "DELETE FROM asset_tags USING tags
+         WHERE asset_tags.asset_id = $1
+           AND tags.id = asset_tags.tag_id
+           AND tags.tenant_id = $2
+           AND tags.normalized = ANY($3)",
+        asset_id,
+        i64::from(tenant_id),
+        &normalized,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 async fn insert_asset_tags(
     conn: &mut PgConnection,
     asset_id: i64,

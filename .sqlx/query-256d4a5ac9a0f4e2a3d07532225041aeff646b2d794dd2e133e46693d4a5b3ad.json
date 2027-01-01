@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM asset_tags USING tags\n         WHERE asset_tags.asset_id = $1\n           AND tags.id = asset_tags.tag_id\n           AND tags.tenant_id = $2\n           AND tags.normalized = ANY($3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "256d4a5ac9a0f4e2a3d07532225041aeff646b2d794dd2e133e46693d4a5b3ad"
+}

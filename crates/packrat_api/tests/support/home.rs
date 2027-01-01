@@ -51,6 +51,16 @@ impl Home {
         self.app.call_tool(&self.assistant, tool, arguments).await
     }
 
+    /// A tool as the assistant sees it, if it is offered.
+    pub async fn tool(&self, name: &str) -> Option<Value> {
+        let (_, reply) = self
+            .app
+            .send_mcp(Some(&self.assistant), "tools/list", json!({}))
+            .await;
+        let tools = reply["result"]["tools"].as_array().unwrap();
+        tools.iter().find(|tool| tool["name"] == name).cloned()
+    }
+
     pub async fn search(&self, text: &str) -> Value {
         self.call("search_assets", json!({ "text": text })).await
     }

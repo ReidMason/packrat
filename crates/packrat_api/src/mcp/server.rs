@@ -21,6 +21,8 @@ When the person asks for a change:
 - Search for the asset and the location they mention. Never guess an ID.
 - If one match is clear, make the change straight away, without asking for confirmation.
 - If several fit, ask which one they mean, giving the path of each.
+- Ask before creating a container that does not exist, or turning an asset into a container \
+to hold something, unless they already told you to.
 - Afterwards, report what changed and in which workspace. For a move, give the old and new paths.";
 
 #[derive(Clone)]
