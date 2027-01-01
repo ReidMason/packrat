@@ -29,7 +29,7 @@ impl TokenHash {
         Some(Self(bytes))
     }
 
-    pub fn from_login_token_hex(token: &str) -> Option<Self> {
+    pub fn from_token_hex(token: &str) -> Option<Self> {
         let bytes = hex::decode(token.trim()).ok()?;
         if bytes.len() != 32 {
             return None;
@@ -51,9 +51,9 @@ mod tests {
     use super::TokenHash;
 
     #[test]
-    fn from_login_token_hex_matches_generate() {
+    fn from_token_hex_matches_generate() {
         let (stored, hex) = TokenHash::generate();
-        let decoded = TokenHash::from_login_token_hex(&hex).expect("valid hex");
+        let decoded = TokenHash::from_token_hex(&hex).expect("valid hex");
         assert_eq!(decoded, stored);
     }
 }

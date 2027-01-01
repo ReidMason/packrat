@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "a1b2c3d4-packrat-api",
     "name": "Packrat API",
-    "description": "REST API for Packrat inventory (`packrat_api`). Set `base_url` if you use another host/port (`LISTEN_ADDR`).\n\nSuccessful JSON responses use `{ \"data\": ... }`. Error JSON uses `{ \"error\": { \"message\": \"...\" } }`. DELETE success is 204 with no body.\n\n**Auth:** after `POST /api/login`, send `Authorization: Bearer <token>` on all routes except `/api/health`, `/api/ready`, `/api/users`, and `/api/login`. Set collection variable `auth_token` from the login response.\n\n**Workspaces:** `GET /api/me/tenants` lists tenants where the session user has a **`user_roles`** row for that workspace. `POST /api/tenants` creates a tenant and assigns the creator the **Owner** role.\n\n**Assets** are under `/api/tenants/{{tenant_id}}/assets/...`. Tenant-scoped asset routes return **403** when the authenticated user lacks the required permission for that tenant (see each request description).\n\n- **GET /api/health** — liveness (no DB).\n- **GET /api/ready** — readiness (`SELECT 1` on Postgres).\n- **POST /api/users** — register: `email` + `password`; returns `UserDto` (201).\n- **POST /api/login** — email/password; returns `user_id` and opaque `token` on success.\n- **GET /api/me/tenants** — list workspaces for the authenticated user.\n- **GET /api/tenants/:tenant_id/assets** — list active (non-deleted) assets for that tenant.\n- **POST /api/tenants/:tenant_id/assets/search** — search by `name` (exact) and/or `fuzzyname` (case-insensitive substring of the name) and/or `text` (case-insensitive substring of the name or description).\n- **GET /api/tenants/:tenant_id/assets/:id/children** — active rows whose `parent_id` is that id.",
+    "description": "REST API for Packrat inventory (`packrat_api`). Set `base_url` if you use another host/port (`LISTEN_ADDR`).\n\nSuccessful JSON responses use `{ \"data\": ... }`. Error JSON uses `{ \"error\": { \"message\": \"...\" } }`. DELETE success is 204 with no body.\n\n**Auth:** after `POST /api/login`, send `Authorization: Bearer <token>` on all routes except `/api/health`, `/api/ready`, `/api/users`, and `/api/login`. Set collection variable `auth_token` from the login response. Access tokens are only for the MCP server at `/mcp` and get a **401** here.\n\n**Workspaces:** `GET /api/me/tenants` lists tenants where the session user has a **`user_roles`** row for that workspace. `POST /api/tenants` creates a tenant and assigns the creator the **Owner** role.\n\n**Assets** are under `/api/tenants/{{tenant_id}}/assets/...`. Tenant-scoped asset routes return **403** when the authenticated user lacks the required permission for that tenant (see each request description).\n\n- **GET /api/health** — liveness (no DB).\n- **GET /api/ready** — readiness (`SELECT 1` on Postgres).\n- **POST /api/users** — register: `email` + `password`; returns `UserDto` (201).\n- **POST /api/login** — email/password; returns `user_id` and opaque `token` on success.\n- **POST /api/me/access-tokens** — create an access token for an AI assistant; returns its `secret` once.\n- **GET /api/me/access-tokens** — list your active access tokens, without their secrets.\n- **DELETE /api/me/access-tokens/:id** — revoke one of your access tokens.\n- **GET /api/me/tenants** — list workspaces for the authenticated user.\n- **GET /api/tenants/:tenant_id/assets** — list active (non-deleted) assets for that tenant.\n- **POST /api/tenants/:tenant_id/assets/search** — search by `name` (exact) and/or `fuzzyname` (case-insensitive substring of the name) and/or `text` (case-insensitive substring of the name or description).\n- **GET /api/tenants/:tenant_id/assets/:id/children** — active rows whose `parent_id` is that id.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -113,6 +113,59 @@
             ],
             "url": "{{base_url}}/api/me/tenants",
             "description": "Requires `Authorization: Bearer <token>`. Returns `{ \"data\": [ TenantDto, ... ] }` for tenants where the session user has at least one `user_roles` row (workspace membership via roles)."
+          },
+          "response": []
+        },
+        {
+          "name": "Create access token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Claude Code on my laptop\",\n  \"access\": \"view_and_edit\"\n}"
+            },
+            "url": "{{base_url}}/api/me/access-tokens",
+            "description": "Requires `Authorization: Bearer <token>` from Login. Creates an access token that lets an AI assistant use the MCP server at `/mcp`. `access` is `view` or `view_and_edit`. 201: `{ \"data\": { \"id\", \"name\", \"access\", \"created\", \"secret\" } }`. `secret` is returned only here. 400 if the name is empty, 422 for any other `access`."
+          },
+          "response": []
+        },
+        {
+          "name": "List my access tokens",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/me/access-tokens",
+            "description": "Requires `Authorization: Bearer <token>` from Login. Returns `{ \"data\": [ { \"id\", \"name\", \"access\", \"created\" }, ... ] }` for the session user's own active access tokens, newest first. Revoked tokens and secrets are never included."
+          },
+          "response": []
+        },
+        {
+          "name": "Revoke access token",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/me/access-tokens/1",
+            "description": "Requires `Authorization: Bearer <token>` from Login. The access token stops working at `/mcp` immediately. 204 with no body. 404 if it does not exist, is already revoked or belongs to someone else."
           },
           "response": []
         },

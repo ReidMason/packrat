@@ -1,12 +1,10 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use dioxus::prelude::*;
 
-static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+use crate::element_id::use_element_id;
 
 /// The id for a `dialog` element that opens and closes with `open`.
 pub(crate) fn use_modal(open: ReadSignal<bool>) -> String {
-    let id = use_hook(|| format!("dialog-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed)));
+    let id = use_element_id("dialog");
 
     use_effect({
         let id = id.clone();

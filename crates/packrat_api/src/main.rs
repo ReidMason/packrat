@@ -7,10 +7,11 @@ use packrat_api::{
 };
 use packrat_application::DetailSuggestionPort;
 use packrat_infrastructure::{
-    BlockingPasswordHasher, BlockingPhotoEditor, ChatApiModel, PostgresAssetCommand,
-    PostgresAssetQuery, PostgresAuthorizationQuery, PostgresInbox, PostgresReadiness, PostgresTags,
-    PostgresTenantCommand, PostgresTenantQuery, PostgresUserCommand, PostgresUserQuery,
-    PostgresUserSessionCommand, PostgresUserSessionQuery, connect_pool, run_migrations,
+    BlockingPasswordHasher, BlockingPhotoEditor, ChatApiModel, PostgresAccessTokens,
+    PostgresAssetCommand, PostgresAssetQuery, PostgresAuthorizationQuery, PostgresInbox,
+    PostgresReadiness, PostgresTags, PostgresTenantCommand, PostgresTenantQuery,
+    PostgresUserCommand, PostgresUserQuery, PostgresUserSessionCommand, PostgresUserSessionQuery,
+    connect_pool, run_migrations,
 };
 
 /// Must stay below Docker's default 10-second stop timeout.
@@ -62,8 +63,9 @@ async fn shutdown_signal() {
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,tower_http=debug")),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                tracing_subscriber::EnvFilter::new("info,tower_http=debug,rmcp=warn")
+            }),
         )
         .init();
 
@@ -97,6 +99,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let tags = Arc::new(PostgresTags::new(pool.clone()));
     let inbox = Arc::new(PostgresInbox::new(pool.clone()));
+    let access_tokens = Arc::new(PostgresAccessTokens::new(pool.clone()));
     let state = AppState {
         readiness: Arc::new(PostgresReadiness::new(pool.clone())),
         command: Arc::new(PostgresAssetCommand::new(pool.clone())),
@@ -105,6 +108,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         user_query: Arc::new(PostgresUserQuery::new(pool.clone())),
         user_session_command: Arc::new(PostgresUserSessionCommand::new(pool.clone())),
         user_session_query: Arc::new(PostgresUserSessionQuery::new(pool.clone())),
+        access_token_command: access_tokens.clone(),
+        access_token_query: access_tokens,
         tenant_command: Arc::new(PostgresTenantCommand::new(pool.clone())),
         tenant_query: Arc::new(PostgresTenantQuery::new(pool.clone())),
         authorization: Arc::new(PostgresAuthorizationQuery::new(pool)),

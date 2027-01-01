@@ -17,7 +17,7 @@ use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgConnection, PgPool};
 
 use crate::postgres_inbox::{delete_unused_photo, insert_photo};
-use crate::postgres_tags::add_asset_tags;
+use crate::postgres_tags::{add_asset_tags, remove_asset_tags};
 use crate::timestamp::{from_db, to_db};
 
 struct AssetRow {
@@ -271,6 +271,9 @@ impl AssetCommandPort for PostgresAssetCommand {
         if result.rows_affected() == 0 {
             return Err(AssetCommandError::NotFound);
         }
+        remove_asset_tags(&mut tx, tenant_id, id, &changes.remove_tags)
+            .await
+            .map_err(persist_error)?;
         add_asset_tags(&mut tx, tenant_id, id, &changes.add_tags)
             .await
             .map_err(persist_error)?;
@@ -812,6 +815,28 @@ mod postgres_tests {
     }
 
     #[sqlx::test]
+    async fn deleted_assets_are_neither_listed_nor_found_by_search(pool: PgPool) {
+        let tenant_id = insert_test_tenant(&pool).await;
+        let command = PostgresAssetCommand::new(pool.clone());
+        let query = PostgresAssetQuery::new(pool);
+        let old = create(&command, tenant_id, "Old drill", None).await;
+        let new = create(&command, tenant_id, "New drill", None).await;
+        command.delete_asset(tenant_id, old).await.unwrap();
+
+        let search = AssetSearchQuery {
+            text: Some("drill".into()),
+            ..Default::default()
+        };
+        for found in [
+            query.list_active_assets(tenant_id).await.unwrap(),
+            query.search_assets(tenant_id, &search).await.unwrap(),
+        ] {
+            let ids: Vec<_> = found.iter().map(|a| a.asset.id).collect();
+            assert_eq!(ids, [new]);
+        }
+    }
+
+    #[sqlx::test]
     async fn moving_rejects_descendants_and_unusable_parents(pool: PgPool) {
         let tenant_id = insert_test_tenant(&pool).await;
         let other_tenant = insert_test_tenant(&pool).await;
@@ -1099,6 +1124,61 @@ mod postgres_tests {
         assert_eq!(tag_names(&found.tags), ["metal", "Tool"]);
         assert_eq!(found.asset.description, AssetDescription::parse("Chrome"));
         assert_eq!(found.asset.parent, Some(garage));
+    }
+
+    #[sqlx::test]
+    async fn removed_tags_come_off_only_that_asset(pool: PgPool) {
+        let tenant_id = insert_test_tenant(&pool).await;
+        let command = PostgresAssetCommand::new(pool.clone());
+        let query = PostgresAssetQuery::new(pool);
+        let mut ids = Vec::new();
+        for name in ["Spanner", "Drill"] {
+            let asset = tagged(name, &["Tool", "metal", "Old"]);
+            let created = command.create_asset(tenant_id, asset).await.unwrap();
+            ids.push(created.asset.id);
+        }
+
+        let changes = PartialAsset {
+            name: Some(AssetName::from("Wrench")),
+            remove_tags: ["TOOL", "old", "unknown"].map(TagName::from).to_vec(),
+            ..add_tags(&["new", "OLD"])
+        };
+        command
+            .update_asset(tenant_id, ids[0], changes)
+            .await
+            .unwrap();
+
+        let found = query.list_active_assets(tenant_id).await.unwrap();
+        let tags_of = |id| {
+            let found = found.iter().find(|found| found.asset.id == id).unwrap();
+            (found.asset.name.as_str(), tag_names(&found.tags))
+        };
+        assert_eq!(tags_of(ids[0]), ("Wrench", vec!["metal", "new", "Old"]));
+        assert_eq!(tags_of(ids[1]), ("Drill", vec!["metal", "Old", "Tool"]));
+    }
+
+    #[sqlx::test]
+    async fn tags_stay_on_if_another_change_fails(pool: PgPool) {
+        let tenant_id = insert_test_tenant(&pool).await;
+        let command = PostgresAssetCommand::new(pool.clone());
+        let query = PostgresAssetQuery::new(pool);
+        let spanner = command
+            .create_asset(tenant_id, tagged("Spanner", &["Tool"]))
+            .await
+            .unwrap();
+
+        // Postgres rejects NUL in text, so adding fails after the tag is removed.
+        let changes = PartialAsset {
+            remove_tags: vec![TagName::from("Tool")],
+            ..add_tags(&["metal\0"])
+        };
+        let result = command
+            .update_asset(tenant_id, spanner.asset.id, changes)
+            .await;
+
+        assert!(matches!(result, Err(AssetCommandError::Persist(_))));
+        let stored = query.get_asset_by_id(tenant_id, spanner.asset.id).await;
+        assert_eq!(stored.unwrap().unwrap().tags, spanner.tags);
     }
 
     #[sqlx::test]

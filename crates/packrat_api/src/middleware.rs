@@ -5,6 +5,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use packrat_application::authenticate_access_token;
 use packrat_domain::aggregates::user_session::TokenHash;
 use packrat_domain::user::UserId;
 
@@ -33,25 +34,27 @@ fn parse_bearer_token(headers: &HeaderMap) -> Option<String> {
     Some(token.to_string())
 }
 
-pub async fn require_session(
-    State(state): State<AppState>,
-    mut request: Request<Body>,
-    next: Next,
-) -> Response {
-    let unauthorized = (
+fn unauthorized() -> Response {
+    (
         StatusCode::UNAUTHORIZED,
         Json(ErrorBody::message(
             "missing or invalid Authorization: Bearer <token>".to_string(),
         )),
     )
-        .into_response();
+        .into_response()
+}
 
+pub async fn require_session(
+    State(state): State<AppState>,
+    mut request: Request<Body>,
+    next: Next,
+) -> Response {
     let Some(raw) = parse_bearer_token(request.headers()) else {
-        return unauthorized;
+        return unauthorized();
     };
 
-    let Some(token_hash) = TokenHash::from_login_token_hex(&raw) else {
-        return unauthorized;
+    let Some(token_hash) = TokenHash::from_token_hex(&raw) else {
+        return unauthorized();
     };
 
     let session = match state
@@ -61,7 +64,7 @@ pub async fn require_session(
         .await
     {
         Ok(Some(s)) => s,
-        Ok(None) => return unauthorized,
+        Ok(None) => return unauthorized(),
         Err(e) => {
             return internal_error(e).into_response();
         }
@@ -71,6 +74,24 @@ pub async fn require_session(
         user_id: session.user_id,
         token_hash,
     });
+
+    next.run(request).await
+}
+
+pub async fn require_access_token(
+    State(state): State<AppState>,
+    mut request: Request<Body>,
+    next: Next,
+) -> Response {
+    let Some(secret) = parse_bearer_token(request.headers()) else {
+        return unauthorized();
+    };
+
+    match authenticate_access_token(state.access_token_query.as_ref(), &secret).await {
+        Ok(Some(token)) => request.extensions_mut().insert(token),
+        Ok(None) => return unauthorized(),
+        Err(e) => return internal_error(e).into_response(),
+    };
 
     next.run(request).await
 }

@@ -9,6 +9,8 @@ axum = { version = "0.8", features = ["macros", "json"] }
 packrat_application = { path = "../packrat_application" }
 packrat_domain = { path = "../packrat_domain" }
 packrat_infrastructure = { path = "../packrat_infrastructure" }
+rmcp = { version = "3.17.1", default-features = false, features = ["macros", "server", "transport-streamable-http-server"] }
+schemars = "1"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }

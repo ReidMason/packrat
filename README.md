@@ -136,6 +136,26 @@ Each request to the model server contains only:
 
 User details, workspace names, tags, containers and locations are never sent. If a suggested tag matches one you already have, apart from capitals, Packrat uses yours. Requests go only to `PACKRAT_MODEL_URL`; redirects are not followed.
 
+## Connect an AI assistant
+
+Packrat has a built-in MCP server at `/mcp`, so an assistant such as [Claude Code](https://code.claude.com/docs/en/mcp) can use your inventory. There is nothing to set up on the server.
+
+1. Open Packrat at an address the assistant's computer can reach, such as `http://192.168.1.5:3000`. The command in step 3 uses this address.
+2. On the Account page, create an access token. "View only" lets the assistant look things up. "View and edit" lets it make changes too.
+3. Copy the command and run it in a terminal on the assistant's computer. It looks like this:
+
+   ```sh
+   claude mcp add --transport http --scope user packrat "http://192.168.1.5:3000/mcp" --header "Authorization: Bearer packrat_..."
+   ```
+
+4. Run `claude mcp list` to check that it connects.
+
+Other MCP clients work too if they support Streamable HTTP and custom headers. Give them the same address and `Authorization` header.
+
+The token is shown only once. It works in every workspace you belong to, never allows more than you can do yourself, and lasts until you revoke it on the Account page. Signing out does not affect it. To replace one, run `claude mcp remove --scope user packrat` before adding the new one.
+
+Plain HTTP sends the token unencrypted, so anyone who can watch the network can copy it. Use plain HTTP only on a network you trust, and HTTPS everywhere else.
+
 ## Develop
 
 You need Docker and [just](https://just.systems). `nix develop` provides everything else. Without Nix, install stable Rust with the `wasm32-unknown-unknown` target, the [Dioxus CLI](https://dioxuslabs.com/learn/0.7/getting_started/), the Tailwind CSS 4 CLI and `lsof`.
@@ -172,7 +192,7 @@ To build and run the whole thing in Docker instead, use `docker compose up --bui
 | `PACKRAT_MODEL_NAME` | Unset | Model to use, such as `qwen3-vl:8b-instruct` |
 | `PACKRAT_MODEL_API_KEY` | Unset | Sent to the model server as a bearer token |
 | `PACKRAT_MODEL_TIMEOUT_SECONDS` | `120` | How long to wait for a suggestion |
-| `RUST_LOG` | `info,tower_http=debug` | Log filter |
+| `RUST_LOG` | `info,tower_http=debug,rmcp=warn` | Log filter |
 
 ## Layout
 
@@ -181,5 +201,5 @@ To build and run the whole thing in Docker instead, use `docker compose up --bui
 | `crates/packrat_domain` | Domain model, with no IO |
 | `crates/packrat_application` | Use cases, and the ports they depend on |
 | `crates/packrat_infrastructure` | Postgres and model adapters, and migrations |
-| `crates/packrat_api` | HTTP API |
+| `crates/packrat_api` | HTTP API and MCP server |
 | `crates/packrat_ui` | Separate Cargo workspace for the web, desktop and mobile apps |

@@ -1,3 +1,4 @@
+pub mod access_token;
 pub mod asset;
 pub mod draft;
 pub mod group_photo;

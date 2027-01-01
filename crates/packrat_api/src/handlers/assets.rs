@@ -245,6 +245,7 @@ pub async fn update_asset_handler(
         parent: body.parent_id.map(|parent| parent.map(AssetId::from)),
         is_container: body.is_container,
         add_tags: parse_tags(&body.add_tags)?,
+        remove_tags: Vec::new(),
         expected: ExpectedAsset {
             description: body.expected.description.map(parse_description),
             parent: body

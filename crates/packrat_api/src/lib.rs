@@ -4,6 +4,7 @@ mod config;
 mod dto;
 mod error;
 mod handlers;
+mod mcp;
 mod middleware;
 mod queue_worker;
 mod state;

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE access_tokens SET revoked = NOW()\n            WHERE id = $1 AND user_id = $2 AND revoked IS NULL\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d5fe2fe83c761ad8150cf4f3173d0af5142ae1fb19a8a8a1bf8b893da59a9663"
+}

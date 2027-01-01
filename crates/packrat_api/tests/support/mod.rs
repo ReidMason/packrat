@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -14,6 +15,7 @@ use http_body_util::BodyExt;
 use packrat_api::{AppState, Progress, QueueWorker, build_app};
 use packrat_application::*;
 use packrat_domain::PermissionSlug;
+use packrat_domain::access_token::{AccessToken, AccessTokenId, NewAccessToken};
 use packrat_domain::aggregates::partial_asset::PartialAsset;
 use packrat_domain::aggregates::user_session::{TokenHash, UserSession};
 use packrat_domain::asset::{AssetId, AssetTimestamp, NewAsset};
@@ -25,10 +27,12 @@ use packrat_domain::tag_review::{TagReview, TagReviewId, TagReviewState};
 use packrat_domain::tenant::{Tenant, TenantId, TenantName};
 use packrat_domain::user::{Email, PasswordHash, User, UserId};
 use packrat_infrastructure::{BlockingPasswordHasher, BlockingPhotoEditor};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 use tower::ServiceExt;
+
+pub mod home;
 
 type EntryKey = (&'static str, i64);
 
@@ -50,10 +54,17 @@ struct StoredClaim {
     renewed: Instant,
 }
 
+struct Workspace {
+    tenant: Tenant,
+    members: HashMap<UserId, Vec<PermissionSlug>>,
+}
+
 #[derive(Default)]
 pub struct InMemory {
+    workspaces: Mutex<Vec<Workspace>>,
     users: Mutex<Vec<User>>,
     sessions: Mutex<Vec<UserSession>>,
+    access_tokens: Mutex<Vec<(TokenHash, AccessToken)>>,
     assets: Mutex<Vec<AssetWithTags>>,
     tags: Mutex<Vec<Tag>>,
     drafts: Mutex<Vec<Draft>>,
@@ -68,6 +79,7 @@ pub struct InMemory {
     last_group_photo_id: AtomicI64,
     hide_users_from_queries: AtomicBool,
     database_down: AtomicBool,
+    database_down_after_edit: AtomicBool,
     refuse_results: AtomicBool,
     denied: Mutex<Vec<PermissionSlug>>,
 }
@@ -75,9 +87,14 @@ pub struct InMemory {
 pub const DATABASE_ERROR: &str = "connection to 10.0.0.5 refused";
 
 impl InMemory {
-    /// Fails every user, asset, tag, draft, group photo and photo operation. Sessions and permissions keep working.
+    /// Fails every user, workspace, asset, tag, draft, group photo and photo operation. Sessions and permissions keep working.
     pub fn take_database_down(&self) {
         self.database_down.store(true, Ordering::Relaxed);
+    }
+
+    /// Saves the next edit to an asset, then fails as `take_database_down` does.
+    pub fn take_database_down_after_next_edit(&self) {
+        self.database_down_after_edit.store(true, Ordering::Relaxed);
     }
 
     pub fn bring_database_back(&self) {
@@ -91,6 +108,33 @@ impl InMemory {
 
     pub fn deny(&self, permission: PermissionSlug) {
         self.denied.lock().unwrap().push(permission);
+    }
+
+    /// Until a test adds a workspace, everyone may do everything in any workspace ID.
+    pub fn add_workspace(&self, name: &str) -> TenantId {
+        let mut workspaces = self.workspaces.lock().unwrap();
+        let id = TenantId::from(workspaces.len() as i64 + 1);
+        let now = AssetTimestamp::now();
+        workspaces.push(Workspace {
+            tenant: Tenant::new(id, TenantName::from(name), now, now),
+            members: HashMap::new(),
+        });
+        id
+    }
+
+    /// Adds a member, or changes what an existing one may do.
+    pub fn set_member(&self, workspace: TenantId, user: UserId, permissions: &[PermissionSlug]) {
+        let mut workspaces = self.workspaces.lock().unwrap();
+        let found = workspaces.iter_mut().find(|w| w.tenant.id == workspace);
+        let members = &mut found.unwrap().members;
+        members.insert(user, permissions.to_vec());
+    }
+
+    pub fn revoke_access_tokens(&self, user: UserId) {
+        let mut tokens = self.access_tokens.lock().unwrap();
+        for (_, token) in tokens.iter_mut().filter(|(_, t)| t.user_id == user) {
+            token.revoked = Some(AssetTimestamp::now());
+        }
     }
 
     fn check<E>(&self, error: impl FnOnce(String) -> E) -> Result<(), E> {
@@ -409,7 +453,12 @@ impl TestApp {
 
     /// The same stored data after the host restarts the server with another model setting.
     pub fn restarted(&self, model: Option<Arc<FakeModel>>) -> Self {
-        Self::over(self.store.clone(), true, &[], model)
+        Self::over(self.store.clone(), true, &[], model, None)
+    }
+
+    /// Also serves the web app from the folder.
+    pub fn with_static_ui(root: PathBuf) -> Self {
+        Self::over(Arc::default(), true, &[], None, Some(root))
     }
 
     /// Runs the worker for one draft or group photo. Returns whether there was one to process.
@@ -436,7 +485,7 @@ impl TestApp {
         cors_origins: &[&'static str],
         model: Option<Arc<FakeModel>>,
     ) -> Self {
-        Self::over(Arc::default(), signup_enabled, cors_origins, model)
+        Self::over(Arc::default(), signup_enabled, cors_origins, model, None)
     }
 
     fn over(
@@ -444,6 +493,7 @@ impl TestApp {
         signup_enabled: bool,
         cors_origins: &[&'static str],
         model: Option<Arc<FakeModel>>,
+        static_ui: Option<PathBuf>,
     ) -> Self {
         let state = AppState {
             readiness: store.clone(),
@@ -453,6 +503,8 @@ impl TestApp {
             user_query: store.clone(),
             user_session_command: store.clone(),
             user_session_query: store.clone(),
+            access_token_command: store.clone(),
+            access_token_query: store.clone(),
             tenant_command: store.clone(),
             tenant_query: store.clone(),
             authorization: store.clone(),
@@ -477,7 +529,7 @@ impl TestApp {
             stop: watch::Sender::new(false),
             router: build_app(
                 state,
-                None,
+                static_ui,
                 cors_origins
                     .iter()
                     .copied()
@@ -488,10 +540,77 @@ impl TestApp {
     }
 
     pub fn sign_in(&self) -> String {
+        self.sign_in_as(UserId::from(1))
+    }
+
+    pub fn sign_in_as(&self, user: UserId) -> String {
         let (hash, token) = TokenHash::generate();
-        let session = UserSession::new(hash, UserId::from(1), 1);
+        let session = UserSession::new(hash, user, 1);
         self.store.sessions.lock().unwrap().push(session);
         token
+    }
+
+    /// Creates an access token for the user. `access` is `view` or `view_and_edit`.
+    pub async fn connect_assistant(&self, user: UserId, access: &str) -> String {
+        let session = self.sign_in_as(user);
+        let request = json!({ "name": "Laptop", "access": access });
+        let (status, body) = self
+            .send(
+                Method::POST,
+                "/api/me/access-tokens",
+                Some(&session),
+                request,
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED);
+        body["data"]["secret"].as_str().unwrap().to_string()
+    }
+
+    /// Sends one MCP message and returns the whole JSON-RPC reply.
+    pub async fn send_mcp(
+        &self,
+        credential: Option<&str>,
+        method: &str,
+        params: Value,
+    ) -> (StatusCode, Value) {
+        self.send_mcp_with(credential, &[("host", "localhost:3000")], method, params)
+            .await
+    }
+
+    pub async fn send_mcp_with(
+        &self,
+        credential: Option<&str>,
+        headers: &[(&str, &str)],
+        method: &str,
+        params: Value,
+    ) -> (StatusCode, Value) {
+        let mut request = Request::builder()
+            .method(Method::POST)
+            .uri("/mcp")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        if let Some(credential) = credential {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {credential}"));
+        }
+        let message = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        let request = request.body(Body::from(message.to_string())).unwrap();
+        let (parts, body) = self.respond(request).await.into_parts();
+        let bytes = body.collect().await.unwrap().to_bytes();
+        (
+            parts.status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    /// Calls an MCP tool and returns its result, which may be a tool error.
+    pub async fn call_tool(&self, credential: &str, tool: &str, arguments: Value) -> Value {
+        let params = json!({ "name": tool, "arguments": arguments });
+        let (status, reply) = self.send_mcp(Some(credential), "tools/call", params).await;
+        assert_eq!(status, StatusCode::OK);
+        reply["result"].clone()
     }
 
     pub async fn respond(&self, request: Request<Body>) -> Response {
@@ -622,6 +741,61 @@ impl UserSessionQueryPort for InMemory {
 }
 
 #[async_trait]
+impl AccessTokenCommandPort for InMemory {
+    async fn create_access_token(
+        &self,
+        token: NewAccessToken,
+    ) -> Result<AccessToken, AccessTokenCommandError> {
+        let created = AccessToken {
+            id: AccessTokenId::from(self.next_id()),
+            user_id: token.user_id,
+            name: token.name,
+            access: token.access,
+            created: AssetTimestamp::now(),
+            revoked: None,
+        };
+        let mut tokens = self.access_tokens.lock().unwrap();
+        tokens.push((token.token_hash, created.clone()));
+        Ok(created)
+    }
+
+    async fn revoke_access_token(
+        &self,
+        user_id: UserId,
+        id: AccessTokenId,
+    ) -> Result<(), AccessTokenCommandError> {
+        let mut tokens = self.access_tokens.lock().unwrap();
+        let mut tokens = tokens.iter_mut().map(|(_, token)| token);
+        let found = tokens.find(|t| t.id == id && t.user_id == user_id && !t.is_revoked());
+        let token = found.ok_or(AccessTokenCommandError::NotFound)?;
+        token.revoked = Some(AssetTimestamp::now());
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl AccessTokenQueryPort for InMemory {
+    async fn get_access_token_by_hash(
+        &self,
+        hash: &TokenHash,
+    ) -> Result<Option<AccessToken>, AccessTokenQueryError> {
+        let tokens = self.access_tokens.lock().unwrap();
+        let found = tokens.iter().find(|(stored, _)| stored == hash);
+        Ok(found.map(|(_, token)| token.clone()))
+    }
+
+    async fn list_active_access_tokens(
+        &self,
+        user_id: UserId,
+    ) -> Result<Vec<AccessToken>, AccessTokenQueryError> {
+        let tokens = self.access_tokens.lock().unwrap();
+        let newest_first = tokens.iter().rev().map(|(_, token)| token);
+        let active = newest_first.filter(|t| t.user_id == user_id && !t.is_revoked());
+        Ok(active.cloned().collect())
+    }
+}
+
+#[async_trait]
 impl ReadinessPort for InMemory {
     async fn check_database(&self) -> Result<(), String> {
         Ok(())
@@ -630,15 +804,32 @@ impl ReadinessPort for InMemory {
 
 #[async_trait]
 impl TenantCommandPort for InMemory {
-    async fn create_tenant(&self, _: UserId, _: TenantName) -> Result<Tenant, TenantCommandError> {
-        unimplemented!()
+    async fn create_tenant(
+        &self,
+        user_id: UserId,
+        name: TenantName,
+    ) -> Result<Tenant, TenantCommandError> {
+        self.check(TenantCommandError::Persist)?;
+        let id = self.add_workspace(name.as_str().trim());
+        self.set_member(id, user_id, &PermissionSlug::ALL);
+        let workspaces = self.workspaces.lock().unwrap();
+        let created = workspaces.iter().find(|w| w.tenant.id == id);
+        Ok(created.unwrap().tenant.clone())
     }
 }
 
 #[async_trait]
 impl TenantMembershipQueryPort for InMemory {
-    async fn list_tenants_for_user(&self, _: UserId) -> Result<Vec<Tenant>, String> {
-        unimplemented!()
+    async fn list_tenants_for_user(&self, user_id: UserId) -> Result<Vec<Tenant>, String> {
+        self.check(|e| e)?;
+        let workspaces = self.workspaces.lock().unwrap();
+        let mut tenants: Vec<_> = workspaces
+            .iter()
+            .filter(|w| w.members.contains_key(&user_id))
+            .map(|w| w.tenant.clone())
+            .collect();
+        tenants.sort_by_key(|t| t.name.as_str().to_lowercase());
+        Ok(tenants)
     }
 }
 
@@ -646,11 +837,22 @@ impl TenantMembershipQueryPort for InMemory {
 impl AuthorizationQueryPort for InMemory {
     async fn user_has_permission(
         &self,
-        _: UserId,
-        _: TenantId,
+        user_id: UserId,
+        tenant_id: TenantId,
         permission: PermissionSlug,
     ) -> Result<bool, String> {
-        Ok(!self.denied.lock().unwrap().contains(&permission))
+        if self.denied.lock().unwrap().contains(&permission) {
+            return Ok(false);
+        }
+        let workspaces = self.workspaces.lock().unwrap();
+        if workspaces.is_empty() {
+            return Ok(true);
+        }
+        Ok(workspaces
+            .iter()
+            .find(|w| w.tenant.id == tenant_id)
+            .and_then(|w| w.members.get(&user_id))
+            .is_some_and(|held| held.contains(&permission)))
     }
 }
 
@@ -721,6 +923,11 @@ impl AssetCommandPort for InMemory {
         if changes.is_container == Some(false) && holds_assets {
             return Err(AssetCommandError::ContainerNotEmpty);
         }
+        let removed = |tag: &Tag| {
+            let mut names = changes.remove_tags.iter();
+            names.any(|name| name.normalized() == tag.name.normalized())
+        };
+        tags.retain(|tag| !removed(tag));
         for name in &changes.add_tags {
             let tag = self.find_or_create_tag(tenant_id, name);
             if !tags.contains(&tag) {
@@ -729,6 +936,9 @@ impl AssetCommandPort for InMemory {
         }
         tags.sort_by_key(|tag| tag.name.normalized());
         asset.apply_partial(changes);
+        if self.database_down_after_edit.swap(false, Ordering::Relaxed) {
+            self.take_database_down();
+        }
         Ok(())
     }
 
