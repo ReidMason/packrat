@@ -14,6 +14,18 @@ fn with_bearer(req: RequestBuilder, token: Option<&str>) -> RequestBuilder {
     }
 }
 
+/// Sends as the signed-in person, and ends their session in the app if the server rejects it.
+async fn send_as(
+    req: RequestBuilder,
+    token: Option<&str>,
+) -> Result<reqwest::Response, reqwest::Error> {
+    let resp = with_bearer(req, token).send().await?;
+    if let (StatusCode::UNAUTHORIZED, Some(token)) = (resp.status(), token) {
+        crate::session::reject(token);
+    }
+    Ok(resp)
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct SuccessBody<T> {
     pub data: T,
@@ -461,8 +473,7 @@ pub async fn list_assets(
     token: Option<&str>,
 ) -> Result<Vec<AssetDto>, String> {
     let url = tenant_assets_base(base, tenant_id);
-    let resp = with_bearer(reqwest::Client::new().get(&url), token)
-        .send()
+    let resp = send_as(reqwest::Client::new().get(&url), token)
         .await
         .map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
@@ -479,8 +490,7 @@ pub async fn get_asset(
     token: Option<&str>,
 ) -> Result<AssetDto, String> {
     let url = format!("{}/{}", tenant_assets_base(base, tenant_id), id);
-    let resp = with_bearer(reqwest::Client::new().get(&url), token)
-        .send()
+    let resp = send_as(reqwest::Client::new().get(&url), token)
         .await
         .map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
@@ -497,8 +507,7 @@ pub async fn create_asset(
     token: Option<&str>,
 ) -> Result<AssetDto, String> {
     let url = tenant_assets_base(base, tenant_id);
-    let resp = with_bearer(reqwest::Client::new().post(&url).json(body), token)
-        .send()
+    let resp = send_as(reqwest::Client::new().post(&url).json(body), token)
         .await
         .map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
@@ -516,8 +525,7 @@ pub async fn update_asset(
     token: Option<&str>,
 ) -> Result<(), String> {
     let url = format!("{}/{}", tenant_assets_base(base, tenant_id), id);
-    let resp = with_bearer(reqwest::Client::new().patch(&url).json(body), token)
-        .send()
+    let resp = send_as(reqwest::Client::new().patch(&url).json(body), token)
         .await
         .map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
@@ -560,8 +568,7 @@ pub async fn delete_asset(
     token: Option<&str>,
 ) -> Result<(), String> {
     let url = format!("{}/{}", tenant_assets_base(base, tenant_id), id);
-    let resp = with_bearer(reqwest::Client::new().delete(&url), token)
-        .send()
+    let resp = send_as(reqwest::Client::new().delete(&url), token)
         .await
         .map_err(|e| e.to_string())?;
     if resp.status() == reqwest::StatusCode::NO_CONTENT {
@@ -624,8 +631,7 @@ pub async fn login(base: &str, email: String, password: String) -> Result<LoginD
 
 pub async fn logout(base: &str, token: &str) -> Result<(), String> {
     let url = format!("{}/api/logout", http_base(base));
-    let resp = with_bearer(reqwest::Client::new().post(&url), Some(token))
-        .send()
+    let resp = send_as(reqwest::Client::new().post(&url), Some(token))
         .await
         .map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
@@ -636,8 +642,7 @@ pub async fn logout(base: &str, token: &str) -> Result<(), String> {
 
 pub async fn list_my_tenants(base: &str, token: Option<&str>) -> Result<Vec<TenantDto>, String> {
     let url = format!("{}/api/me/tenants", http_base(base));
-    let resp = with_bearer(reqwest::Client::new().get(&url), token)
-        .send()
+    let resp = send_as(reqwest::Client::new().get(&url), token)
         .await
         .map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
@@ -672,8 +677,7 @@ pub async fn search_tags(
     token: Option<&str>,
 ) -> Result<Vec<TagDto>, String> {
     let url = tenant_tags_search_url(base, tenant_id);
-    let resp = with_bearer(reqwest::Client::new().post(&url).json(body), token)
-        .send()
+    let resp = send_as(reqwest::Client::new().post(&url).json(body), token)
         .await
         .map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
@@ -692,8 +696,7 @@ pub async fn ensure_tag(
 ) -> Result<TagDto, String> {
     let url = tenant_tags_url(base, tenant_id);
     let body = EnsureTagRequest { name };
-    let resp = with_bearer(reqwest::Client::new().post(&url).json(&body), token)
-        .send()
+    let resp = send_as(reqwest::Client::new().post(&url).json(&body), token)
         .await
         .map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
@@ -713,8 +716,7 @@ pub async fn set_asset_tags(
 ) -> Result<(), String> {
     let url = asset_tags_url(base, tenant_id, asset_id);
     let body = SetAssetTagsRequest { tag_ids };
-    let resp = with_bearer(reqwest::Client::new().put(&url).json(&body), token)
-        .send()
+    let resp = send_as(reqwest::Client::new().put(&url).json(&body), token)
         .await
         .map_err(|e| e.to_string())?;
     if resp.status() == reqwest::StatusCode::NO_CONTENT {
@@ -733,8 +735,7 @@ pub async fn create_tenant(
 ) -> Result<TenantDto, String> {
     let url = format!("{}/api/tenants", http_base(base));
     let body = CreateTenantRequest { name };
-    let resp = with_bearer(reqwest::Client::new().post(&url).json(&body), token)
-        .send()
+    let resp = send_as(reqwest::Client::new().post(&url).json(&body), token)
         .await
         .map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
@@ -745,10 +746,7 @@ pub async fn create_tenant(
 }
 
 async fn send(req: RequestBuilder, token: Option<&str>) -> Result<reqwest::Response, String> {
-    let resp = with_bearer(req, token)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+    let resp = send_as(req, token).await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(map_api_error(resp).await);
     }
@@ -808,8 +806,7 @@ pub async fn inbox_size(
 }
 
 async fn count(url: String, token: Option<&str>) -> Result<Option<usize>, String> {
-    let resp = with_bearer(reqwest::Client::new().get(url), token)
-        .send()
+    let resp = send_as(reqwest::Client::new().get(url), token)
         .await
         .map_err(|e| e.to_string())?;
     if resp.status() == StatusCode::FORBIDDEN {
@@ -929,10 +926,7 @@ async fn send_about_draft(
     req: RequestBuilder,
     token: Option<&str>,
 ) -> Result<reqwest::Response, DraftError> {
-    let resp = with_bearer(req, token)
-        .send()
-        .await
-        .map_err(DraftError::other)?;
+    let resp = send_as(req, token).await.map_err(DraftError::other)?;
     match resp.status() {
         status if status.is_success() => Ok(resp),
         StatusCode::NOT_FOUND => Err(DraftError::AlreadyHandled(map_api_error(resp).await)),

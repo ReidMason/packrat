@@ -64,6 +64,10 @@ impl Uploads {
         }
     }
 
+    pub fn would_lose_photos(self) -> bool {
+        self.progress.peek().is_some() || !self.failed.peek().is_empty()
+    }
+
     /// Drops what the next person to sign in should not see.
     pub fn forget(mut self) {
         self.failed.set(vec![]);

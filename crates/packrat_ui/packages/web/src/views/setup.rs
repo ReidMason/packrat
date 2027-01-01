@@ -1,7 +1,10 @@
 use dioxus::prelude::*;
-use ui::{Alert, Button, ButtonVariant, Field, Icon, List, ListItem, Shape, CONTROL, ROW_LINK};
+use ui::{
+    Alert, Button, ButtonVariant, Field, Icon, List, ListItem, Shape, Tone, CONTROL, ROW_LINK,
+};
 
 use crate::api_client::{self, TenantDto};
+use crate::session::Expired;
 use crate::Route;
 
 const MIN_PASSWORD: usize = 8;
@@ -20,6 +23,7 @@ struct Session {
     api_base: Signal<String>,
     auth_token: Signal<Option<String>>,
     active_tenant: Signal<Option<i64>>,
+    expired: Signal<Option<Expired>>,
     phase: Signal<Phase>,
     email: Signal<String>,
     workspaces: Signal<Vec<TenantDto>>,
@@ -56,6 +60,7 @@ impl Session {
         let token = api_client::login(&base, email, password).await?.token;
         crate::api_base::persist_auth_token(&token);
         self.auth_token.set(Some(token.clone()));
+        self.expired.set(None);
 
         match api_client::list_my_tenants(&base, Some(&token)).await {
             Ok(list) if list.len() == 1 => self.open_workspace(list[0].id),
@@ -94,6 +99,7 @@ pub fn Setup() -> Element {
         api_base: use_context(),
         auth_token: use_context(),
         active_tenant: use_context(),
+        expired: use_context(),
         phase: use_signal(|| Phase::SignIn),
         email: use_signal(String::new),
         workspaces: use_signal(Vec::new),
@@ -176,6 +182,16 @@ fn Credentials(session: Session, registering: bool) -> Element {
     rsx! {
         Step {
             title: if registering { "Create an account" } else { "Sign in" },
+            if let Some(expired) = (session.expired)().filter(|_| !registering) {
+                Alert {
+                    tone: Tone::Warning,
+                    title: "Your session has expired",
+                    "Sign in again to carry on."
+                    if expired.lost_changes {
+                        " Your latest photos or edits may not have been saved."
+                    }
+                }
+            }
             form {
                 class: "grid gap-4",
                 novalidate: true,

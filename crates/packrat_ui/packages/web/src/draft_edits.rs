@@ -211,6 +211,13 @@ impl DraftEdits {
         self.start(id);
     }
 
+    #[cfg(test)]
+    pub fn add_unsaved(mut self, to: SaveTo, changes: DraftChanges) {
+        let mut edits = LocalEdits::new(to);
+        edits.add(changes);
+        self.local.write().insert(edits.to.draft_id, edits);
+    }
+
     /// Tries again to save what failed.
     pub fn retry(self, draft_id: i64) {
         self.start(draft_id);
@@ -240,7 +247,6 @@ impl DraftEdits {
         local.get(&draft_id).map_or(shown, |e| e.seen(shown))
     }
 
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub fn would_lose_edits(self) -> bool {
         self.local.peek().values().any(LocalEdits::is_unsaved)
     }
