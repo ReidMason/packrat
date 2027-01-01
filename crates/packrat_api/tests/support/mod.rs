@@ -750,6 +750,19 @@ impl AccessTokenCommandPort for InMemory {
         tokens.push((token.token_hash, created.clone()));
         Ok(created)
     }
+
+    async fn revoke_access_token(
+        &self,
+        user_id: UserId,
+        id: AccessTokenId,
+    ) -> Result<(), AccessTokenCommandError> {
+        let mut tokens = self.access_tokens.lock().unwrap();
+        let mut tokens = tokens.iter_mut().map(|(_, token)| token);
+        let found = tokens.find(|t| t.id == id && t.user_id == user_id && !t.is_revoked());
+        let token = found.ok_or(AccessTokenCommandError::NotFound)?;
+        token.revoked = Some(AssetTimestamp::now());
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -761,6 +774,16 @@ impl AccessTokenQueryPort for InMemory {
         let tokens = self.access_tokens.lock().unwrap();
         let found = tokens.iter().find(|(stored, _)| stored == hash);
         Ok(found.map(|(_, token)| token.clone()))
+    }
+
+    async fn list_active_access_tokens(
+        &self,
+        user_id: UserId,
+    ) -> Result<Vec<AccessToken>, AccessTokenQueryError> {
+        let tokens = self.access_tokens.lock().unwrap();
+        let newest_first = tokens.iter().rev().map(|(_, token)| token);
+        let active = newest_first.filter(|t| t.user_id == user_id && !t.is_revoked());
+        Ok(active.cloned().collect())
     }
 }
 

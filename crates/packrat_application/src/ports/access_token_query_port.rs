@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use packrat_domain::access_token::AccessToken;
+use packrat_domain::user::UserId;
 use packrat_domain::user_session::TokenHash;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -24,4 +25,10 @@ pub trait AccessTokenQueryPort: Send + Sync {
         &self,
         hash: &TokenHash,
     ) -> Result<Option<AccessToken>, AccessTokenQueryError>;
+
+    /// Newest first, without revoked ones.
+    async fn list_active_access_tokens(
+        &self,
+        user_id: UserId,
+    ) -> Result<Vec<AccessToken>, AccessTokenQueryError>;
 }

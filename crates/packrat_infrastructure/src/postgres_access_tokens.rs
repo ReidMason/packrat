@@ -33,6 +33,34 @@ fn access_from_slugs(stored: &[String]) -> Option<TokenAccess> {
         .find(|access| slugs(*access) == stored)
 }
 
+struct AccessTokenRow {
+    id: i64,
+    user_id: i64,
+    name: String,
+    permissions: Vec<String>,
+    created: Timestamp,
+    revoked: Option<Timestamp>,
+}
+
+impl TryFrom<AccessTokenRow> for AccessToken {
+    type Error = AccessTokenQueryError;
+
+    fn try_from(row: AccessTokenRow) -> Result<Self, Self::Error> {
+        let invalid = |what: &str| {
+            let id = row.id;
+            AccessTokenQueryError::Infrastructure(format!("access token {id} has invalid {what}"))
+        };
+        Ok(Self {
+            id: AccessTokenId::from(row.id),
+            user_id: UserId::from(row.user_id),
+            name: AccessTokenName::parse(&row.name).ok_or_else(|| invalid("name"))?,
+            access: access_from_slugs(&row.permissions).ok_or_else(|| invalid("permissions"))?,
+            created: from_db(row.created),
+            revoked: row.revoked.map(from_db),
+        })
+    }
+}
+
 #[async_trait]
 impl AccessTokenCommandPort for PostgresAccessTokens {
     async fn create_access_token(
@@ -63,6 +91,29 @@ impl AccessTokenCommandPort for PostgresAccessTokens {
             revoked: None,
         })
     }
+
+    async fn revoke_access_token(
+        &self,
+        user_id: UserId,
+        id: AccessTokenId,
+    ) -> Result<(), AccessTokenCommandError> {
+        let result = sqlx::query!(
+            r#"
+            UPDATE access_tokens SET revoked = NOW()
+            WHERE id = $1 AND user_id = $2 AND revoked IS NULL
+            "#,
+            i64::from(id),
+            i64::from(user_id),
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(|e| AccessTokenCommandError::Persist(e.to_string()))?;
+
+        if result.rows_affected() == 0 {
+            return Err(AccessTokenCommandError::NotFound);
+        }
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -71,7 +122,8 @@ impl AccessTokenQueryPort for PostgresAccessTokens {
         &self,
         hash: &TokenHash,
     ) -> Result<Option<AccessToken>, AccessTokenQueryError> {
-        let row = sqlx::query!(
+        let row = sqlx::query_as!(
+            AccessTokenRow,
             r#"
             SELECT id, user_id, name, permissions,
                 created AS "created: Timestamp", revoked AS "revoked: Timestamp"
@@ -84,21 +136,29 @@ impl AccessTokenQueryPort for PostgresAccessTokens {
         .await
         .map_err(|e| AccessTokenQueryError::Infrastructure(e.to_string()))?;
 
-        let Some(row) = row else {
-            return Ok(None);
-        };
-        let invalid = |what: &str| {
-            let id = row.id;
-            AccessTokenQueryError::Infrastructure(format!("access token {id} has invalid {what}"))
-        };
-        Ok(Some(AccessToken {
-            id: AccessTokenId::from(row.id),
-            user_id: UserId::from(row.user_id),
-            name: AccessTokenName::parse(&row.name).ok_or_else(|| invalid("name"))?,
-            access: access_from_slugs(&row.permissions).ok_or_else(|| invalid("permissions"))?,
-            created: from_db(row.created),
-            revoked: row.revoked.map(from_db),
-        }))
+        row.map(AccessToken::try_from).transpose()
+    }
+
+    async fn list_active_access_tokens(
+        &self,
+        user_id: UserId,
+    ) -> Result<Vec<AccessToken>, AccessTokenQueryError> {
+        let rows = sqlx::query_as!(
+            AccessTokenRow,
+            r#"
+            SELECT id, user_id, name, permissions,
+                created AS "created: Timestamp", revoked AS "revoked: Timestamp"
+            FROM access_tokens
+            WHERE user_id = $1 AND revoked IS NULL
+            ORDER BY created DESC, id DESC
+            "#,
+            i64::from(user_id),
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| AccessTokenQueryError::Infrastructure(e.to_string()))?;
+
+        rows.into_iter().map(AccessToken::try_from).collect()
     }
 }
 
@@ -112,11 +172,12 @@ mod tests {
     use crate::postgres_user::PostgresUserCommand;
 
     async fn create_user(pool: &PgPool) -> UserId {
+        create_user_with_email(pool, "token-user@example.com").await
+    }
+
+    async fn create_user_with_email(pool: &PgPool, email: &str) -> UserId {
         PostgresUserCommand::new(pool.clone())
-            .create_user(
-                Email::from("token-user@example.com"),
-                PasswordHash::generate("pw").unwrap(),
-            )
+            .create_user(Email::from(email), PasswordHash::generate("pw").unwrap())
             .await
             .unwrap()
             .id
@@ -170,18 +231,56 @@ mod tests {
     #[sqlx::test]
     async fn a_revoked_token_is_found_as_revoked(pool: PgPool) {
         let user_id = create_user(&pool).await;
-        let tokens = PostgresAccessTokens::new(pool.clone());
+        let tokens = PostgresAccessTokens::new(pool);
         let (new, _) = new_token(user_id, TokenAccess::View);
         let hash = new.token_hash.clone();
-        tokens.create_access_token(new).await.unwrap();
+        let id = tokens.create_access_token(new).await.unwrap().id;
 
-        sqlx::query!("UPDATE access_tokens SET revoked = NOW()")
-            .execute(&pool)
-            .await
-            .unwrap();
+        tokens.revoke_access_token(user_id, id).await.unwrap();
 
         let found = tokens.get_access_token_by_hash(&hash).await.unwrap();
         assert!(found.unwrap().is_revoked());
+    }
+
+    #[sqlx::test]
+    async fn only_the_users_active_tokens_are_listed_newest_first(pool: PgPool) {
+        let user_id = create_user(&pool).await;
+        let other = create_user_with_email(&pool, "other@example.com").await;
+        let tokens = PostgresAccessTokens::new(pool);
+        let mut ids = Vec::new();
+        for owner in [user_id, user_id, user_id, other] {
+            let (new, _) = new_token(owner, TokenAccess::ViewAndEdit);
+            ids.push(tokens.create_access_token(new).await.unwrap().id);
+        }
+        tokens.revoke_access_token(user_id, ids[1]).await.unwrap();
+
+        let listed = tokens.list_active_access_tokens(user_id).await.unwrap();
+
+        let listed: Vec<_> = listed.into_iter().map(|token| token.id).collect();
+        assert_eq!(listed, [ids[2], ids[0]]);
+    }
+
+    #[sqlx::test]
+    async fn only_the_users_active_tokens_can_be_revoked(pool: PgPool) {
+        let user_id = create_user(&pool).await;
+        let other = create_user_with_email(&pool, "other@example.com").await;
+        let tokens = PostgresAccessTokens::new(pool);
+        let (new, _) = new_token(user_id, TokenAccess::View);
+        let id = tokens.create_access_token(new).await.unwrap().id;
+        let not_found = Err(AccessTokenCommandError::NotFound);
+
+        assert_eq!(tokens.revoke_access_token(other, id).await, not_found);
+        assert_eq!(
+            tokens
+                .list_active_access_tokens(user_id)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        assert_eq!(tokens.revoke_access_token(user_id, id).await, Ok(()));
+        assert_eq!(tokens.revoke_access_token(user_id, id).await, not_found);
     }
 
     #[sqlx::test]
