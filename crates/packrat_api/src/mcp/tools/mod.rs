@@ -21,12 +21,12 @@ pub fn all() -> ToolRouter<McpServer> {
 }
 
 /// What a token must allow for the tool to be offered. Unmarked tools count as writes.
-pub fn permission_for(tool: &Tool) -> PermissionSlug {
+pub fn permissions_for(tool: &Tool) -> &'static [PermissionSlug] {
     let read_only = tool.annotations.as_ref().and_then(|a| a.read_only_hint);
     if read_only == Some(true) {
-        PermissionSlug::AssetsRead
+        workspaces::TO_VIEW
     } else {
-        PermissionSlug::AssetsWrite
+        workspaces::TO_CHANGE
     }
 }
 

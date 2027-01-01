@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use super::TestApp;
 
 const TOKEN_REFUSAL: &str = "This access token can't be used to change assets.";
-const PERSON_REFUSAL: &str = "This person is not allowed to change assets in the workspace Home.";
+const CHANGE_REFUSAL: &str = "This person is not allowed to change assets in the workspace Home.";
+const VIEW_REFUSAL: &str = "This person is not allowed to view assets in the workspace Home.";
 
 /// A token's access, what its user may do, and the refusal a write tool gives, if any.
 pub type WriteCase = (
@@ -21,9 +22,9 @@ pub const WRITE_CASES: [WriteCase; 8] = {
     use PermissionSlug::{AssetsRead, AssetsWrite};
     [
         ("view_and_edit", &[AssetsRead, AssetsWrite], None),
-        ("view_and_edit", &[AssetsWrite], None),
-        ("view_and_edit", &[AssetsRead], Some(PERSON_REFUSAL)),
-        ("view_and_edit", &[], Some(PERSON_REFUSAL)),
+        ("view_and_edit", &[AssetsWrite], Some(VIEW_REFUSAL)),
+        ("view_and_edit", &[AssetsRead], Some(CHANGE_REFUSAL)),
+        ("view_and_edit", &[], Some(CHANGE_REFUSAL)),
         ("view", &[AssetsRead, AssetsWrite], Some(TOKEN_REFUSAL)),
         ("view", &[AssetsWrite], Some(TOKEN_REFUSAL)),
         ("view", &[AssetsRead], Some(TOKEN_REFUSAL)),

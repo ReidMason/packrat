@@ -11,6 +11,19 @@ use super::internal_error;
 use crate::mcp::caller::Caller;
 use crate::mcp::server::McpServer;
 
+pub(super) const TO_VIEW: &[PermissionSlug] = &[PermissionSlug::AssetsRead];
+// Viewing too, as the result of a change shows the asset.
+pub(super) const TO_CHANGE: &[PermissionSlug] =
+    &[PermissionSlug::AssetsWrite, PermissionSlug::AssetsRead];
+
+fn action(permission: PermissionSlug) -> &'static str {
+    match permission {
+        PermissionSlug::AssetsRead => "view",
+        PermissionSlug::AssetsWrite => "change",
+        PermissionSlug::AssetsDelete => "delete",
+    }
+}
+
 #[derive(Serialize, JsonSchema)]
 pub(super) struct Workspace {
     pub(super) id: i64,
@@ -37,16 +50,12 @@ impl McpServer {
         &self,
         token: &AccessToken,
         id: i64,
-        permission: PermissionSlug,
+        needed: &[PermissionSlug],
     ) -> Result<Workspace, String> {
-        let action = match permission {
-            PermissionSlug::AssetsRead => "view",
-            PermissionSlug::AssetsWrite => "change",
-            PermissionSlug::AssetsDelete => "delete",
-        };
-        if !token.access.allows(permission) {
+        if let Some(missing) = needed.iter().find(|p| !token.access.allows(**p)) {
             return Err(format!(
-                "This access token can't be used to {action} assets."
+                "This access token can't be used to {} assets.",
+                action(*missing)
             ));
         }
         let tenant_id = TenantId::from(id);
@@ -58,17 +67,20 @@ impl McpServer {
                 "There is no workspace with ID {id}. List the workspaces to find the right one."
             ));
         };
-        let allowed = self
-            .state
-            .authorization
-            .user_has_permission(token.user_id, tenant_id, permission)
-            .await
-            .map_err(internal_error)?;
-        if !allowed {
-            let name = tenant.name.as_str();
-            return Err(format!(
-                "This person is not allowed to {action} assets in the workspace {name}."
-            ));
+        for permission in needed {
+            let allowed = self
+                .state
+                .authorization
+                .user_has_permission(token.user_id, tenant_id, *permission)
+                .await
+                .map_err(internal_error)?;
+            if !allowed {
+                return Err(format!(
+                    "This person is not allowed to {} assets in the workspace {}.",
+                    action(*permission),
+                    tenant.name.as_str()
+                ));
+            }
         }
         Ok(tenant.into())
     }

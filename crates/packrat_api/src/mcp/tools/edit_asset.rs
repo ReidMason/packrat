@@ -1,5 +1,4 @@
 use packrat_application::{AssetCommandError, update_asset};
-use packrat_domain::PermissionSlug;
 use packrat_domain::aggregates::partial_asset::PartialAsset;
 use packrat_domain::asset::{AssetDescription, AssetId};
 use packrat_domain::tag::TagName;
@@ -11,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::assets::{Asset, asset_not_found, parse_name, parse_tags};
 use super::internal_error;
-use super::workspaces::Workspace;
+use super::workspaces::{TO_CHANGE, Workspace};
 use crate::mcp::caller::Caller;
 use crate::mcp::server::McpServer;
 
@@ -82,9 +81,7 @@ impl McpServer {
             remove_tags,
         }): Parameters<EditAsset>,
     ) -> Result<Json<EditedAsset>, String> {
-        let workspace = self
-            .workspace(&token, workspace_id, PermissionSlug::AssetsWrite)
-            .await?;
+        let workspace = self.workspace(&token, workspace_id, TO_CHANGE).await?;
         let changes = PartialAsset {
             name: name.as_deref().map(parse_name).transpose()?,
             description: description.as_deref().map(AssetDescription::parse),

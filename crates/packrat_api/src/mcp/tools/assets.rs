@@ -1,5 +1,4 @@
 use packrat_application::{AssetSearchQuery, AssetWithTags, Inventory, list_assets, search_assets};
-use packrat_domain::PermissionSlug;
 use packrat_domain::asset::{AssetId, AssetName};
 use packrat_domain::tag::TagName;
 use packrat_domain::tenant::TenantId;
@@ -9,7 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::internal_error;
-use super::workspaces::Workspace;
+use super::workspaces::{TO_VIEW, Workspace};
 use crate::mcp::caller::Caller;
 use crate::mcp::server::McpServer;
 
@@ -124,9 +123,7 @@ impl McpServer {
         Caller(token): Caller,
         Parameters(SearchAssets { workspace_id, text }): Parameters<SearchAssets>,
     ) -> Result<Json<FoundAssets>, String> {
-        let workspace = self
-            .workspace(&token, workspace_id, PermissionSlug::AssetsRead)
-            .await?;
+        let workspace = self.workspace(&token, workspace_id, TO_VIEW).await?;
         let text = text.trim();
         if text.is_empty() {
             return Err("Say what to look for: part of an asset's name or description.".into());
@@ -164,9 +161,7 @@ impl McpServer {
             asset_id,
         }): Parameters<GetAsset>,
     ) -> Result<Json<AssetAndContents>, String> {
-        let workspace = self
-            .workspace(&token, workspace_id, PermissionSlug::AssetsRead)
-            .await?;
+        let workspace = self.workspace(&token, workspace_id, TO_VIEW).await?;
         let inventory = self.inventory(&workspace).await?;
         let id = AssetId::from(asset_id);
         let found = inventory

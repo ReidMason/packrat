@@ -1,5 +1,4 @@
 use packrat_application::{AssetCommandError, update_asset};
-use packrat_domain::PermissionSlug;
 use packrat_domain::aggregates::partial_asset::{ExpectedAsset, PartialAsset};
 use packrat_domain::asset::AssetId;
 use packrat_domain::tenant::TenantId;
@@ -9,7 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::assets::{asset_not_found, container_not_found, not_a_container, path_text};
-use super::workspaces::Workspace;
+use super::workspaces::{TO_CHANGE, Workspace};
 use super::{internal_error, present};
 use crate::mcp::caller::Caller;
 use crate::mcp::server::McpServer;
@@ -76,9 +75,7 @@ impl McpServer {
             new_location_id,
         }): Parameters<MoveAsset>,
     ) -> Result<Json<MovedAsset>, String> {
-        let workspace = self
-            .workspace(&token, workspace_id, PermissionSlug::AssetsWrite)
-            .await?;
+        let workspace = self.workspace(&token, workspace_id, TO_CHANGE).await?;
         let before = self.inventory(&workspace).await?;
         let id = AssetId::from(asset_id);
         let found = before

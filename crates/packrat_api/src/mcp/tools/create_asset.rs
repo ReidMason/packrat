@@ -1,5 +1,4 @@
 use packrat_application::{AssetCommandError, create_asset};
-use packrat_domain::PermissionSlug;
 use packrat_domain::asset::{AssetDescription, AssetId, NewAsset};
 use packrat_domain::tenant::TenantId;
 use rmcp::handler::server::wrapper::{Json, Parameters};
@@ -9,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::assets::{Asset, container_not_found, not_a_container, parse_name, parse_tags};
 use super::internal_error;
-use super::workspaces::Workspace;
+use super::workspaces::{TO_CHANGE, Workspace};
 use crate::mcp::caller::Caller;
 use crate::mcp::server::McpServer;
 
@@ -71,9 +70,7 @@ impl McpServer {
             is_container,
         }): Parameters<CreateAsset>,
     ) -> Result<Json<CreatedAsset>, String> {
-        let workspace = self
-            .workspace(&token, workspace_id, PermissionSlug::AssetsWrite)
-            .await?;
+        let workspace = self.workspace(&token, workspace_id, TO_CHANGE).await?;
         let new_asset = NewAsset {
             name: parse_name(&name)?,
             description: description.as_deref().and_then(AssetDescription::parse),

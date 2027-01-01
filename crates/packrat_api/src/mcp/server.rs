@@ -59,7 +59,10 @@ impl ServerHandler for McpServer {
     ) -> Result<ListToolsResult, ErrorData> {
         let Caller(token) = Caller::of(&context)?;
         let mut offered = self.tools.list_all();
-        offered.retain(|tool| token.access.allows(tools::permission_for(tool)));
+        offered.retain(|tool| {
+            let mut needed = tools::permissions_for(tool).iter();
+            needed.all(|permission| token.access.allows(*permission))
+        });
         Ok(ListToolsResult::with_all_items(offered))
     }
 
