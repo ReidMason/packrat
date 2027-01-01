@@ -1,6 +1,7 @@
 pub mod asset_with_tags;
 pub mod draft_with_author;
 pub mod group_photo_with_author;
+pub mod inventory;
 pub mod location_ranking;
 pub mod ports;
 pub mod thing_box;
@@ -9,6 +10,7 @@ pub mod use_cases;
 pub use asset_with_tags::AssetWithTags;
 pub use draft_with_author::DraftWithAuthor;
 pub use group_photo_with_author::GroupPhotoWithAuthor;
+pub use inventory::Inventory;
 pub use location_ranking::{AssetProfile, LocationReason, LocationSuggestion, rank_locations};
 pub use ports::{
     AccessTokenCommandError, AccessTokenCommandPort, AccessTokenQueryError, AccessTokenQueryPort,

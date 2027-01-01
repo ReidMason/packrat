@@ -1,3 +1,4 @@
+mod assets;
 mod workspaces;
 
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -6,7 +7,7 @@ use super::server::McpServer;
 
 /// Every tool. Each module adds its own router here.
 pub fn all() -> ToolRouter<McpServer> {
-    McpServer::workspace_tools()
+    McpServer::workspace_tools() + McpServer::find_asset_tools()
 }
 
 /// Logs the detail and returns the message for the assistant.
