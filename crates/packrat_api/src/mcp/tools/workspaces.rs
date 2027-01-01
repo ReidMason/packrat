@@ -1,5 +1,7 @@
 use packrat_application::list_tenants_for_user;
-use packrat_domain::tenant::Tenant;
+use packrat_domain::PermissionSlug;
+use packrat_domain::access_token::AccessToken;
+use packrat_domain::tenant::{Tenant, TenantId};
 use rmcp::handler::server::wrapper::Json;
 use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
@@ -10,9 +12,9 @@ use crate::mcp::caller::Caller;
 use crate::mcp::server::McpServer;
 
 #[derive(Serialize, JsonSchema)]
-struct Workspace {
-    id: i64,
-    name: String,
+pub(super) struct Workspace {
+    pub(super) id: i64,
+    pub(super) name: String,
 }
 
 impl From<Tenant> for Workspace {
@@ -27,6 +29,49 @@ impl From<Tenant> for Workspace {
 #[derive(Serialize, JsonSchema)]
 struct Workspaces {
     workspaces: Vec<Workspace>,
+}
+
+impl McpServer {
+    /// The workspace, if both the access token and its user may do this there.
+    pub(super) async fn workspace(
+        &self,
+        token: &AccessToken,
+        id: i64,
+        permission: PermissionSlug,
+    ) -> Result<Workspace, String> {
+        let action = match permission {
+            PermissionSlug::AssetsRead => "view",
+            PermissionSlug::AssetsWrite => "change",
+            PermissionSlug::AssetsDelete => "delete",
+        };
+        if !token.access.allows(permission) {
+            return Err(format!(
+                "This access token can't be used to {action} assets."
+            ));
+        }
+        let tenant_id = TenantId::from(id);
+        let tenants = list_tenants_for_user(self.state.tenant_query.as_ref(), token.user_id)
+            .await
+            .map_err(internal_error)?;
+        let Some(tenant) = tenants.into_iter().find(|tenant| tenant.id == tenant_id) else {
+            return Err(format!(
+                "There is no workspace with ID {id}. List the workspaces to find the right one."
+            ));
+        };
+        let allowed = self
+            .state
+            .authorization
+            .user_has_permission(token.user_id, tenant_id, permission)
+            .await
+            .map_err(internal_error)?;
+        if !allowed {
+            let name = tenant.name.as_str();
+            return Err(format!(
+                "This person is not allowed to {action} assets in the workspace {name}."
+            ));
+        }
+        Ok(tenant.into())
+    }
 }
 
 #[tool_router(router = workspace_tools, vis = "pub(super)")]

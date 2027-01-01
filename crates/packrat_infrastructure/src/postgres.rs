@@ -812,6 +812,28 @@ mod postgres_tests {
     }
 
     #[sqlx::test]
+    async fn deleted_assets_are_neither_listed_nor_found_by_search(pool: PgPool) {
+        let tenant_id = insert_test_tenant(&pool).await;
+        let command = PostgresAssetCommand::new(pool.clone());
+        let query = PostgresAssetQuery::new(pool);
+        let old = create(&command, tenant_id, "Old drill", None).await;
+        let new = create(&command, tenant_id, "New drill", None).await;
+        command.delete_asset(tenant_id, old).await.unwrap();
+
+        let search = AssetSearchQuery {
+            text: Some("drill".into()),
+            ..Default::default()
+        };
+        for found in [
+            query.list_active_assets(tenant_id).await.unwrap(),
+            query.search_assets(tenant_id, &search).await.unwrap(),
+        ] {
+            let ids: Vec<_> = found.iter().map(|a| a.asset.id).collect();
+            assert_eq!(ids, [new]);
+        }
+    }
+
+    #[sqlx::test]
     async fn moving_rejects_descendants_and_unusable_parents(pool: PgPool) {
         let tenant_id = insert_test_tenant(&pool).await;
         let other_tenant = insert_test_tenant(&pool).await;
