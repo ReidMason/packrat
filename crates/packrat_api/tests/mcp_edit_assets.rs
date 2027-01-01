@@ -4,7 +4,7 @@ use packrat_domain::PermissionSlug;
 use packrat_domain::user::UserId;
 use serde_json::{Value, json};
 use support::DATABASE_ERROR;
-use support::home::{Home, refusal};
+use support::home::{Home, WRITE_CASES, refusal};
 
 async fn edit(home: &Home, asset: i64, mut changes: Value) -> Value {
     changes["asset_id"] = asset.into();
@@ -210,19 +210,10 @@ async fn a_missing_asset_can_not_be_edited() {
 
 #[tokio::test]
 async fn editing_needs_permission_from_both_the_token_and_the_person() {
-    use PermissionSlug::{AssetsRead, AssetsWrite};
-    let token_refusal = "This access token can't be used to change assets.";
-    let person_refusal = "This person is not allowed to change assets in the workspace Home.";
-    for (access, permissions, expected) in [
-        ("view_and_edit", &[AssetsWrite][..], None),
-        ("view_and_edit", &[AssetsRead], Some(person_refusal)),
-        ("view", &[AssetsRead, AssetsWrite], Some(token_refusal)),
-        ("view", &[AssetsRead], Some(token_refusal)),
-    ] {
+    for (access, permissions, expected) in WRITE_CASES {
         let home = Home::new(access).await;
         let drill = home.add(json!({ "name": "Drill" })).await;
-        let ann = UserId::from(1);
-        home.app.store.set_member(home.id, ann, permissions);
+        home.allow(permissions);
 
         let result = edit(&home, drill, json!({ "name": "Saw" })).await;
 
@@ -230,8 +221,7 @@ async fn editing_needs_permission_from_both_the_token_and_the_person() {
             None => assert_eq!(result["isError"], false, "{result}"),
             Some(expected) => assert_eq!(refusal(&result), expected),
         }
-        let everything = &PermissionSlug::ALL;
-        home.app.store.set_member(home.id, ann, everything);
+        home.allow(&PermissionSlug::ALL);
         let name = if expected.is_none() { "Saw" } else { "Drill" };
         assert_eq!(stored(&home, drill).await["name"], name);
     }

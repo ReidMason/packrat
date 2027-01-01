@@ -6,6 +6,31 @@ use serde_json::{Value, json};
 
 use super::TestApp;
 
+const TOKEN_REFUSAL: &str = "This access token can't be used to change assets.";
+const PERSON_REFUSAL: &str = "This person is not allowed to change assets in the workspace Home.";
+
+/// A token's access, what its user may do, and the refusal a write tool gives, if any.
+pub type WriteCase = (
+    &'static str,
+    &'static [PermissionSlug],
+    Option<&'static str>,
+);
+
+/// Every mix of token access and the user's permission to view and change assets.
+pub const WRITE_CASES: [WriteCase; 8] = {
+    use PermissionSlug::{AssetsRead, AssetsWrite};
+    [
+        ("view_and_edit", &[AssetsRead, AssetsWrite], None),
+        ("view_and_edit", &[AssetsWrite], None),
+        ("view_and_edit", &[AssetsRead], Some(PERSON_REFUSAL)),
+        ("view_and_edit", &[], Some(PERSON_REFUSAL)),
+        ("view", &[AssetsRead, AssetsWrite], Some(TOKEN_REFUSAL)),
+        ("view", &[AssetsWrite], Some(TOKEN_REFUSAL)),
+        ("view", &[AssetsRead], Some(TOKEN_REFUSAL)),
+        ("view", &[], Some(TOKEN_REFUSAL)),
+    ]
+};
+
 /// Ann's workspace, "Home", with an assistant connected to it.
 pub struct Home {
     pub app: TestApp,
@@ -30,8 +55,27 @@ impl Home {
         }
     }
 
+    /// Changes what Ann may do here.
+    pub fn allow(&self, permissions: &[PermissionSlug]) {
+        let ann = UserId::from(1);
+        self.app.store.set_member(self.id, ann, permissions);
+    }
+
     pub async fn add(&self, asset: Value) -> i64 {
-        let path = format!("/api/tenants/{}/assets", i64::from(self.id));
+        self.add_to(self.id, asset).await
+    }
+
+    /// Adds a container to another of Ann's workspaces.
+    pub async fn add_container_elsewhere(&self) -> i64 {
+        let garage = self.app.store.add_workspace("Garage");
+        let ann = UserId::from(1);
+        self.app.store.set_member(garage, ann, &PermissionSlug::ALL);
+        self.add_to(garage, json!({ "name": "Shelf", "is_container": true }))
+            .await
+    }
+
+    async fn add_to(&self, workspace: TenantId, asset: Value) -> i64 {
+        let path = format!("/api/tenants/{}/assets", i64::from(workspace));
         let (status, body) = self
             .app
             .send(Method::POST, &path, Some(&self.session), asset)
@@ -51,14 +95,19 @@ impl Home {
         self.app.call_tool(&self.assistant, tool, arguments).await
     }
 
-    /// A tool as the assistant sees it, if it is offered.
-    pub async fn tool(&self, name: &str) -> Option<Value> {
+    /// Every tool the assistant is offered.
+    pub async fn tools(&self) -> Vec<Value> {
         let (_, reply) = self
             .app
             .send_mcp(Some(&self.assistant), "tools/list", json!({}))
             .await;
-        let tools = reply["result"]["tools"].as_array().unwrap();
-        tools.iter().find(|tool| tool["name"] == name).cloned()
+        reply["result"]["tools"].as_array().unwrap().clone()
+    }
+
+    /// A tool as the assistant sees it, if it is offered.
+    pub async fn tool(&self, name: &str) -> Option<Value> {
+        let mut tools = self.tools().await.into_iter();
+        tools.find(|tool| tool["name"] == name)
     }
 
     pub async fn search(&self, text: &str) -> Value {
@@ -83,4 +132,10 @@ impl Home {
 pub fn refusal(result: &Value) -> &str {
     assert_eq!(result["isError"], true, "{result}");
     result["content"][0]["text"].as_str().unwrap()
+}
+
+pub fn no_container(id: i64) -> String {
+    format!(
+        "There is no container with ID {id} in the workspace Home. Search for it to find its ID."
+    )
 }

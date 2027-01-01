@@ -1,11 +1,10 @@
 mod support;
 
-use axum::http::Method;
 use packrat_domain::PermissionSlug;
 use packrat_domain::user::UserId;
 use serde_json::{Value, json};
 use support::DATABASE_ERROR;
-use support::home::{Home, refusal};
+use support::home::{Home, WRITE_CASES, no_container, refusal};
 
 async fn move_asset(home: &Home, asset: i64, from: Option<i64>, to: Option<i64>) -> Value {
     let arguments = json!({
@@ -146,25 +145,8 @@ async fn impossible_destinations_are_refused_with_a_reason() {
     let kettle = home.add(json!({ "name": "Kettle" })).await;
     let deleted = home.add_container("Old shed", None).await;
     home.delete(deleted).await;
-    let garage = home.app.store.add_workspace("Garage");
-    let ann = UserId::from(1);
-    home.app.store.set_member(garage, ann, &PermissionSlug::ALL);
-    let (_, elsewhere) = home
-        .app
-        .send(
-            Method::POST,
-            &format!("/api/tenants/{}/assets", i64::from(garage)),
-            Some(&home.session),
-            json!({ "name": "Shelf", "is_container": true }),
-        )
-        .await;
-    let elsewhere = elsewhere["data"]["id"].as_i64().unwrap();
+    let elsewhere = home.add_container_elsewhere().await;
 
-    let no_container = |id| {
-        format!(
-            "There is no container with ID {id} in the workspace Home. Search for it to find its ID."
-        )
-    };
     let inside = "An asset can't be moved into itself or anything it holds.";
     for (destination, expected) in [
         (999, no_container(999)),
@@ -203,24 +185,11 @@ async fn a_missing_asset_can_not_be_moved() {
 
 #[tokio::test]
 async fn moving_needs_permission_from_both_the_token_and_the_person() {
-    use PermissionSlug::{AssetsRead, AssetsWrite};
-    let token_refusal = "This access token can't be used to change assets.";
-    let person_refusal = "This person is not allowed to change assets in the workspace Home.";
-    for (access, permissions, expected) in [
-        ("view_and_edit", &[AssetsRead, AssetsWrite][..], None),
-        ("view_and_edit", &[AssetsWrite], None),
-        ("view_and_edit", &[AssetsRead], Some(person_refusal)),
-        ("view_and_edit", &[], Some(person_refusal)),
-        ("view", &[AssetsRead, AssetsWrite], Some(token_refusal)),
-        ("view", &[AssetsWrite], Some(token_refusal)),
-        ("view", &[AssetsRead], Some(token_refusal)),
-        ("view", &[], Some(token_refusal)),
-    ] {
+    for (access, permissions, expected) in WRITE_CASES {
         let home = Home::new(access).await;
         let shed = home.add_container("Shed", None).await;
         let drill = home.add(json!({ "name": "Drill" })).await;
-        let ann = UserId::from(1);
-        home.app.store.set_member(home.id, ann, permissions);
+        home.allow(permissions);
 
         let result = move_asset(&home, drill, None, Some(shed)).await;
 
@@ -228,8 +197,7 @@ async fn moving_needs_permission_from_both_the_token_and_the_person() {
             None => assert_eq!(result["isError"], false, "{result}"),
             Some(expected) => assert_eq!(refusal(&result), expected),
         }
-        let everything = &PermissionSlug::ALL;
-        home.app.store.set_member(home.id, ann, everything);
+        home.allow(&PermissionSlug::ALL);
         let now = if expected.is_none() {
             "Shed > Drill"
         } else {
@@ -264,23 +232,6 @@ async fn another_persons_assets_can_not_be_moved() {
         format!("There is no workspace with ID {id}. List the workspaces to find the right one.")
     );
     assert_eq!(path(&home, drill).await, "Drill");
-}
-
-#[tokio::test]
-async fn write_tools_are_offered_only_to_tokens_that_can_edit() {
-    let viewing = Home::new("view").await;
-    let editing = Home::new("view_and_edit").await;
-
-    for name in ["list_workspaces", "search_assets", "get_asset"] {
-        assert!(viewing.tool(name).await.is_some(), "{name}");
-        assert!(editing.tool(name).await.is_some(), "{name}");
-    }
-    for name in ["create_asset", "edit_asset", "move_asset"] {
-        assert!(viewing.tool(name).await.is_none(), "{name}");
-        let annotations = &editing.tool(name).await.unwrap()["annotations"];
-        assert_eq!(annotations["readOnlyHint"], false, "{name}");
-        assert_eq!(annotations["destructiveHint"], false, "{name}");
-    }
 }
 
 #[tokio::test]

@@ -5,7 +5,7 @@ use packrat_domain::PermissionSlug;
 use packrat_domain::user::UserId;
 use serde_json::{Value, json};
 use support::DATABASE_ERROR;
-use support::home::{Home, refusal};
+use support::home::{Home, WRITE_CASES, no_container, refusal};
 
 async fn tags(home: &Home) -> Value {
     let path = format!("/api/tenants/{}/tags/search", i64::from(home.id));
@@ -82,25 +82,8 @@ async fn an_asset_created_without_a_location_is_plainly_at_the_top_level() {
 async fn invalid_assets_are_refused_and_leave_nothing_behind() {
     let home = Home::new("view_and_edit").await;
     let kettle = home.add(json!({ "name": "Kettle" })).await;
-    let garage = home.app.store.add_workspace("Garage");
-    let ann = UserId::from(1);
-    home.app.store.set_member(garage, ann, &PermissionSlug::ALL);
-    let (_, elsewhere) = home
-        .app
-        .send(
-            Method::POST,
-            &format!("/api/tenants/{}/assets", i64::from(garage)),
-            Some(&home.session),
-            json!({ "name": "Shelf", "is_container": true }),
-        )
-        .await;
-    let elsewhere = elsewhere["data"]["id"].as_i64().unwrap();
+    let elsewhere = home.add_container_elsewhere().await;
 
-    let no_container = |id| {
-        format!(
-            "There is no container with ID {id} in the workspace Home. Search for it to find its ID."
-        )
-    };
     for (arguments, expected) in [
         (
             json!({ "name": " " }),
@@ -145,27 +128,17 @@ async fn a_misnamed_location_is_refused_and_not_read_as_the_top_level() {
 
 #[tokio::test]
 async fn creating_needs_permission_from_both_the_token_and_the_person() {
-    use PermissionSlug::{AssetsRead, AssetsWrite};
-    let token_refusal = "This access token can't be used to change assets.";
-    let person_refusal = "This person is not allowed to change assets in the workspace Home.";
-    for (access, permissions, expected) in [
-        ("view_and_edit", &[AssetsWrite][..], None),
-        ("view_and_edit", &[AssetsRead], Some(person_refusal)),
-        ("view", &[AssetsRead, AssetsWrite], Some(token_refusal)),
-        ("view", &[AssetsRead], Some(token_refusal)),
-    ] {
+    for (access, permissions, expected) in WRITE_CASES {
         let home = Home::new(access).await;
-        let ann = UserId::from(1);
-        home.app.store.set_member(home.id, ann, permissions);
+        home.allow(permissions);
 
         let result = home.call("create_asset", json!({ "name": "Drill" })).await;
 
         match expected {
-            None => assert_eq!(result["isError"], false, "{result}"),
+            None => assert_eq!(result["isError"], false, "{permissions:?}: {result}"),
             Some(expected) => {
                 assert_eq!(refusal(&result), expected);
-                let everything = &PermissionSlug::ALL;
-                home.app.store.set_member(home.id, ann, everything);
+                home.allow(&PermissionSlug::ALL);
                 assert_nothing_named(&home, "Drill").await;
             }
         }

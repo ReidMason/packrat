@@ -242,14 +242,8 @@ async fn database_details_are_not_shown_when_finding_assets() {
 async fn finding_assets_is_marked_as_read_only() {
     let home = Home::new("view").await;
 
-    let (_, reply) = home
-        .app
-        .send_mcp(Some(&home.assistant), "tools/list", json!({}))
-        .await;
-
-    let tools = reply["result"]["tools"].as_array().unwrap();
     for name in ["search_assets", "get_asset"] {
-        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        let tool = home.tool(name).await.unwrap();
         assert_eq!(tool["annotations"]["readOnlyHint"], true, "{name}");
     }
 }

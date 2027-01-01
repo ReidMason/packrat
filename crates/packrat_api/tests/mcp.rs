@@ -4,6 +4,7 @@ use axum::http::{Method, StatusCode};
 use packrat_domain::PermissionSlug;
 use packrat_domain::user::UserId;
 use serde_json::{Value, json};
+use support::home::Home;
 use support::{DATABASE_ERROR, TestApp};
 
 const READ: &[PermissionSlug] = &[PermissionSlug::AssetsRead];
@@ -48,6 +49,34 @@ async fn listing_workspaces_is_marked_as_read_only() {
     let tools = reply["result"]["tools"].as_array().unwrap();
     let tool = tools.iter().find(|t| t["name"] == "list_workspaces");
     assert_eq!(tool.unwrap()["annotations"]["readOnlyHint"], true);
+}
+
+#[tokio::test]
+async fn each_kind_of_token_is_offered_exactly_its_own_tools() {
+    let reading = ["get_asset", "list_workspaces", "search_assets"];
+    let everything = [
+        "create_asset",
+        "edit_asset",
+        "get_asset",
+        "list_workspaces",
+        "move_asset",
+        "search_assets",
+    ];
+    for (access, expected) in [("view", &reading[..]), ("view_and_edit", &everything)] {
+        let tools = Home::new(access).await.tools().await;
+        let mut names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        names.sort();
+        assert_eq!(names, expected, "{access}");
+
+        for tool in tools {
+            let annotations = &tool["annotations"];
+            let reads = reading.iter().any(|name| tool["name"] == *name);
+            assert_eq!(annotations["readOnlyHint"], reads, "{tool}");
+            if !reads {
+                assert_eq!(annotations["destructiveHint"], false, "{tool}");
+            }
+        }
+    }
 }
 
 #[tokio::test]
