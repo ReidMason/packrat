@@ -64,6 +64,36 @@ pub struct AssetDto {
     pub tags: Vec<TagDto>,
 }
 
+/// What an assistant may do with an access token.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenAccess {
+    View,
+    #[default]
+    ViewAndEdit,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AccessTokenDto {
+    pub id: i64,
+    pub name: String,
+    pub access: TokenAccess,
+    pub created: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CreatedAccessTokenDto {
+    pub id: i64,
+    pub name: String,
+    pub secret: String,
+}
+
+#[derive(Serialize)]
+struct CreateAccessTokenRequest {
+    name: String,
+    access: TokenAccess,
+}
+
 /// How far the suggested details of a draft have got.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -765,6 +795,54 @@ pub async fn list_permissions(
     let resp = send(reqwest::Client::new().get(url), token).await?;
     let body: SuccessBody<Vec<String>> = resp.json().await.map_err(|e| e.to_string())?;
     Ok(body.data)
+}
+
+/// Where AI assistants connect.
+pub fn mcp_url(base: &str) -> String {
+    format!("{}/mcp", http_base(base))
+}
+
+fn access_tokens_url(base: &str) -> String {
+    format!("{}/api/me/access-tokens", http_base(base))
+}
+
+/// Newest first.
+pub async fn list_access_tokens(
+    base: &str,
+    token: Option<&str>,
+) -> Result<Vec<AccessTokenDto>, String> {
+    let req = reqwest::Client::new().get(access_tokens_url(base));
+    let resp = send(req, token).await?;
+    let body: SuccessBody<Vec<AccessTokenDto>> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
+}
+
+pub async fn create_access_token(
+    base: &str,
+    name: String,
+    access: TokenAccess,
+    token: Option<&str>,
+) -> Result<CreatedAccessTokenDto, String> {
+    let body = CreateAccessTokenRequest { name, access };
+    let req = reqwest::Client::new()
+        .post(access_tokens_url(base))
+        .json(&body);
+    let resp = send(req, token).await?;
+    let body: SuccessBody<CreatedAccessTokenDto> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body.data)
+}
+
+/// Succeeds if it was already revoked, such as in another tab.
+pub async fn revoke_access_token(base: &str, id: i64, token: Option<&str>) -> Result<(), String> {
+    let url = format!("{}/{id}", access_tokens_url(base));
+    let resp = with_bearer(reqwest::Client::new().delete(url), token)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() && resp.status() != StatusCode::NOT_FOUND {
+        return Err(map_api_error(resp).await);
+    }
+    Ok(())
 }
 
 /// Best first. Empty when there is no good match.

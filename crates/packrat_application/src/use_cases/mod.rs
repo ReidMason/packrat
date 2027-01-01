@@ -11,7 +11,9 @@ pub mod tag_review;
 pub mod tenant;
 pub mod user;
 
-pub use access_token::{authenticate_access_token, create_access_token};
+pub use access_token::{
+    authenticate_access_token, create_access_token, list_access_tokens, revoke_access_token,
+};
 pub use asset::{
     GetAssetPhotoError, create_asset, delete_asset, get_asset, get_asset_photo, list_assets,
     list_child_assets, search_assets, set_asset_photo, suggest_locations, update_asset,

@@ -13,7 +13,7 @@ mod tags;
 mod tenants;
 mod users;
 
-pub use access_tokens::{CreateAccessTokenDto, CreatedAccessTokenDto};
+pub use access_tokens::{AccessTokenDto, CreateAccessTokenDto, CreatedAccessTokenDto};
 pub use assets::{AssetDto, CreateAssetDto, SearchAssetsDto, UpdateAssetDto};
 pub use drafts::{
     AddDraftQuery, ApproveDraftDto, DraftDto, EditDraftDto, EditedDraftDto, LocatedDraftDto,
