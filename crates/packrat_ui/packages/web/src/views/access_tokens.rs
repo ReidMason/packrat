@@ -9,7 +9,7 @@ use crate::dates::local_date;
 
 const ACCESS_CONTROL: &str = "token-access";
 
-/// The scope makes it work in every folder, not only the one it is run in.
+// The scope makes it work in every folder, not only the one it is run in.
 fn connect_command(api_base: &str, secret: &str) -> String {
     let url = api_client::mcp_url(api_base);
     format!(
@@ -32,6 +32,13 @@ impl TokenAccess {
             Self::View => "View only",
             Self::ViewAndEdit => "View and edit",
         }
+    }
+
+    fn from_slug(slug: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|access| access.slug() == slug)
+            .unwrap_or_default()
     }
 }
 
@@ -187,10 +194,7 @@ fn CreateToken(
                         .map(|access| (access.slug().to_string(), access.label().to_string()))
                         .to_vec(),
                     value: access().slug(),
-                    onchange: move |slug: String| {
-                        let chosen = TokenAccess::ALL.into_iter().find(|a| a.slug() == slug);
-                        access.set(chosen.unwrap_or_default());
-                    },
+                    onchange: move |slug: String| access.set(TokenAccess::from_slug(&slug)),
                 }
             }
             if let Some(e) = error() {
@@ -313,6 +317,14 @@ fn TokenRow(token: AccessTokenDto, on_revoked: EventHandler<i64>) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chosen_access_is_read_back_and_matches_the_api() {
+        for access in TokenAccess::ALL {
+            assert_eq!(TokenAccess::from_slug(access.slug()), access);
+            assert_eq!(serde_json::to_value(access).unwrap(), access.slug());
+        }
+    }
 
     #[test]
     fn the_command_has_the_server_address_and_the_token() {

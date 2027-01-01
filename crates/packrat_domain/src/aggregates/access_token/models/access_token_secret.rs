@@ -13,7 +13,7 @@ impl AccessTokenSecret {
 
     /// The stored hash of a presented secret, or `None` if it is not an access token.
     pub fn hash_of(text: &str) -> Option<TokenHash> {
-        TokenHash::from_login_token_hex(text.strip_prefix(PREFIX)?)
+        TokenHash::from_token_hex(text.strip_prefix(PREFIX)?)
     }
 
     pub fn into_string(self) -> String {

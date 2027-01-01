@@ -53,7 +53,7 @@ pub async fn require_session(
         return unauthorized();
     };
 
-    let Some(token_hash) = TokenHash::from_login_token_hex(&raw) else {
+    let Some(token_hash) = TokenHash::from_token_hex(&raw) else {
         return unauthorized();
     };
 

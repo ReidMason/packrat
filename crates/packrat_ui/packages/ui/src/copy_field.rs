@@ -1,10 +1,7 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use dioxus::prelude::*;
 
+use crate::element_id::use_element_id;
 use crate::{Button, ButtonSize, ButtonVariant, Reveal, CONTROL};
-
-static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Outcome {
@@ -16,7 +13,7 @@ enum Outcome {
 /// Text to take elsewhere, with a button that copies it, or selects it where the browser refuses.
 #[component]
 pub fn CopyField(label: String, value: ReadSignal<String>) -> Element {
-    let id = use_hook(|| format!("copy-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed)));
+    let id = use_element_id("copy");
     let mut outcome = use_signal(|| Outcome::Untried);
     use_effect(move || {
         value.read();

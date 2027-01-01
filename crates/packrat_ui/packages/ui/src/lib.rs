@@ -20,6 +20,8 @@ pub use copy_field::CopyField;
 mod dialog;
 pub use dialog::Dialog;
 
+mod element_id;
+
 mod empty_state;
 pub use empty_state::EmptyState;
 

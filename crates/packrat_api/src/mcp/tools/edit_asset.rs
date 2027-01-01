@@ -2,7 +2,7 @@ use packrat_application::{AssetCommandError, update_asset};
 use packrat_domain::aggregates::partial_asset::PartialAsset;
 use packrat_domain::asset::{AssetDescription, AssetId};
 use packrat_domain::tag::TagName;
-use packrat_domain::tenant::TenantId;
+use packrat_domain::tenant::Tenant;
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
@@ -41,7 +41,7 @@ struct EditedAsset {
     asset: Asset,
 }
 
-fn edit_refused(err: AssetCommandError, asset_id: i64, workspace: &Workspace) -> String {
+fn edit_refused(err: AssetCommandError, asset_id: i64, workspace: &Tenant) -> String {
     match err {
         AssetCommandError::NotFound => asset_not_found(asset_id, workspace),
         AssetCommandError::ContainerNotEmpty => format!(
@@ -104,8 +104,7 @@ impl McpServer {
         }
         check_no_tag_in_both(&changes.add_tags, &changes.remove_tags)?;
         let id = AssetId::from(asset_id);
-        let tenant_id = TenantId::from(workspace.id);
-        update_asset(self.state.command.as_ref(), tenant_id, id, changes)
+        update_asset(self.state.command.as_ref(), workspace.id, id, changes)
             .await
             .map_err(|err| edit_refused(err, asset_id, &workspace))?;
         let unread = || saved_but_unread(asset_id);
@@ -113,7 +112,7 @@ impl McpServer {
         let edited = inventory.get(id).ok_or_else(unread)?;
         Ok(Json(EditedAsset {
             asset: Asset::new(edited, &inventory),
-            workspace,
+            workspace: workspace.into(),
         }))
     }
 }

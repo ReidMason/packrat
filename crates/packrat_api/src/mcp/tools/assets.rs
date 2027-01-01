@@ -1,7 +1,9 @@
-use packrat_application::{AssetSearchQuery, AssetWithTags, Inventory, list_assets, search_assets};
+use packrat_application::{
+    AssetCommandError, AssetSearchQuery, AssetWithTags, Inventory, list_assets, search_assets,
+};
 use packrat_domain::asset::{AssetId, AssetName};
 use packrat_domain::tag::TagName;
-use packrat_domain::tenant::TenantId;
+use packrat_domain::tenant::Tenant;
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
@@ -76,22 +78,37 @@ struct AssetAndContents {
     contents: Vec<Asset>,
 }
 
-pub(super) fn asset_not_found(id: i64, workspace: &Workspace) -> String {
+pub(super) fn asset_not_found(id: i64, workspace: &Tenant) -> String {
     format!(
         "There is no asset with ID {id} in the workspace {}. Search for it to find its ID.",
-        workspace.name
+        workspace.name.as_str()
     )
 }
 
-pub(super) fn container_not_found(id: i64, workspace: &Workspace) -> String {
+fn container_not_found(id: i64, workspace: &Tenant) -> String {
     format!(
         "There is no container with ID {id} in the workspace {}. Search for it to find its ID.",
-        workspace.name
+        workspace.name.as_str()
     )
 }
 
-pub(super) fn not_a_container(id: i64) -> String {
+fn not_a_container(id: i64) -> String {
     format!("The asset with ID {id} is not a container, so it can't hold anything.")
+}
+
+pub(super) fn location_refused(
+    err: AssetCommandError,
+    location_id: Option<i64>,
+    workspace: &Tenant,
+) -> String {
+    match (err, location_id) {
+        (
+            AssetCommandError::ParentNotFound | AssetCommandError::ParentInAnotherTenant,
+            Some(id),
+        ) => container_not_found(id, workspace),
+        (AssetCommandError::ParentNotAContainer, Some(id)) => not_a_container(id),
+        (err, _) => internal_error(err),
+    }
 }
 
 pub(super) fn parse_name(text: &str) -> Result<AssetName, String> {
@@ -104,8 +121,8 @@ pub(super) fn parse_tags(names: &[String]) -> Result<Vec<TagName>, String> {
 }
 
 impl McpServer {
-    pub(super) async fn inventory(&self, workspace: &Workspace) -> Result<Inventory, String> {
-        list_assets(self.state.query.as_ref(), TenantId::from(workspace.id))
+    pub(super) async fn inventory(&self, workspace: &Tenant) -> Result<Inventory, String> {
+        list_assets(self.state.query.as_ref(), workspace.id)
             .await
             .map(Inventory::new)
             .map_err(internal_error)
@@ -132,13 +149,9 @@ impl McpServer {
             text: Some(text.into()),
             ..Default::default()
         };
-        let matches = search_assets(
-            self.state.query.as_ref(),
-            TenantId::from(workspace.id),
-            &query,
-        )
-        .await
-        .map_err(internal_error)?;
+        let matches = search_assets(self.state.query.as_ref(), workspace.id, &query)
+            .await
+            .map_err(internal_error)?;
         // Read after the search, so a match that is missing here has just been deleted.
         let inventory = self.inventory(&workspace).await?;
         let assets = matches
@@ -146,7 +159,10 @@ impl McpServer {
             .filter_map(|found| inventory.get(found.asset.id))
             .map(|found| Asset::new(found, &inventory))
             .collect();
-        Ok(Json(FoundAssets { workspace, assets }))
+        Ok(Json(FoundAssets {
+            workspace: workspace.into(),
+            assets,
+        }))
     }
 
     #[tool(
@@ -173,7 +189,7 @@ impl McpServer {
                 .contents(id)
                 .map(|held| Asset::new(held, &inventory))
                 .collect(),
-            workspace,
+            workspace: workspace.into(),
         }))
     }
 }

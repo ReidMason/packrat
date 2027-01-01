@@ -71,7 +71,6 @@ pub(crate) async fn add_asset_tags(
     Ok(tags)
 }
 
-/// Takes tags off an asset, ignoring any it does not have.
 pub(crate) async fn remove_asset_tags(
     conn: &mut PgConnection,
     tenant_id: TenantId,

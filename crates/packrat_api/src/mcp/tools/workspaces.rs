@@ -26,8 +26,8 @@ fn action(permission: PermissionSlug) -> &'static str {
 
 #[derive(Serialize, JsonSchema)]
 pub(super) struct Workspace {
-    pub(super) id: i64,
-    pub(super) name: String,
+    id: i64,
+    name: String,
 }
 
 impl From<Tenant> for Workspace {
@@ -45,13 +45,12 @@ struct Workspaces {
 }
 
 impl McpServer {
-    /// The workspace, if both the access token and its user may do this there.
     pub(super) async fn workspace(
         &self,
         token: &AccessToken,
         id: i64,
         needed: &[PermissionSlug],
-    ) -> Result<Workspace, String> {
+    ) -> Result<Tenant, String> {
         if let Some(missing) = needed.iter().find(|p| !token.access.allows(**p)) {
             return Err(format!(
                 "This access token can't be used to {} assets.",
@@ -82,7 +81,7 @@ impl McpServer {
                 ));
             }
         }
-        Ok(tenant.into())
+        Ok(tenant)
     }
 }
 

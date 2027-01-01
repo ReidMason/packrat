@@ -1,13 +1,11 @@
-use packrat_application::{AssetCommandError, create_asset};
+use packrat_application::create_asset;
 use packrat_domain::asset::{AssetDescription, AssetId, NewAsset};
-use packrat_domain::tenant::TenantId;
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::assets::{Asset, container_not_found, not_a_container, parse_name, parse_tags};
-use super::internal_error;
+use super::assets::{Asset, location_refused, parse_name, parse_tags};
 use super::workspaces::{TO_CHANGE, Workspace};
 use crate::mcp::caller::Caller;
 use crate::mcp::server::McpServer;
@@ -35,21 +33,6 @@ struct CreatedAsset {
     asset: Asset,
     /// Whether the asset is in no container.
     at_top_level: bool,
-}
-
-fn create_refused(
-    err: AssetCommandError,
-    location_id: Option<i64>,
-    workspace: &Workspace,
-) -> String {
-    match (err, location_id) {
-        (
-            AssetCommandError::ParentNotFound | AssetCommandError::ParentInAnotherTenant,
-            Some(id),
-        ) => container_not_found(id, workspace),
-        (AssetCommandError::ParentNotAContainer, Some(id)) => not_a_container(id),
-        (err, _) => internal_error(err),
-    }
 }
 
 #[tool_router(router = create_asset_tools, vis = "pub(super)")]
@@ -80,14 +63,13 @@ impl McpServer {
         };
         // Read before creating: a failure afterwards would invite a retry, and a duplicate.
         let inventory = self.inventory(&workspace).await?;
-        let tenant_id = TenantId::from(workspace.id);
-        let created = create_asset(self.state.command.as_ref(), tenant_id, new_asset)
+        let created = create_asset(self.state.command.as_ref(), workspace.id, new_asset)
             .await
-            .map_err(|err| create_refused(err, location_id, &workspace))?;
+            .map_err(|err| location_refused(err, location_id, &workspace))?;
         Ok(Json(CreatedAsset {
             asset: Asset::new(&created, &inventory),
             at_top_level: created.asset.parent.is_none(),
-            workspace,
+            workspace: workspace.into(),
         }))
     }
 }

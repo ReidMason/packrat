@@ -30,14 +30,13 @@ pub fn permissions_for(tool: &Tool) -> &'static [PermissionSlug] {
     }
 }
 
-/// Makes serde refuse a missing field, which it would otherwise read as null.
+// Makes serde refuse a missing field, which it would otherwise read as null.
 fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     Option::deserialize(deserializer)
 }
 
-/// Logs the detail and returns the message for the assistant.
 fn internal_error(err: impl std::fmt::Display) -> String {
     tracing::error!(error = %err, "tool call failed");
     "Packrat had a problem. Try again later.".to_string()

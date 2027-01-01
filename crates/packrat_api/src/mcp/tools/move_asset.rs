@@ -1,15 +1,15 @@
 use packrat_application::{AssetCommandError, update_asset};
 use packrat_domain::aggregates::partial_asset::{ExpectedAsset, PartialAsset};
 use packrat_domain::asset::AssetId;
-use packrat_domain::tenant::TenantId;
+use packrat_domain::tenant::Tenant;
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::assets::{asset_not_found, container_not_found, not_a_container, path_text};
+use super::assets::{asset_not_found, location_refused, path_text};
+use super::present;
 use super::workspaces::{TO_CHANGE, Workspace};
-use super::{internal_error, present};
 use crate::mcp::caller::Caller;
 use crate::mcp::server::McpServer;
 
@@ -42,20 +42,15 @@ fn move_refused(
     err: AssetCommandError,
     asset_id: i64,
     new_location_id: Option<i64>,
-    workspace: &Workspace,
+    workspace: &Tenant,
 ) -> String {
-    match (err, new_location_id) {
-        (AssetCommandError::NotFound, _) => asset_not_found(asset_id, workspace),
-        (
-            AssetCommandError::ParentNotFound | AssetCommandError::ParentInAnotherTenant,
-            Some(id),
-        ) => container_not_found(id, workspace),
-        (AssetCommandError::ParentNotAContainer, Some(id)) => not_a_container(id),
-        (AssetCommandError::ParentInsideAsset, _) => {
+    match err {
+        AssetCommandError::NotFound => asset_not_found(asset_id, workspace),
+        AssetCommandError::ParentInsideAsset => {
             "An asset can't be moved into itself or anything it holds.".into()
         }
-        (AssetCommandError::ChangedMeanwhile, _) => "Nothing was moved, because the asset is not in the location you last saw. Get it again, and tell the person where it is now before moving it.".into(),
-        (err, _) => internal_error(err),
+        AssetCommandError::ChangedMeanwhile => "Nothing was moved, because the asset is not in the location you last saw. Get it again, and tell the person where it is now before moving it.".into(),
+        err => location_refused(err, new_location_id, workspace),
     }
 }
 
@@ -91,8 +86,7 @@ impl McpServer {
             },
             ..Default::default()
         };
-        let tenant_id = TenantId::from(workspace.id);
-        update_asset(self.state.command.as_ref(), tenant_id, id, changes)
+        update_asset(self.state.command.as_ref(), workspace.id, id, changes)
             .await
             .map_err(|err| move_refused(err, asset_id, new_location_id, &workspace))?;
         // A move that succeeds started from the last-seen location, even if `before` was stale.
@@ -101,7 +95,7 @@ impl McpServer {
             asset_id,
             old_path: path_text(&before.path_in(last_seen, name)),
             new_path: path_text(&before.path_in(destination, name)),
-            workspace,
+            workspace: workspace.into(),
         }))
     }
 }
