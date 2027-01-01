@@ -198,6 +198,19 @@ async fn the_web_app_does_not_hide_the_mcp_server() {
 }
 
 #[tokio::test]
+async fn unknown_paths_are_not_found_without_the_web_app() {
+    let app = TestApp::new();
+
+    for path in ["/nowhere", "/mcp/nowhere", "/api/nowhere"] {
+        let (status, _, _) = app
+            .send_raw(Method::GET, path, None, "text/html", "".into())
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+    assert_eq!(status(&app, None).await, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn database_details_are_not_shown_to_the_assistant() {
     let app = TestApp::new();
     let token = app.connect_assistant(UserId::from(1), "view").await;

@@ -29,5 +29,5 @@ pub fn router(state: AppState) -> Router {
     );
     Router::new()
         .route_service("/mcp", service)
-        .layer(from_fn_with_state(state, require_access_token))
+        .route_layer(from_fn_with_state(state, require_access_token))
 }
